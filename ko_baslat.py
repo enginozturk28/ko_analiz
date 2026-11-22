@@ -56,30 +56,98 @@ def _crash_guard():
     threading.excepthook = hook
 
 
-def _other_instance(lock_path):
-    """Uygulama zaten açıksa onun penceresini öne getirir ve True döner (iki kopya aynı oyunu okumasın)."""
+def _build_stamp():
+    """Bu kopyanın kimliği: exe ise dosyanın boyutu + tarihi, kaynak koddan çalışıyorsa en yeni .py'nin tarihi."""
+    try:
+        if getattr(sys, "frozen", False):
+            st = os.stat(sys.executable)
+            return "exe-%d-%d" % (st.st_size, int(st.st_mtime))
+        return "kaynak-%d" % int(max(os.path.getmtime(os.path.join(HERE, f)) for f in os.listdir(HERE) if f.endswith(".py")))
+    except OSError:
+        return "?"
+
+
+def _call(info, action=None, timeout=3):
+    """Çalışan kopyaya yerel istek: action yoksa durumunu sorar, varsa komut gönderir."""
+    base = "http://127.0.0.1:%d" % info["port"]
+    head = {"X-KT": info["token"], "Content-Type": "application/json"}
+    if action is None:
+        rq = urllib.request.Request(base + "/api/state?w=baslatici", headers=head)
+    else:
+        rq = urllib.request.Request(base + "/api/do", data=json.dumps({"a": action}).encode("utf-8"), headers=head)
+    with urllib.request.urlopen(rq, timeout=timeout) as r:
+        return json.loads(r.read().decode("utf-8"))
+
+
+def _ask(text):
+    """Evet/Hayır sorusu (pencere henüz yokken): Windows ileti kutusu. KT_TAKEOVER=evet|hayir ile test edilir."""
+    ans = os.environ.get("KT_TAKEOVER")
+    if ans:
+        return ans == "evet"
+    try:
+        import ctypes
+        return ctypes.windll.user32.MessageBoxW(None, text, "KO Takip", 0x4 | 0x20 | 0x10000 | 0x40000) == 6
+    except Exception:
+        return False
+
+
+def _other_instance(lock_path, build, version):
+    """Uygulama zaten açık mı? Dönüş: None (değil) | "goster" (açık kopya öne getirildi; bu kopya çıkmalı) |
+    "devral" / "devral+baslat" (açık olan ESKİ bir sürümdü: kapatıldı, bu kopya devam eder).
+
+    Aynı kopya ikinci kez açılırsa yalnızca penceresi öne gelir. Açık olan FARKLI bir sürümse (ör. yeni exe'yi
+    çalıştırdın ama eskisi tepside duruyor) eskisinin penceresini göstermek yanıltıcıdır: yeni sürümü açtığını
+    sanırsın ama eskisi çalışmaya devam eder. Bu durumda eski kopya kapatılır; takip yapıyorsa önce sorulur."""
     try:
         with open(lock_path, encoding="utf-8") as f:
             info = json.load(f)
-        rq = urllib.request.Request("http://127.0.0.1:%d/api/do" % info["port"], data=b'{"a": "show"}',
-                                    headers={"X-KT": info["token"], "Content-Type": "application/json"})
-        with urllib.request.urlopen(rq, timeout=2) as r:
-            return r.status == 200
+        st = _call(info)
     except Exception:
-        return False
+        return None
+    try:
+        if info.get("build") == build:
+            _call(info, "show")
+            return "goster"
+        running = bool(st.get("running"))
+        if running and not _ask(
+                "KO Takip'in başka bir sürümü (v%s) şu an takip yapıyor.\n\n"
+                "Takibi durdurup raporunu kaydedeyim ve bu sürümle (v%s) devam edeyim mi?\n\n"
+                "Evet: eski kopya kapanır, takip bu sürümle yeniden başlar.\n"
+                "Hayır: eski kopya çalışmaya devam eder." % (st.get("v", "?"), version)):
+            _call(info, "show")
+            return "goster"
+        try:
+            _call(info, "quit", timeout=5)
+        except Exception:
+            pass
+        for _ in range(80):                      # eski kopya raporu kaydedip kapanana kadar bekle (en çok 40 sn)
+            time.sleep(0.5)
+            try:
+                _call(info, timeout=1)
+            except Exception:
+                time.sleep(0.8)
+                return "devral+baslat" if running else "devral"
+        _call(info, "show")                      # kapanmadı: karışıklık olmasın, eskisi kalsın
+        return "goster"
+    except Exception:
+        return None
 
 
 def run_new(args):
     import core, updater, engine, webserver, shell
     import ko_takip as kt
     lock_path = os.path.join(kt.APP_DIR, "ko_takip.kilit")
-    if _other_instance(lock_path):
+    build = _build_stamp()
+    other = _other_instance(lock_path, build, core.VERSION)
+    if other == "goster":
         return
     _trim(engine.DIAG_PATH)
     engine.diag("=" * 60)
     engine.diag("AÇILIŞ v%s · %s · Python %s · pid %d · parametre %s · önceki kilit %s" % (
         core.VERSION, "exe" if kt.FROZEN else "kaynak kod", sys.version.split()[0], os.getpid(), args or "-",
         "duruyordu (önceki kopya düzgün kapanmamış)" if os.path.exists(lock_path) else "yok"))
+    if other:
+        engine.diag("açık olan eski sürüm kapatıldı, bu kopya devralıyor (%s) · kimlik %s" % (other, build))
     try:
         updater.cleanup(kt.APP_DIR)
     except Exception:
@@ -92,7 +160,7 @@ def run_new(args):
     engine.diag("tesseract: %s %s" % (core.TESS_INFO["path"] or "BULUNAMADI", core.TESS_INFO["note"]))
     try:
         with open(lock_path, "w", encoding="utf-8") as f:
-            json.dump({"pid": os.getpid(), "port": srv.port, "token": srv.token}, f)
+            json.dump({"pid": os.getpid(), "port": srv.port, "token": srv.token, "build": build}, f)
     except OSError:
         pass
     if "--guncellendi" in args:
@@ -116,7 +184,7 @@ def run_new(args):
         engine.diag("pencere açma isteği: %s" % ("gönderildi" if ok else "BAŞARISIZ"))
         if eng.cfg.get("mini_start"):
             sh.open("mini")
-    if "--baslat" in args:
+    if "--baslat" in args or other == "devral+baslat":      # güncellemeden / eski kopyayı devralmadan önce takip sürüyordu
         time.sleep(2.5)
         eng.start()
     if os.environ.get("KT_PRINT_URL"):                 # geliştirme: adresi konsola yaz

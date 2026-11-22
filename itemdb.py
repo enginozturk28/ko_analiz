@@ -64,8 +64,11 @@ class ItemDB(object):
                 if isinstance(it, dict) and it.get("name"):
                     # 4.3 öncesi listede 'u' işareti yoktu: fiyatı/türü elle girilmiş her eşya kullanıcının sayılır
                     u = it.get("u", 1 if old and (it.get("price") or it.get("valuable") or it.get("junk")) else 0)
-                    db.set(it["name"], it.get("price", 0), it.get("valuable", False), it.get("aliases", []),
-                           junk=it.get("junk", False), track=it.get("track", False), user=bool(u))
+                    nm = db.set(it["name"], it.get("price", 0), it.get("valuable", False), it.get("aliases", []),
+                                junk=it.get("junk", False), track=it.get("track", False), user=bool(u))
+                    for k in ("m", "mx"):                  # piyasa bilgisi / 'piyasadan güncelleme' işareti
+                        if k in it:
+                            db.items[nm][k] = it[k]
         else:                                   # ilk açılış: yerleşik liste + eski items.txt
             for n in seed_names:
                 db.set(n, 0, False)
@@ -101,7 +104,31 @@ class ItemDB(object):
         u = (prev or {}).get("u", 0) if user is None else int(bool(user))
         self.items[name] = {"price": max(0, price), "valuable": bool(valuable) and not junk and not track, "junk": junk,
                             "track": track, "aliases": [a for a in al if a and a != name], "u": u}
+        for k in ("m", "mx"):                              # piyasa alanları düzenlemede kaybolmasın
+            if prev and k in prev:
+                self.items[name][k] = prev[k]
         return name
+
+    # ---------------------------------------------------- piyasa fiyatı (market.py)
+    def market_names(self):
+        """Fiyatı piyasadan güncellenecek eşyalar: 'değerli' olanlar ('mx' işaretliler hariç)."""
+        return [n for n, v in self.items.items() if v.get("valuable") and not v.get("mx")]
+
+    def set_market(self, name, res, now):
+        """Piyasa sorgusunun sonucunu işler. Dönüş: (eski fiyat, yeni fiyat) fiyat değiştiyse, yoksa None."""
+        v = self.items.get(name)
+        if v is None:
+            return None
+        if not res.get("ok"):
+            v["m"] = dict(v.get("m") or {}, t=int(now), err=str(res.get("error", ""))[:120])
+            return None
+        v["m"] = {"p": int(res["price"]), "t": int(now), "n": int(res.get("count", 0)), "s": int(res.get("sellers", 0)),
+                  "low": int(res.get("low", res["price"]))}
+        old = int(v.get("price") or 0)
+        if old == v["m"]["p"]:
+            return None
+        v["price"] = v["m"]["p"]
+        return old, v["price"]
 
     def set_kind(self, name, kind, user=True):
         v = self.items.get(name, {})

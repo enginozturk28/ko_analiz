@@ -6,7 +6,7 @@ import os, re, sys, json, time, difflib, datetime, html, collections, threading
 import numpy as np
 import cv2
 
-VERSION = "4.6"
+VERSION = "4.7"
 FROZEN = getattr(sys, "frozen", False)
 # Ayarlar, raporlar, geçmiş: exe'nin / betiğin yanında. Gömülü dosyalar (Tesseract): exe'nin içinde.
 APP_DIR = os.path.dirname(os.path.abspath(sys.executable if FROZEN else __file__))
@@ -134,6 +134,9 @@ DEFAULT_CONFIG = {
     "update_check": True, "update_auto": False,
     "update_repo": "https://git.uxidee.com/engin/ko_analiz", "update_branch": "main",
     "prices_auto": True, "prices_merged": "",      # depodaki varsayılan fiyat listesi (özet = son alınan)
+    # değerli eşyaların fiyatı piyasadan (enucuzgb.com) güncellenir: takip sürerken şu kadar dakikada bir
+    "market_enabled": True, "market_minutes": 15, "market_server": "CARNAC",
+    "market_url": "https://www.enucuzgb.com/api/market/ares",
     "ui": "yeni",               # yeni = tarayıcı tabanlı arayüz | klasik = eski pencere
     "mini_start": False, "scope": "me",
     "sched_start": "", "sched_stop": "", "stop_after_h": 0,
@@ -197,7 +200,7 @@ def load_config(path):
 
 _LIMITS = {"self_hp_threshold": (1, 90), "freeze_sec": (15, 600), "inv_warn_min": (0, 120), "fps": (1, 6), "genie_minutes": (1, 120), "inv_free": (0, 20), "inv_cols": (1, 12), "inv_rows": (1, 10),
            "hp_threshold": (1, 99), "hp_seconds": (0, 120), "stop_after_h": (0, 48), "ref_party": (0, 8),
-           "autosave_min": (1, 120)}
+           "autosave_min": (1, 120), "market_minutes": (5, 240)}
 
 
 def normalize_config(cfg):

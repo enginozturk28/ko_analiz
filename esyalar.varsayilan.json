@@ -515,6 +515,30 @@
   {
    "aliases": [],
    "junk": false,
+   "name": "Mage Hard Leather Gloves",
+   "price": 0,
+   "track": false,
+   "valuable": false
+  },
+  {
+   "aliases": [],
+   "junk": false,
+   "name": "Mage Silk Pants",
+   "price": 0,
+   "track": false,
+   "valuable": false
+  },
+  {
+   "aliases": [],
+   "junk": false,
+   "name": "Mage Silk Robe",
+   "price": 0,
+   "track": false,
+   "valuable": false
+  },
+  {
+   "aliases": [],
+   "junk": false,
    "name": "Mage Staff",
    "price": 33000,
    "track": false,
@@ -596,7 +620,7 @@
    "aliases": [],
    "junk": false,
    "name": "Potion of Soul",
-   "price": 0,
+   "price": 5000,
    "track": true,
    "valuable": false
   },
@@ -669,6 +693,14 @@
    "junk": false,
    "name": "Priest Morning Star",
    "price": 292,
+   "track": false,
+   "valuable": false
+  },
+  {
+   "aliases": [],
+   "junk": false,
+   "name": "Priest Plate Pauldron",
+   "price": 0,
    "track": false,
    "valuable": false
   },
@@ -765,6 +797,14 @@
    "junk": false,
    "name": "Sabre",
    "price": 16000,
+   "track": false,
+   "valuable": false
+  },
+  {
+   "aliases": [],
+   "junk": false,
+   "name": "Salamander Staff",
+   "price": 300000,
    "track": false,
    "valuable": false
   },

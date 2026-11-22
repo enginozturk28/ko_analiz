@@ -173,7 +173,9 @@ class Server(object):
             e.save_cfg()
         elif a == "item_save":
             return {"name": e.item_save(b.get("name"), b.get("price", ""), b.get("kind"), b.get("old"), b.get("alias_of"),
-                                        b.get("alias"))}
+                                        b.get("alias"), b.get("mx"))}
+        elif a == "market_now":
+            return {"ok": e.market_update(manual=True)}
         elif a == "item_delete":
             e.item_delete(b.get("name"))
         elif a == "item_kind":

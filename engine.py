@@ -12,7 +12,7 @@ import os, sys, time, json, queue, base64, threading, datetime, traceback, colle
 import numpy as np
 import cv2
 
-import core, capture, tracker, itemdb, updater, autodetect
+import core, capture, tracker, itemdb, updater, autodetect, market
 import ko_telegram as tgmod
 import tray as traymod
 import ko_takip as kt          # Worker, grab_game, dosya yolları (klasik arayüz modülü; içe aktarmak pencere açmaz)
@@ -61,6 +61,7 @@ class Engine(object):
         self.last_autosave = 0.0
         self._sched = {}
         self._hour_sent = 0
+        self.mkt = {"t": 0.0, "busy": False, "label": "Henüz sorulmadı.", "tone": "muted"}     # piyasa fiyatları
         self.upd = {"info": None, "busy": False, "label": "Henüz denetlenmedi.", "tone": "muted",
                     "last_check": time.time() - UPDATE_EVERY + 6}
         self.setup = {"busy": False, "result": None, "test": None, "frame": None, "size": None, "error": ""}
@@ -319,6 +320,9 @@ class Engine(object):
             tr = self._tr()
             now = time.time()
             if tr:
+                if self.cfg.get("market_enabled", True) and not self.mkt["busy"] and \
+                        now - self.mkt["t"] >= max(5, int(self.cfg.get("market_minutes", 15) or 15)) * 60:
+                    self.market_update()
                 if not self._tick_logged and tr.dbg.get("ticks", 0) >= 3:
                     self._tick_logged = True
                     diag("ilk turlar tamam: %d tur · %s ms · kaynak %s" % (tr.dbg.get("ticks", 0), tr.dbg.get("ms"),
@@ -445,6 +449,7 @@ class Engine(object):
                 "report": bool(self.last_report), "ended": bool(s and not tr),
                 "events": [e for e in self.events if e["id"] > ev],
                 "tg": dict(self.tg_state), "setup_busy": self.setup["busy"],
+                "market": {"label": self.mkt["label"], "tone": self.mkt["tone"], "busy": self.mkt["busy"]},
                 "mini": bool(self.shell and self.ui_alive("mini")),
             }
             if s:
@@ -500,8 +505,61 @@ class Engine(object):
     # ================================================================== eşyalar
     def items_list(self):
         with self.lock:
-            return [dict(name=n, kind=self.itemdb.kind(n), price=v["price"], aliases=v.get("aliases", []))
+            return [dict(name=n, kind=self.itemdb.kind(n), price=v["price"], aliases=v.get("aliases", []),
+                         m=v.get("m"), mx=bool(v.get("mx")))
                     for n, v in sorted(self.itemdb.items.items(), key=lambda x: x[0].lower())]
+
+    # ================================================================== piyasa fiyatları
+    def market_update(self, manual=False):
+        """Değerli eşyaların fiyatını piyasadan (market.py) günceller; arka planda çalışır.
+        Kendiliğinden yalnızca takip sürerken ve ayardaki aralıkla çağrılır (siteye boşuna yük binmesin)."""
+        with self.lock:
+            if self.mkt["busy"]:
+                return False
+            names = self.itemdb.market_names()
+            self.mkt["t"] = time.time()
+            if not names:
+                self.mkt.update(label="Değerli olarak işaretli eşya yok.", tone="muted")
+                return False
+            self.mkt.update(busy=True, label="Piyasa fiyatları soruluyor… (%d eşya)" % len(names), tone="muted")
+            cfg = dict(self.cfg)
+
+        def job():
+            try:
+                res = market.fetch_many(cfg, names, stop=self.quit_ev.is_set)
+            except Exception:
+                kt.log_error("piyasa fiyatı", traceback.format_exc())
+                res = {}
+            now = time.time()
+            with self.lock:
+                self.mkt["busy"] = False
+                ok = [n for n in names if res.get(n, {}).get("ok")]
+                changed = []
+                for n in names:
+                    if n in res:
+                        ch = self.itemdb.set_market(n, res[n], now)
+                        if ch:
+                            changed.append((n, ch[0], ch[1]))
+                if res:
+                    self._items_changed()            # kaydet + süren takibe yeni fiyatları ver (değerler yeniden hesaplanır)
+                hhmm = datetime.datetime.now().strftime("%H:%M")
+                if not ok:
+                    err = next((r.get("error") for r in res.values() if not r.get("ok")), "yanıt yok")
+                    self.mkt.update(label="Piyasa fiyatı alınamadı (%s): %s" % (hhmm, err), tone="warn")
+                    if manual:
+                        self.event("Piyasa fiyatı alınamadı: %s" % err, "warn")
+                    return
+                miss = [n for n in names if n not in ok]
+                self.mkt.update(tone="good" if not miss else "amber", label="Piyasa: %d/%d eşya güncel (%s)%s" % (
+                    len(ok), len(names), hhmm, (" · ilan bulunamayan: " + ", ".join(miss[:4])) if miss else ""))
+                if changed:
+                    self.event("Piyasa fiyatı: " + " · ".join(
+                        "%s %s → %s" % (n, core.fmt_coin(a) if a else "—", core.fmt_coin(b)) for n, a, b in changed[:6])
+                        + (" …" if len(changed) > 6 else ""))
+                elif manual:
+                    self.event("Piyasa fiyatları soruldu: değişiklik yok (%d eşya)" % len(ok))
+        threading.Thread(target=job, daemon=True).start()
+        return True
 
     def _items_changed(self):
         try:
@@ -512,8 +570,9 @@ class Engine(object):
         if tr:
             tr.update_itemdb(self.itemdb.copy())
 
-    def item_save(self, name, price, kind, old=None, alias_of=None, alias=None):
-        """Eşya ekle/düzenle. alias_of verilirse 'alias' yazımı o eşyaya bağlanır (yanlış okunmuş ad)."""
+    def item_save(self, name, price, kind, old=None, alias_of=None, alias=None, mx=None):
+        """Eşya ekle/düzenle. alias_of verilirse 'alias' yazımı o eşyaya bağlanır (yanlış okunmuş ad).
+        mx: True ise bu eşyanın fiyatı piyasadan güncellenmez (elle girilen fiyat kalır)."""
         with self.lock:
             if alias_of:
                 if alias_of not in self.itemdb.items:
@@ -533,6 +592,11 @@ class Engine(object):
                                    user=True)
             if alias and alias != name:
                 self.itemdb.add_alias(name, alias)       # okunan (yanlış) yazım da bu eşyaya bağlansın
+            if mx is not None:
+                if mx:
+                    self.itemdb.items[name]["mx"] = 1
+                else:
+                    self.itemdb.items[name].pop("mx", None)
             self._items_changed()
             return name
 
@@ -599,7 +663,7 @@ class Engine(object):
 
     # ================================================================== ayarlar
     INT_KEYS = ("ref_party", "genie_minutes", "hp_threshold", "hp_seconds", "stop_after_h", "fps", "inv_free", "inv_cols",
-                "inv_rows", "self_hp_threshold", "freeze_sec", "inv_warn_min", "autosave_min")
+                "inv_rows", "self_hp_threshold", "freeze_sec", "inv_warn_min", "autosave_min", "market_minutes")
 
     def config(self):
         with self.lock:

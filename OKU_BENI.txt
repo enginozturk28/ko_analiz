@@ -1,5 +1,18 @@
-KO TAKIP v4.5 - kullanim
+KO TAKIP v4.7 - kullanim
 ========================
+
+4.7 YENILIKLER
+- PIYASA FIYATI: 'Degerli' turundeki esyalarin fiyati enucuzgb.com pazar ilanlarindan kendiliginden guncellenir
+  (takip surerken 15 dakikada bir; Ayarlar -> Piyasa fiyatlari). Fiyat su sekilde secilir: adi esyanin adiyla
+  birebir ayni olan satis ilanlari alinir, her saticinin en ucuz ilani sayilir, en ucuz 5 saticinin ORTANCA
+  fiyati kullanilir (tek bir kandirmaca ucuz ilan da, 46 milyonluk saka ilanlar da sonucu bozmaz).
+  Ilan bulunamazsa fiyata dokunulmaz ve Esyalar listesinde 'bu adla satis ilani yok' yazar: sitedeki ad
+  listendekinden farkliysa esyanin adini sitedekiyle ayni yap.
+  Bir esyayi disarida tutmak icin Esyalar'da esyayi ac, 'fiyatini piyasadan guncelle' isaretini kaldir.
+  Sunucu grubu (CARNAC) ve aralik Ayarlar'dan degisir; 'Simdi guncelle' dugmesi hemen sorar.
+- Farkli bir surum acikken yenisini calistirirsan eskisi kapatilir (takip suruyorsa once sorulur). Bu degisiklik
+  4.5 notlarinda yaziyordu ama dosyaya islenmemisti; 4.7 ile geldi.
+
 
 4.5 DUZELTMELER
 - ANI KAPANMA ('KO Takip kapanmis ya da yanit vermiyor'): asil neden bulundu. Ekran yakalama kutuphanesinde

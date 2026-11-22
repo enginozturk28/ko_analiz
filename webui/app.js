@@ -328,6 +328,8 @@ function itemDialog(label, fromUnknown) {
       '<label class="lbl" for="i-name">Ad</label><input class="in" id="i-name" style="width:100%;margin:4px 0 10px" value="' + esc(label) + '">' +
       '<label class="lbl" for="i-price">Birim fiyat</label><input class="in" id="i-price" style="width:100%;margin:4px 0 2px" placeholder="50000 · 50k · 1.5m" value="' + (it && it.price ? it.price : '') + '">' +
       '<div class="lbl" style="margin-top:10px">Tür</div><div class="seg gold" id="i-kind" style="margin-top:4px">' + ['normal', 'valuable', 'track', 'junk'].map(k => '<button type="button" data-k="' + k + '" class="' + (k === kind ? 'on' : '') + '">' + KIND[k] + '</button>').join('') + '</div>' +
+      '<label style="display:flex;align-items:center;gap:8px;margin-top:12px;font-size:13px"><input type="checkbox" id="i-mkt"' + (it && it.mx ? '' : ' checked') + '> Değerliyse fiyatını piyasadan güncelle' +
+      (it && it.m && it.m.p ? ' <span class="mut">(son: ' + fInt(it.m.p) + ')</span>' : '') + '</label>' +
       '<p class="mut" style="font-size:13px;margin:8px 0 0">Değerli: düşünce ses + ekran görüntüsü + Telegram. <b>Kazanç dışı</b>: sayılır, adedi ve değeri listede görünür ama kazanca ve saatlik hıza katılmaz. Değersiz: listede hiç görünmez.</p>' +
       (known ? '' : '<div class="lbl" style="margin-top:14px">Ya da: listedeki bir eşyanın yanlış okunuşu</div><div class="combo" id="i-aliasbox" style="margin-top:4px"><input class="in" id="i-alias" style="width:100%" placeholder="Doğru eşyayı seç (boş bırak: yeni eşya)"><div class="menu" role="listbox" hidden></div></div>') +
       '<div style="display:flex;gap:8px;margin-top:16px"><button class="btn gold" id="i-save">Kaydet</button><button class="btn ghost" data-act="close">Vazgeç</button>' + (known ? '<div class="grow"></div><button class="btn ghost" id="i-del">Listeden sil</button>' : '') + '</div>');
@@ -336,7 +338,7 @@ function itemDialog(label, fromUnknown) {
     $$('#i-kind button').forEach(b => b.onclick = () => { k = b.dataset.k; $$('#i-kind button').forEach(o => o.classList.toggle('on', o === b)); });
     $('#i-save').onclick = async () => {
       const al = $('#i-alias') && $('#i-alias').value.trim();
-      const r = al ? await act('item_save', { alias_of: al, alias: label }) : await act('item_save', { name: $('#i-name').value, price: $('#i-price').value, kind: k, old: known ? label : null, alias: known ? null : label });
+      const r = al ? await act('item_save', { alias_of: al, alias: label }) : await act('item_save', { name: $('#i-name').value, price: $('#i-price').value, kind: k, old: known ? label : null, alias: known ? null : label, mx: !$('#i-mkt').checked });
       if (r) { closeModal(); toast('Kaydedildi: ' + r.name); iv = null; if (route === 'esyalar') PAGES.esyalar.load(); }
     };
     if ($('#i-del')) $('#i-del').onclick = async () => { if (await act('item_delete', { name: label })) { closeModal(); iv = null; if (route === 'esyalar') PAGES.esyalar.load(); } };
@@ -363,6 +365,17 @@ PAGES.olaylar = {
 
 // ------------------------------------------------------------------ Eşyalar
 let iFilter = 'all', iSearch = '', iList = [];
+// Değerli eşyanın fiyatının altındaki küçük satır: piyasadan ne zaman, kaç ilandan alındı
+function mktLine(i) {
+  if (i.kind !== 'valuable') return '';
+  const st = 'display:block;font:11px/1.3 var(--txt);margin-top:2px';
+  if (i.mx) return '<span class="mut" style="' + st + '">elle · piyasadan güncellenmez</span>';
+  const m = i.m;
+  if (!m) return '<span class="mut" style="' + st + '">piyasa: henüz sorulmadı</span>';
+  const hm = new Date(m.t * 1000).toLocaleTimeString('tr-TR', { hour: '2-digit', minute: '2-digit' });
+  if (m.err) return '<span class="warn" style="' + st + '">piyasa ' + hm + ': ' + esc(m.err) + '</span>';
+  return '<span class="mut" style="' + st + '">piyasa ' + hm + ' · ' + m.n + ' ilan, ' + m.s + ' satıcı · en ucuz ' + fCoin(m.low) + '</span>';
+}
 PAGES.esyalar = {
   enter(el) {
     el.innerHTML = '<div class="row" style="align-items:flex-start"><div style="flex:2 1 520px;min-width:0"><div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:12px"><div id="ichips" style="display:flex;flex-wrap:wrap;gap:8px"></div>' +
@@ -383,9 +396,10 @@ PAGES.esyalar = {
       '<button class="chip' + (iFilter === k ? ' on' : '') + '" data-act="ifilter" data-v="' + k + '">' + t + ' ' + (cnt[k] || 0) + '</button>').join(''));
     const rows = iList.filter(i => (iFilter === 'all' || i.kind === iFilter) && (!q || i.name.toLowerCase().includes(q)));
     put($('#itable'), rows.length ? '<table class="t"><thead><tr><th>Eşya</th><th>Tür</th><th class="r">Birim fiyat</th></tr></thead><tbody>' + rows.map(i =>
-      '<tr class="clk" data-act="item" data-v="' + esc(i.name) + '"><td>' + esc(i.name) + (i.aliases.length ? ' <span class="mut" style="font-size:12px">+' + i.aliases.length + ' yazım</span>' : '') + '</td><td><span class="tag ' + i.kind + '">' + KIND[i.kind] + '</span></td><td class="r num">' + (i.price ? fInt(i.price) : '—') + '</td></tr>').join('') + '</tbody></table>' : '<div class="empty">Eşya yok.</div>');
+      '<tr class="clk" data-act="item" data-v="' + esc(i.name) + '"><td>' + esc(i.name) + (i.aliases.length ? ' <span class="mut" style="font-size:12px">+' + i.aliases.length + ' yazım</span>' : '') + '</td><td><span class="tag ' + i.kind + '">' + KIND[i.kind] + '</span></td><td class="r num">' + (i.price ? fInt(i.price) : '—') + mktLine(i) + '</td></tr>').join('') + '</tbody></table>' : '<div class="empty">Eşya yok.</div>');
   },
   update() {
+    if (S.market && S.market.label !== this.mkt) { this.mkt = S.market.label; this.load(); }      // piyasa fiyatı geldi: listeyi yenile
     const unk = new Set();
     for (const p of ITEMS) for (const r of p.rows) if (r.kind === 'unknown') unk.add(r.label);
     put($('#iunk'), unk.size ? Array.from(unk).sort().map(u => '<button class="chip" style="margin:0 6px 6px 0;color:var(--amber)" data-act="item" data-v="' + esc(u) + '">' + esc(u) + '</button>').join('') : '<span class="mut" style="font-size:13px">Tanınmayan ad yok.</span>');
@@ -436,6 +450,9 @@ const SET = [
     ['tg_alarm', 'Uyarıları gönder', '', 'bool'], ['tg_valuable', 'Değerli dropları gönder', '', 'bool'], ['tg_photo', 'Ekran görüntüsüyle gönder', '', 'bool'],
     ['tg_hourly', 'Saatlik özet (sessiz)', '', 'bool'], ['tg_commands', 'Komutlara yanıt ver', '/durum /goruntu /rapor /baslat /duraklat /durdur /guncelle', 'bool']]],
   ['Zamanlayıcı', [['sched_start', 'Otomatik başlat', 'SS:DD, boş = kapalı', 'text'], ['sched_stop', 'Otomatik durdur', 'SS:DD, boş = kapalı', 'text'], ['stop_after_h', 'Şu kadar saat sonra durdur', '0 = kapalı', 'int']]],
+  ['Piyasa fiyatları', [
+    ['market_enabled', 'Değerli eşyaların fiyatını piyasadan güncelle', 'enucuzgb.com pazar ilanlarından; yalnızca takip sürerken', 'bool'],
+    ['market_minutes', 'Kaç dakikada bir', 'en az 5', 'int'], ['market_server', 'Sunucu', 'ilanların arandığı sunucu grubu', 'text']]],
   ['Güncelleme', [['update_check', 'Yeni sürümü denetle', 'açılışta ve 6 saatte bir', 'bool'], ['update_auto', 'Otomatik indir ve kur', 'takip çalışmıyorken', 'bool'], ['prices_auto', 'Fiyat listesini güncelle', 'kendi düzenlediklerin korunur', 'bool'], ['update_repo', 'Depo adresi', '', 'text']]],
   ['Sistem', [
     ['ui', 'Arayüz', 'klasik seçilirse bir sonraki açılışta eski pencere gelir', 'sel', [['yeni', 'Yeni arayüz'], ['klasik', 'Klasik arayüz']]], ['mini_start', 'Açılışta mini pencereyi de aç', '', 'bool'],
@@ -461,6 +478,8 @@ PAGES.ayarlar = {
         h += '<div class="fld"><div class="tx"><b>' + label + '</b>' + (note ? '<small>' + note + '</small>' : '') + '</div>' + w + '</div>';
       }
       if (title === 'Telegram') h += '<div style="display:flex;gap:8px;margin-top:10px"><button class="btn sm" data-act="tgconnect">Bağlan</button><button class="btn sm ghost" data-act="tgtest">Test mesajı</button></div><div id="tglbl" class="mut" style="font-size:13px;margin-top:8px"></div>';
+      if (title === 'Piyasa fiyatları') h += '<div style="display:flex;gap:8px;margin-top:10px"><button class="btn sm" data-act="mktnow">Şimdi güncelle</button></div><div id="mktlbl" class="mut" style="font-size:13px;margin-top:8px"></div>' +
+        '<p class="mut" style="font-size:12px;margin:8px 0 0">Fiyat: adı birebir aynı ilanlardan, en ucuz 5 satıcının ortancası. Bir eşyayı dışarıda tutmak için Eşyalar’da eşyayı aç ve “piyasadan güncelle”yi kapat.</p>';
       if (title === 'Güncelleme') h += '<div style="display:flex;gap:8px;margin-top:10px"><button class="btn sm" data-act="updcheck">Şimdi denetle</button><button class="btn sm gold" data-act="updinstall">Güncelle</button></div><div id="updlbl" class="mut" style="font-size:13px;margin-top:8px"></div>';
       if (title === 'Sistem') h += '<div style="display:flex;gap:8px;margin-top:10px"><button class="btn sm ghost" data-act="open" data-v="app">Uygulama klasörü</button><button class="btn sm ghost" data-act="quit">Uygulamayı kapat</button></div>';
       h += '</div>';
@@ -476,7 +495,8 @@ PAGES.ayarlar = {
   },
   update() {
     const tone = { good: 'var(--green)', warn: 'var(--amber)', amber: 'var(--amber)', gold: 'var(--gold)', muted: 'var(--mut)' };
-    const t = $('#tglbl'), u = $('#updlbl');
+    const t = $('#tglbl'), u = $('#updlbl'), m = $('#mktlbl');
+    if (m && S.market) { m.textContent = S.market.label || ''; m.style.color = tone[S.market.tone] || tone.muted; }
     if (t) { t.textContent = S.tg.label || ''; t.style.color = tone[S.tg.tone] || tone.muted; }
     if (u) { u.textContent = 'Kurulu sürüm v' + S.v + ' · ' + S.upd.label + (S.upd.notes ? ' — ' + S.upd.notes : ''); u.style.color = tone[S.upd.tone] || tone.muted; }
   }
@@ -606,6 +626,7 @@ const ACT = {
   async cfgsave() { const r = await act('cfg_save', { cfg: PAGES.ayarlar.collect() }); if (r) { CFG = r.cfg; toast('Ayarlar kaydedildi'); PAGES.ayarlar.load(); } },
   tgconnect: () => act('tg_connect', { token: ($('#set [data-k="tg_token"]') || {}).value }), tgtest: () => act('tg_test'),
   updcheck: () => act('upd_check'),
+  async mktnow() { const r = await act('market_now'); if (r) toast(r.ok ? 'Piyasa fiyatları soruluyor…' : 'Şu an sorulamıyor (zaten soruluyor ya da değerli eşya yok).'); },
   updinstall() { if (!S.upd.available) return act('upd_check'); if (confirm('KO Takip v' + S.v + ' → v' + S.upd.version + ' güncellensin mi?\n\nUygulama kapanıp yeni sürümle yeniden açılır; ayarların ve verilerin aynen kalır.' + (S.running ? '\n\nTakip sürüyor: rapor kaydedilir, güncellemeden sonra takip kendiliğinden yeniden başlar.' : ''))) act('upd_install'); },
   quit() { if (confirm('KO Takip kapatılsın mı?' + (S.running ? ' Takip durdurulup rapor kaydedilir.' : ''))) act('quit'); },
   async scan() { if (SU && await act('scan', { detect: true })) { SU.busy = true; SU.testing = false; SU.test = null; PAGES.kurulum.draw(); } },
