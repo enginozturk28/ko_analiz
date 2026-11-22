@@ -14,7 +14,12 @@
     <span class="name">KO TAKİP</span>
     <button type="button" id="ver" class="ver" title="Güncellemeyi denetle"></button>
   </div>
-  <label class="spot"><span>SPOT</span><input id="spot" list="spots" placeholder="Spot adı yaz veya seç" autocomplete="off"><datalist id="spots"></datalist></label>
+  <div class="spot combo" id="spotbox">
+    <span>SPOT</span>
+    <input id="spot" name="kt-spot" placeholder="Spot adı yaz veya seç" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" writingsuggestions="false" data-form-type="other" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="spotmenu" aria-label="Spot">
+    <button type="button" class="caret" tabindex="-1" aria-label="Spot listesini aç"><svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M2 4.2 L6 8.2 L10 4.2" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+    <div id="spotmenu" class="menu" role="listbox" hidden></div>
+  </div>
   <div class="grow"></div>
   <div id="src" class="src"></div>
   <div class="tools">

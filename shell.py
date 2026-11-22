@@ -57,9 +57,23 @@ class Shell(object):
         want = TITLES[name]
         for w in capture.list_windows():
             t = w["title"].strip()
-            if (w["proc"] or "").lower() in ("msedge.exe", "chrome.exe") and (t == want or t.startswith(want + " -")):
+            if (w["proc"] or "").lower() not in ("msedge.exe", "chrome.exe"):
+                continue
+            # başlık sayfanın adıdır; tarayıcı başına/sonuna kendi ekini koyabilir ("KO Takip - Microsoft Edge")
+            if t == want or t.startswith(want + " -") or t.endswith("- " + want) or (" - " + want + " - ") in t:
                 return w["hwnd"]
         return None
+
+    def titles(self):
+        """Teşhis: açık tarayıcı pencerelerinin başlıkları (anahtar içeren adres çubuğu metni kırpılır)."""
+        if not IS_WIN:
+            return []
+        out = []
+        for w in capture.list_windows():
+            if (w["proc"] or "").lower() in ("msedge.exe", "chrome.exe"):
+                t = w["title"].strip()
+                out.append("%s: %r" % (w["proc"], t.split("?k=")[0][:60]))
+        return out
 
     def exists(self, name):
         """Pencere açık mı (simge durumunda olsa da)? Bilinemiyorsa (uygulama kipi yok / Windows değil) None."""

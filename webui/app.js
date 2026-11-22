@@ -20,9 +20,21 @@ function put(el, h) { if (!el) return; const k = el.id || el.dataset.k; if (html
 // ------------------------------------------------------------------ sunucu
 async function get(path) {
   const r = await fetch(path, { headers: { 'X-KT': KEY } });
-  if (!r.ok) throw new Error('sunucu ' + r.status);
+  if (!r.ok) { const e = new Error('sunucu ' + r.status); e.status = r.status; throw e; }
   return r.json();
 }
+// Arayüzde yakalanan hatayı uygulamaya bildir (arayuz_teshis.txt'ye yazılır); kendisi asla hata fırlatmaz.
+const reported = new Set();
+function report(where, e) {
+  try {
+    const text = (e && (e.stack || e.message)) || String(e), key = where + '|' + text.slice(0, 120);
+    if (reported.has(key) || reported.size > 20) return;
+    reported.add(key);
+    fetch('/api/do', { method: 'POST', headers: { 'X-KT': KEY, 'Content-Type': 'application/json' }, body: JSON.stringify({ a: 'ui_error', where, text }) }).catch(() => {});
+  } catch (x) { /* yok say */ }
+}
+window.addEventListener('error', e => report('window', e.error || e.message));
+window.addEventListener('unhandledrejection', e => report('promise', e.reason));
 async function act(a, args) {
   try {
     const r = await fetch('/api/do', { method: 'POST', headers: { 'X-KT': KEY, 'Content-Type': 'application/json' }, body: JSON.stringify(Object.assign({ a }, args || {})) });
@@ -47,21 +59,33 @@ function modal(h, wide) {
 function closeModal() { $('#modal').hidden = true; $('#modal').innerHTML = ''; }
 
 // ------------------------------------------------------------------ döngü
+let lastOk = 0, fails = 0;
 async function poll() {
-  try {
-    const s = await get('/api/state?w=' + WIN + '&ev=' + lastEv + (iv == null ? '' : '&iv=' + iv));
+  let s = null, err = null;
+  try { s = await get('/api/state?w=' + WIN + '&ev=' + lastEv + (iv == null ? '' : '&iv=' + iv)); } catch (e) { err = e; }
+  if (s) {
+    fails = 0; lastOk = Date.now();
     S = s;
     scope = s.scope || 'me';
     if (s.items) { ITEMS = s.items; FEED = s.feed || []; iv = s.s.iv; }
     if (!s.s) { ITEMS = []; FEED = []; iv = null; }
     for (const e of s.events || []) { EVENTS.unshift(e); lastEv = Math.max(lastEv, e.id); if (route !== 'olaylar' && (e.kind === 'alarm' || e.kind === 'warn')) unread++; }
     if (EVENTS.length > 600) EVENTS.length = 600;
-    $('#foot').classList.remove('bad');
-    render();
-  } catch (e) {
-    put($('#foot'), '<span class="bad">Uygulamayla bağlantı yok — KO Takip kapanmış olabilir. Yeniden açınca bu pencere kendiliğinden bağlanır.</span>');
-  }
+    // Çizim hatası bağlantı hatası DEĞİLDİR: ayrı yakalanır, metniyle gösterilir ve uygulamaya bildirilir.
+    try { render(); } catch (e) { report('çizim:' + route, e); put($('#foot'), '<span class="bad">Arayüz hatası: ' + esc(e && e.message || e) + ' (arayuz_teshis.txt’ye yazıldı)</span>'); }
+  } else if (++fails >= 2 || err.status) connLost(err);
   setTimeout(poll, WIN === 'mini' ? 1000 : 700);
+}
+function connLost(err) {
+  const t = lastOk ? new Date(lastOk).toLocaleTimeString('tr-TR') : '';
+  let head = 'BAĞLANTI YOK', msg;
+  if (err.status === 403) { head = 'ESKİ PENCERE'; msg = 'Bu pencere uygulamanın önceki açılışından kalmış. Kapat; KO Takip’i yeniden açınca (ya da tepsi simgesine tıklayınca) yeni pencere gelir.'; }
+  else if (err.status) msg = 'Uygulama hata verdi (' + err.status + '). Ayrıntı uygulama klasöründeki hata_kaydi.txt dosyasında.';
+  else msg = 'KO Takip kapanmış ya da yanıt vermiyor' + (t ? ' (son yanıt ' + t + ')' : '') + '. Ekrandaki sayılar güncellenmiyor. Uygulamayı yeniden aç; bu pencere kapanır, yenisi açılır.';
+  document.body.classList.remove('alarm');
+  if (WIN === 'mini') return put($('#page'), '<div class="mini"><div class="hd" style="background:#2A1F12;color:#F2D9A8">' + head + '</div><div class="mid mut" style="font-size:12px">' + esc(msg) + '</div></div>');
+  put($('#alarm'), '<div class="ban past" role="alert"><div class="t">' + head + '</div><div>' + esc(msg) + '</div></div>');
+  put($('#foot'), '<span class="bad">' + esc(msg) + '</span>');
 }
 
 function render() {
@@ -74,7 +98,6 @@ function render() {
   v.classList.toggle('new', s.upd.available);
   const sp = $('#spot');
   if (document.activeElement !== sp) sp.value = s.spot || '';
-  put($('#spots'), s.spots.map(n => '<option value="' + esc(n) + '">').join(''));
   let src = '<span class="dot"></span>Takip çalışmıyor';
   if (s.running) {
     if (s.paused) src = '<span class="dot" style="background:var(--amber)"></span>Duraklatıldı';
@@ -100,7 +123,8 @@ function render() {
   put($('#alarm'), ban);
   put($('#tabs'), TABS.map(([k, t]) => '<a href="#/' + k + '"' + (k === route ? ' class="on" aria-current="page"' : '') + '>' + t + (k === 'olaylar' && unread ? '<span class="badge">' + unread + '</span>' : '') + '</a>').join(''));
   put($('#foot'), x ? '<span>' + esc(x.dbg) + '</span><span class="last">' + (x.last ? 'son satır: ' + esc(x.last) : '') + '</span>' : '<span>Hazır: Kurulum → Otomatik bul → Başlat</span>');
-  (PAGES[route] || PAGES.canli).update();
+  try { (PAGES[route] || PAGES.canli).update(); }
+  catch (e) { report('sayfa:' + route, e); put($('#foot'), '<span class="bad">Bu sayfa çizilirken hata oluştu: ' + esc(e && e.message || e) + ' (arayuz_teshis.txt’ye yazıldı)</span>'); }
 }
 
 // ------------------------------------------------------------------ ortak hesaplar
@@ -117,6 +141,51 @@ function topItems() {
 }
 const feedRows = () => FEED.filter(f => !mine() || f.who === (S.s && S.s.main));
 const scopeSeg = () => '<div class="seg gold" role="group" aria-label="Kimin kazancı"><button data-act="scope" data-v="me" class="' + (mine() ? 'on' : '') + '">Ben</button><button data-act="scope" data-v="party" class="' + (mine() ? '' : 'on') + '">Parti</button></div>';
+
+// ------------------------------------------------------------------ açılır liste (yazılabilir)
+// Tarayıcının kendi listesi (datalist) ve otomatik doldurma önerileri yerine uygulamanın menüsü kullanılır.
+function combo(box, opt) {
+  // box: .combo sarmalayıcı (içinde input ve .menu). opt: items(), cur(), right(ad), pick(ad), onBlur(yazı), onOpen(çiz), allowNew, emptyText
+  const inp = $('input', box), menu = $('.menu', box), st = { open: false, act: -1, typed: false, list: [], isNew: false };
+  const low = s => s.toLocaleLowerCase('tr');
+  function draw() {
+    const all = opt.items(), val = inp.value.trim(), q = st.typed ? low(val) : '', cur = opt.cur ? opt.cur() : null;
+    st.list = all.filter(n => !q || low(n).includes(q)).slice(0, 200);
+    st.isNew = !!(opt.allowNew && val && !all.some(n => low(n) === low(val)));
+    let h = st.list.map((n, i) => '<div class="opt' + (i === st.act ? ' act' : '') + (n === cur ? ' cur' : '') + '" role="option" data-i="' + i + '" aria-selected="' + (i === st.act) + '"><span class="nm">' + esc(n) +
+      '</span><span class="rt">' + esc(opt.right ? opt.right(n) || '' : '') + '</span></div>').join('');
+    if (st.isNew) h += '<div class="opt new' + (st.act === st.list.length ? ' act' : '') + '" role="option" data-i="' + st.list.length + '"><span class="nm">“' + esc(val) + '”</span><span class="rt">yeni olarak ekle ↵</span></div>';
+    menu.innerHTML = h || '<div class="hint">' + esc(opt.emptyText || 'Eşleşen yok.') + '</div>';
+    const a = $('.opt.act', menu);
+    if (a) a.scrollIntoView({ block: 'nearest' });
+  }
+  function open() { if (st.open) return; st.open = true; st.act = -1; st.typed = false; menu.hidden = false; box.classList.add('open'); inp.setAttribute('aria-expanded', 'true'); draw(); if (opt.onOpen) opt.onOpen(() => st.open && draw()); }
+  function close() { st.open = false; menu.hidden = true; box.classList.remove('open'); inp.setAttribute('aria-expanded', 'false'); }
+  function choose(i) { const name = i < st.list.length ? st.list[i] : inp.value.trim(); inp.value = name; close(); opt.pick(name); }
+  inp.setAttribute('autocomplete', 'off');
+  inp.addEventListener('focus', () => { inp.select(); open(); });
+  inp.addEventListener('input', () => { st.typed = true; if (!st.open) open(); draw(); st.act = (st.list.length || st.isNew) ? 0 : -1; draw(); });
+  inp.addEventListener('keydown', e => {
+    const n = st.list.length + (st.isNew ? 1 : 0);
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      e.preventDefault();
+      if (!st.open) open();
+      if (n) { st.act = e.key === 'ArrowDown' ? (st.act + 1) % n : (st.act <= 0 ? n - 1 : st.act - 1); draw(); }
+    } else if (e.key === 'Enter') {
+      e.preventDefault();
+      if (st.open && st.act >= 0) choose(st.act); else { close(); opt.pick(inp.value.trim()); }
+      inp.blur();
+    } else if (e.key === 'Escape' && st.open) { e.stopPropagation(); if (opt.cur) inp.value = opt.cur() || ''; close(); inp.blur(); }
+  });
+  inp.addEventListener('blur', () => setTimeout(() => { if (st.open) { close(); if (opt.onBlur) opt.onBlur(inp.value.trim()); } }, 130));
+  menu.addEventListener('mousedown', e => { e.preventDefault(); const o = e.target.closest('.opt'); if (o) { choose(+o.dataset.i); inp.blur(); } });
+  const caret = $('.caret', box);
+  if (caret) caret.addEventListener('mousedown', e => { e.preventDefault(); if (st.open) { close(); inp.blur(); } else inp.focus(); });
+  box.addEventListener('mousedown', e => { if (e.target === box || e.target.tagName === 'SPAN' && e.target.parentNode === box) { e.preventDefault(); inp.focus(); } });
+  return { close };
+}
+// Tarayıcı otomatik doldurma / yazım önerisi hiçbir yazı alanında çıkmasın
+document.addEventListener('focusin', e => { const t = e.target; if (t && t.tagName === 'INPUT' && !t.dataset.af) { t.dataset.af = '1'; t.setAttribute('autocomplete', 'off'); t.setAttribute('spellcheck', 'false'); t.setAttribute('autocorrect', 'off'); t.setAttribute('writingsuggestions', 'false'); } });
 
 // ================================================================== sayfalar
 const PAGES = {};
@@ -255,14 +324,14 @@ PAGES.droplar = {
 function itemDialog(label, fromUnknown) {
   get('/api/items').then(list => {
     const it = list.find(i => i.name === label), known = !!it, kind = it ? it.kind : 'normal';
-    const opts = list.map(i => '<option value="' + esc(i.name) + '">').join('');
     modal('<h2>' + (known ? 'Eşyayı düzenle' : 'Eşya listesine ekle') + '</h2><div class="mut" style="margin-bottom:10px">' + (known ? '' : 'Okunan ad: ') + '<b style="color:var(--fg)">' + esc(label) + '</b></div>' +
       '<label class="lbl" for="i-name">Ad</label><input class="in" id="i-name" style="width:100%;margin:4px 0 10px" value="' + esc(label) + '">' +
       '<label class="lbl" for="i-price">Birim fiyat</label><input class="in" id="i-price" style="width:100%;margin:4px 0 2px" placeholder="50000 · 50k · 1.5m" value="' + (it && it.price ? it.price : '') + '">' +
       '<div class="lbl" style="margin-top:10px">Tür</div><div class="seg gold" id="i-kind" style="margin-top:4px">' + ['normal', 'valuable', 'track', 'junk'].map(k => '<button type="button" data-k="' + k + '" class="' + (k === kind ? 'on' : '') + '">' + KIND[k] + '</button>').join('') + '</div>' +
       '<p class="mut" style="font-size:13px;margin:8px 0 0">Değerli: düşünce ses + ekran görüntüsü + Telegram. <b>Kazanç dışı</b>: sayılır, adedi ve değeri listede görünür ama kazanca ve saatlik hıza katılmaz. Değersiz: listede hiç görünmez.</p>' +
-      (known ? '' : '<div class="lbl" style="margin-top:14px">Ya da: listedeki bir eşyanın yanlış okunuşu</div><input class="in" id="i-alias" list="i-list" style="width:100%;margin-top:4px" placeholder="Doğru eşyayı seç (boş bırak: yeni eşya)"><datalist id="i-list">' + opts + '</datalist>') +
+      (known ? '' : '<div class="lbl" style="margin-top:14px">Ya da: listedeki bir eşyanın yanlış okunuşu</div><div class="combo" id="i-aliasbox" style="margin-top:4px"><input class="in" id="i-alias" style="width:100%" placeholder="Doğru eşyayı seç (boş bırak: yeni eşya)"><div class="menu" role="listbox" hidden></div></div>') +
       '<div style="display:flex;gap:8px;margin-top:16px"><button class="btn gold" id="i-save">Kaydet</button><button class="btn ghost" data-act="close">Vazgeç</button>' + (known ? '<div class="grow"></div><button class="btn ghost" id="i-del">Listeden sil</button>' : '') + '</div>');
+    if ($('#i-aliasbox')) combo($('#i-aliasbox'), { items: () => list.map(i => i.name), right: n => { const i = list.find(x => x.name === n); return i && i.price ? fCoin(i.price) : ''; }, pick: () => {}, emptyText: 'Eşleşen eşya yok.' });
     let k = kind;
     $$('#i-kind button').forEach(b => b.onclick = () => { k = b.dataset.k; $$('#i-kind button').forEach(o => o.classList.toggle('on', o === b)); });
     $('#i-save').onclick = async () => {
@@ -571,10 +640,20 @@ else {
   $('#b-mute').onclick = () => act('mute');
   $('#b-mini').onclick = () => act('mini');
   $('#b-top').onclick = () => act('topmost', { on: !(S && S.topmost) });
-  const sp = $('#spot');
-  const commit = () => act('spot', { name: sp.value });
-  sp.addEventListener('change', commit);
-  sp.addEventListener('keydown', e => { if (e.key === 'Enter') sp.blur(); });
+  const spotRates = {};
+  let spotRatesAt = 0;
+  const commitSpot = async name => { const r = await act('spot', { name }); if (r) { $('#spot').value = r.spot; if (S) { S.spot = r.spot; S.spots = r.spots; } } };
+  combo($('#spotbox'), {
+    items: () => S ? S.spots : [], cur: () => S ? (S.spot || '') : '', allowNew: true,
+    right: n => { const r = spotRates[n]; return r ? '~' + fCoin(r.rate) + '/sa · ' + r.n + ' oturum' : ''; },
+    emptyText: 'Henüz spot yok. Bir ad yazıp Enter’a bas.',
+    onOpen: async redraw => {                       // spotların geçmiş ortalaması (dakikada en çok bir kez sorulur)
+      if (Date.now() - spotRatesAt < 60000) return;
+      spotRatesAt = Date.now();
+      try { const h = await get('/api/history'); for (const s of h.spots) spotRates[s.spot] = s; redraw(); } catch (e) { /* ortalamasız göster */ }
+    },
+    pick: commitSpot, onBlur: v => { if (S && v !== (S.spot || '')) commitSpot(v); }
+  });
 }
 setRoute();
 poll();

@@ -1,5 +1,23 @@
-KO TAKIP v4.3 - kullanim
+KO TAKIP v4.4 - kullanim
 ========================
+
+4.4 DUZELTMELER
+- EXE'DE ANI KAPANMA ('baglanti yok'): 4.3 exe'sinde Tesseract'in DLL'leri exe'nin kok klasorune konuyordu;
+  aralarindaki libffi-8.dll, Python'un ayni adli dosyasinin YERINI ALMISTI (ekran yakalama ve pencere bulma
+  cagrilari yabanci bir kutuphaneyle calisiyordu). Kaynak koddan calistirinca sorun yoktu. Artik Tesseract exe'nin
+  icine tek bir zip olarak girer ve ilk calistirmada %LOCALAPPDATA%\KO_Takip\tesseract altina acilir (bir kez,
+  birkac saniye); iki DLL takimi hic karsilasmaz.
+- PARTI ADLARI: parti panelindeki adlar bazen yanlis ya da 'Uye 2' gorunuyor, bozuk okumalar Drop'lar tablosunda
+  bos 'hayalet' kisiler olusturuyordu. Artik ad satiri sabit konumdan kesilir, birkac okuma oylanir ve yalnizca
+  bilinen uyelerle eslestirilir (Ayarlar -> Parti uyeleri, kendi adin, drop satirlarinda gecen adlar).
+  Listede olmayan uye, ayni yazim uc kez okunana kadar 'Uye N' gorunur: yeni uyeleri Parti uyeleri'ne ekle.
+- SPOT ALANI: tarayicinin kendi listesi / otomatik doldurma onerileri yerine uygulamanin menusu acilir
+  (spotlarin gecmis ortalamasiyla). Yazarak suz, ok tuslari + Enter ile sec, yeni ad yazip Enter ile ekle.
+- SORUN KAYITLARI (uygulamanin yaninda): cokme_kaydi.txt (ani kapanma olursa o an ne yapiyordu),
+  arayuz_teshis.txt (acilis, pencere, tepsi, takip baslangici, kapanis nedeni). Pencere artik 'uygulama kapandi',
+  'bu pencere eski acilistan kalmis' ve 'arayuz hatasi' durumlarini ayri ayri soyler.
+- Takip surerken uygulama hicbir kosulda kendiliginden kapanmaz; acilista onceki kopyadan kalan pencere kapatilir.
+
 
 4.3 YENILIKLER
 - YENI ARAYUZ: uygulama artik koyu, oyuncuya gore tasarlanmis yeni pencereyle acilir (Canli, Drop'lar, Olaylar,

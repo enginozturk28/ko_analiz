@@ -1,12 +1,12 @@
 {
-  "version": "4.3",
-  "date": "2026-11-22 06:05",
+  "version": "4.4",
+  "date": "2026-11-22 07:05",
   "exe": "KO_Takip.exe",
-  "size": 120894719,
-  "sha256": "6e46dfc09972ea7a47ac35d9882d8e204ec5c4498c540286e6afa50ad20af364",
-  "notes": "Yeni özellikler eklendi, arayüz güncellendi.",
+  "size": 122774890,
+  "sha256": "aee949423f894827c9f2170602f48195a3086d97753eb00b26cee88604514683",
+  "notes": "",
   "prices": {
     "file": "esyalar.varsayilan.json",
-    "sha256": "cb2e6affb77bfef0b09ed9d67c678d7db39d8d50e5655abcf524b8c91628608e"
+    "sha256": "dde6b55b2b3edfe1d2c9aad720ada528d8049c2e98f57fed42b79b4e1d12f883"
   }
 }

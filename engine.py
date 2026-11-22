@@ -19,6 +19,19 @@ import ko_takip as kt          # Worker, grab_game, dosya yolları (klasik aray�
 
 UPDATE_EVERY = 6 * 3600
 EVENT_MAX = 600
+DIAG_PATH = os.path.join(kt.APP_DIR, "arayuz_teshis.txt")
+_diag_lock = threading.Lock()
+
+
+def diag(text):
+    """Yeni arayüzün yaşam döngüsü kaydı (arayuz_teshis.txt): açılış, pencere, tepsi, takip başlangıcı, kapanış
+    nedeni, arayüz hataları. Sorun olduğunda neyin nerede koptuğu buradan okunur."""
+    try:
+        with _diag_lock:
+            with open(DIAG_PATH, "a", encoding="utf-8") as f:
+                f.write("%s  %s\n" % (datetime.datetime.now().strftime("%d.%m %H:%M:%S"), text))
+    except Exception:
+        pass
 
 
 def _jpeg(frame, max_w=1600, q=82):
@@ -57,6 +70,8 @@ class Engine(object):
         self.restart_args = None
         self.tray = None
         self.ui_seen = {}                # pencere adı -> son istek zamanı
+        self._ui_errors = set()
+        self._tick_logged = False
         self.tg = tgmod.Telegram(self.cfg, status_fn=self._tg_status, shot_fn=self._tg_shot,
                                  log_fn=lambda t: self._tg_error(t), action_fn=self._tg_action)
         self._setup_tray()
@@ -86,10 +101,14 @@ class Engine(object):
         with self.lock:
             if self.worker:
                 return True, "Takip zaten çalışıyor."
+            diag("takip başlatılıyor…")
             if not core.tesseract_version():
                 return self._fail("Tesseract OCR bulunamadı ya da çalışmıyor. Kur_ve_Baslat.bat'ı tekrar çalıştır.")
+            diag("tesseract tamam; oyundan kare alınıyor")
             try:
                 fr, warn, _src, found = kt.grab_game(self.cfg)
+                diag("kare: %s · kaynak %s · pencere %s · uyarı %r" % (
+                    None if fr is None else "%dx%d" % (fr.shape[1], fr.shape[0]), _src, found, warn))
             except Exception:
                 kt.log_error("başlangıç yakalama", traceback.format_exc())
                 fr, warn, found = None, "Görüntü alınamadı", False
@@ -109,13 +128,16 @@ class Engine(object):
             self.started_at = time.time()
             self.last_autosave = time.time()
             self._hour_sent = 0
+            self._tick_logged = False
             self.worker.start()
+            diag("işçi başlatıldı")
             msg = "Takip başladı%s (%s)" % (" · " + self.cfg["spot"] if self.cfg.get("spot") else "",
                                            "oyun penceresi bulundu" if found else "oyun penceresi bulunamadı, ekrandan okunacak")
             self.event(msg)
             return True, msg
 
     def _fail(self, msg):
+        diag("takip başlatılamadı: %s" % msg)
         self.event(msg, "warn")
         return False, msg
 
@@ -276,8 +298,10 @@ class Engine(object):
                 if kind == "drop":
                     continue                              # droplar akışta gösterilir (olay listesini doldurmasın)
                 if kind == "error":
+                    diag("işçi hatası: %s" % text)
                     self.event("HATA: " + text, "warn")
                 elif kind == "fatal":
+                    diag("işçi durdu (ölümcül): %s" % text)
                     self.event(text, "alarm")
                     self._finish_worker()
                 else:
@@ -294,6 +318,10 @@ class Engine(object):
             tr = self._tr()
             now = time.time()
             if tr:
+                if not self._tick_logged and tr.dbg.get("ticks", 0) >= 3:
+                    self._tick_logged = True
+                    diag("ilk turlar tamam: %d tur · %s ms · kaynak %s" % (tr.dbg.get("ticks", 0), tr.dbg.get("ms"),
+                                                                           tr.dbg.get("source")))
                 if now - self.last_autosave >= max(1, int(self.cfg.get("autosave_min", 5))) * 60:
                     self.last_autosave = now
                     try:
@@ -372,7 +400,15 @@ class Engine(object):
         """Pencere açık mı? Simge durumundaki pencerede tarayıcı sayfayı uyuttuğu için (istekler seyrekleşir) önce
         pencerenin kendisine bakılır; bilinemiyorsa son isteğin zamanına (uyuyan sayfa en az dakikada bir sorar)."""
         ex = self.shell.exists(name) if self.shell else None
-        return ex if ex is not None else self.ui_alive(name, within=150)
+        return bool(ex) or self.ui_alive(name, within=150)
+
+    def ui_error(self, text, where=""):
+        """Arayüz (sayfa) bir hata yakaladığında buraya bildirir; kayda geçer."""
+        key = (str(text)[:200], str(where)[:60])
+        if key in self._ui_errors or len(self._ui_errors) > 40:
+            return
+        self._ui_errors.add(key)
+        diag("ARAYÜZ HATASI [%s]: %s" % (key[1], str(text)[:1500]))
 
     def bench(self, snap):
         """Bu oturumun hızı, aynı spotun geçmiş ortalamasına göre."""
@@ -905,7 +941,7 @@ class Engine(object):
                 u.update(label="Güncelleme başarısız: %s" % (str(e) or e.__class__.__name__), tone="warn")
                 self.event("Güncelleme başarısız: %s" % e, "warn")
                 return
-            self.quit()
+            self.quit(why="güncelleme kuruluyor")
         threading.Thread(target=job, daemon=True).start()
 
     # ================================================================== tepsi / kapanış
@@ -913,15 +949,19 @@ class Engine(object):
         want = bool(self.cfg.get("tray_enabled", True))
         if want and not self.tray:
             t = traymod.Tray(lambda: self.shell and self.shell.show("main"), lambda: self.start(), lambda: self.stop(),
-                             self.quit, lambda: self.worker is not None, lambda: self.toggle_pause(),
+                             lambda: self.quit(why="tepsi menüsü: Çıkış"), lambda: self.worker is not None,
+                             lambda: self.toggle_pause(),
                              lambda: bool(self.worker and self.worker.tracker.paused))
             self.tray = t if t.ok else None
+            diag("tepsi simgesi: %s" % ("tamam" if self.tray else "OLUŞTURULAMADI (pystray yok ya da hata)"))
         elif not want and self.tray:
             self.tray.stop()
             self.tray = None
 
-    def quit(self, save=True):
+    def quit(self, save=True, why=""):
         """Uygulamayı kapatır (takip sürüyorsa rapor kaydedilir)."""
+        diag("KAPANIŞ istendi: %s | çağıran: %s" % (why or "-", " < ".join(
+            "%s:%d" % (os.path.basename(f.filename), f.lineno) for f in reversed(traceback.extract_stack(limit=5)[:-1]))))
         try:
             if self.worker:
                 self.stop() if save else self._finish_worker()

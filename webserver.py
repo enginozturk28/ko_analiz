@@ -223,7 +223,9 @@ class Server(object):
                 except Exception:
                     pass
         elif a == "quit":
-            threading.Thread(target=e.quit, daemon=True).start()
+            threading.Thread(target=lambda: e.quit(why="arayüz: Uygulamayı kapat"), daemon=True).start()
+        elif a == "ui_error":
+            e.ui_error(b.get("text"), b.get("where"))
         else:
             raise ValueError("Bilinmeyen komut: %s" % a)
         return {"ok": True}

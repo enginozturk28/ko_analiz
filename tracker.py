@@ -98,6 +98,8 @@ class Tracker(object):
             self.party_hp = []
             self._hp_low = {}
             self._hp_alarmed = set()
+            # parti paneli adları: okuma zamanı, slot başına oylar, son karar (oylar eşitlenince ad gidip gelmesin)
+            self._pn = {"t": 0.0, "n": 0, "votes": {}, "last": {}, "variant": 0}
             self.inv = {"visible": False, "used": 0, "total": 0, "seen": False, "eta": None}
             self._inv_hist = collections.deque(maxlen=1500)    # (zaman, dolu slot) — dolma tahmini için
             self._inv_warned = False
@@ -348,7 +350,7 @@ class Tracker(object):
             return
         main = self.main_display()
         n_other = max(0, (self.party_now or self.ref or 1) - 1)
-        names = [m["name"] for m in self.party_hp if m["name"] != main and not m["name"].startswith("Üye ")]
+        names = [m["name"] for m in self.party_hp if m["name"] != main and m.get("known")]
         h = int((time.time() - self.started) // 3600)
         if names and len(names) >= n_other:
             for nm in names:
@@ -507,8 +509,8 @@ class Tracker(object):
             return
         max_slots = 8 if panel else max(2, min(8, max(self.party_now or 0, self.ref)))
         slots = self.hp.analyze(frame, max_slots)
-        names = self.hp.read_names(frame, slots) if slots else {}
         now = time.time()
+        raw_names = self.hp.read_names(frame, slots, variant=self._pn["variant"]) if self._names_due(slots, now) else None
         thr = int(self.cfg.get("hp_threshold", 30))
         secs = float(self.cfg.get("hp_seconds", 3))
         alarms = self.on("hp_enabled")
@@ -518,20 +520,15 @@ class Tracker(object):
                 self.dbg["board"] = len(slots)
                 self._party_count(len(slots), now)
             members, seen = [], set()
+            chosen = self._party_names(slots, raw_names)
             for s in slots:
-                raw = names.get(s["slot"])
-                nk = self.names.resolve(raw, party_only=True) if raw else None
-                if not panel and not s.get("bar", True) and (nk is None or nk[0] != "p"):
+                who, known = chosen.get(s["slot"], ("Üye %d" % (s["slot"] + 1), False))
+                if not panel and not s.get("bar", True) and not known:
                     continue                    # boş bar + partide olmayan ad: oyun dünyası, sayma
-                if nk is None:
-                    who = "Üye %d" % (s["slot"] + 1)
-                elif nk == self.main_key:
-                    who = self.main_display()
-                else:
-                    who = self.names.display(nk)
                 pct = int(round(s["pct"]))
                 watched = alarms and self._hp_watch(who)
-                members.append({"name": who, "pct": pct, "watched": watched, "low": who in self._hp_alarmed})
+                members.append({"name": who, "pct": pct, "watched": watched, "low": who in self._hp_alarmed,
+                                "known": known})
                 seen.add(who)
                 if not watched:
                     self._hp_low.pop(who, None)
@@ -557,6 +554,67 @@ class Tracker(object):
                 self.version += 1
             self.party_hp = members
             self.state["hp"] = bool(self._hp_alarmed)
+
+    # --------------------------------------------------- parti paneli adları (oylama)
+    def _names_due(self, slots, now):
+        """Parti adları şimdi (yeniden) okunsun mu? Adlar belirsizken 2,5 sn'de bir, oturunca 15 sn'de bir okunur.
+        Kişi sayısı değişince oylar sıfırlanır (biri çıkınca alttakiler yukarı kayar)."""
+        pn = self._pn
+        if not slots:
+            return False
+        if len(slots) != pn["n"]:
+            pn.update(n=len(slots), votes={}, last={}, t=0.0)
+        settled = all(self._slot_choice(s["slot"])[2] for s in slots)
+        if now - pn["t"] < (15.0 if settled else 2.5):
+            return False
+        pn["t"] = now
+        pn["variant"] ^= 1
+        return True
+
+    def _slot_choice(self, slot):
+        """Bir slotun oyları: (bilinen üye anahtarı ya da None, tutarlı ham okuma ya da None, karar oturdu mu)."""
+        v = self._pn["votes"].get(slot)
+        if not v:
+            return None, None, False
+        keys = collections.Counter(k for k, _r in v if k)
+        key = None
+        if keys:
+            top = keys.most_common(2)
+            if (len(top) == 1 or top[0][1] > top[1][1]) and (top[0][1] >= 2 or len(v) <= 2):
+                key = top[0][0]
+        raw = None
+        raws = collections.Counter(r for _k, r in v if r)
+        if raws and not key:
+            r1, c1 = raws.most_common(1)[0]
+            if c1 >= 3 and len(r1) >= 4:
+                raw = r1                        # listede olmayan üye: aynı yazı en az 3 kez okunduysa göster
+        return key, raw, bool(key and keys[key] >= 2) or len(v) >= 8
+
+    def _party_names(self, slots, raw_names):
+        """Okumaları oylara işler ve her slot için gösterilecek adı seçer: {slot: (ad, bilinen_üye_mi)}.
+        Panel okuması isim defterine KİŞİ EKLEMEZ; yalnızca bilinen üyelerle (Ayarlar'daki parti üyeleri, kendi
+        adın, drop satırlarında geçen adlar) eşleştirilir. Bir kişi yalnızca bir slotta olabilir. (kilit altında)"""
+        pn = self._pn
+        if raw_names is not None:
+            for s in slots:
+                raw = raw_names.get(s["slot"])
+                key = self.names.match(raw)[0] if raw else None
+                pn["votes"].setdefault(s["slot"], collections.deque(maxlen=12)).append((key, raw))
+        out, used = {}, set()
+        strength = lambda s: -sum(1 for k, _r in pn["votes"].get(s["slot"], ()) if k)
+        for s in sorted(slots, key=strength):
+            key, raw, _ok = self._slot_choice(s["slot"])
+            prev = pn["last"].get(s["slot"])
+            if not key and prev and any(k == prev for k, _r in pn["votes"].get(s["slot"], ())):
+                key = prev                      # oylar eşit: son kararı koru
+            if key:
+                pn["last"][s["slot"]] = key
+            if key and key not in used:
+                used.add(key)
+                out[s["slot"]] = (self.main_display() if key == self.main_key else self.names.display(key), True)
+            elif raw and not key:
+                out[s["slot"]] = (raw, False)
+        return out
 
     # --------------------------------------------------- kendi can / mana
     def process_self(self, frame):
@@ -1002,15 +1060,16 @@ def diagnose(frame, regions, cfg=None):
             ph = detectors.PartyHP()
             slots = ph.analyze(crop)
             names = ph.read_names(crop, slots, force=True)
+            names2 = ph.read_names(crop, slots, force=True, variant=1) if slots else {}
             if not slots:
                 lines.append("Parti üyesi görünmüyor (solo oynuyorsan normal; partideysen kutu parti panelini kapsamalı).")
             else:
                 lines.append("Parti: %d üye" % len(slots))
             for s in slots:
-                raw = names.get(s["slot"])
-                key = nb.resolve(raw) if raw else None
-                who = nb.display(key) if key and key[0] == "p" else (raw or "Üye %d" % (s["slot"] + 1))
-                lines.append("  %-14s %%%d" % (who, round(s["pct"])))
+                raw, raw2 = names.get(s["slot"]), names2.get(s["slot"])
+                key = nb.match(raw)[0] or nb.match(raw2)[0]
+                who = nb.display(key) if key else (raw or raw2 or "Üye %d" % (s["slot"] + 1))
+                lines.append("  %-14s %%%d%s" % (who, round(s["pct"]), "" if key else "   (bilinen üyelerle eşleşmedi)"))
         else:
             dc, dead = core.alert_flags(core.ocr_text(core.prep_for_ocr(crop, 2), psm=6))
             lines.append("Disconnect yazısı: %s · Ölüm yazısı: %s" % ("VAR" if dc else "yok", "VAR" if dead else "yok"))

@@ -237,7 +237,7 @@
    "junk": false,
    "name": "Dungeon Key",
    "price": 0,
-   "track": false,
+   "track": true,
    "valuable": false
   },
   {
@@ -453,7 +453,7 @@
    "junk": false,
    "name": "Key of Hell",
    "price": 0,
-   "track": false,
+   "track": true,
    "valuable": false
   },
   {
@@ -573,7 +573,7 @@
    "junk": false,
    "name": "Potion of Sagacity",
    "price": 0,
-   "track": false,
+   "track": true,
    "valuable": false
   },
   {
@@ -581,7 +581,7 @@
    "junk": false,
    "name": "Potion of Soul",
    "price": 0,
-   "track": false,
+   "track": true,
    "valuable": false
   },
   {

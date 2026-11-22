@@ -6,26 +6,80 @@ import os, re, sys, json, time, difflib, datetime, html, collections, threading
 import numpy as np
 import cv2
 
-VERSION = "4.3"
+VERSION = "4.4"
 FROZEN = getattr(sys, "frozen", False)
 # Ayarlar, raporlar, geçmiş: exe'nin / betiğin yanında. Gömülü dosyalar (Tesseract): exe'nin içinde.
 APP_DIR = os.path.dirname(os.path.abspath(sys.executable if FROZEN else __file__))
 RES_DIR = getattr(sys, "_MEIPASS", APP_DIR)
 HERE = APP_DIR
 
+TESS_INFO = {"path": "", "note": ""}          # hangi Tesseract kullanılıyor (teşhis kaydı için)
+
+
+def _bundled_tesseract(exe_name):
+    """exe'nin içindeki tesseract.zip'i BİR KEZ kalıcı bir klasöre açar ve tesseract yolunu döndürür (yoksa None).
+
+    Neden ayrı klasör: Tesseract kendi (MinGW ile derlenmiş) DLL'leriyle gelir; aralarında Python'un kendi
+    DLL'leriyle AYNI ADI taşıyanlar var (libffi-8.dll, zlib1.dll). 4.2-4.3 derlemesinde bu DLL'ler exe'nin kök
+    klasörüne konmuştu: Tesseract'ın libffi-8.dll'i Python'unkinin yerini aldı, yani exe'de ctypes (pencere bulma,
+    ekran yakalama çağrıları) yabancı bir libffi ile çalıştı. 4.4: Tesseract tek bir zip olarak gömülür (PyInstaller
+    içine bakmaz, hiçbir şeyi köke taşımaz) ve %LOCALAPPDATA%\\KO_Takip\\tesseract altına açılır; iki DLL takımı
+    hiç karşılaşmaz. Açma yalnızca ilk çalıştırmada (ve yeni sürümde) yapılır."""
+    z = os.path.join(RES_DIR, "tesseract.zip")
+    if not os.path.isfile(z):
+        return None
+    import zipfile, zlib, shutil, tempfile
+    try:
+        size = os.path.getsize(z)
+        with open(z, "rb") as f:
+            f.seek(max(0, size - 65536))
+            stamp = "%d-%08x" % (size, zlib.crc32(f.read()) & 0xffffffff)     # zip'in dizini: içerik değişince değişir
+        base = os.path.join(os.environ.get("LOCALAPPDATA") or tempfile.gettempdir(), "KO_Takip", "tesseract")
+        dest = os.path.join(base, stamp)
+        exe = os.path.join(dest, exe_name)
+        if not (os.path.exists(os.path.join(dest, ".tamam")) and os.path.exists(exe)):
+            t0 = time.time()
+            os.makedirs(base, exist_ok=True)
+            tmp = "%s.%d.tmp" % (dest, os.getpid())
+            shutil.rmtree(tmp, ignore_errors=True)
+            with zipfile.ZipFile(z) as zf:
+                zf.extractall(tmp)
+            if os.name != "nt":
+                os.chmod(os.path.join(tmp, exe_name), 0o755)
+            open(os.path.join(tmp, ".tamam"), "w").close()
+            try:
+                os.replace(tmp, dest)
+            except OSError:
+                if os.path.exists(os.path.join(dest, ".tamam")):
+                    shutil.rmtree(tmp, ignore_errors=True)        # aynı anda açılan başka kopya bitirmiş
+                else:
+                    shutil.rmtree(dest, ignore_errors=True)       # yarım kalmış eski deneme
+                    os.replace(tmp, dest)
+            TESS_INFO["note"] = "exe'den açıldı (%.1f sn)" % (time.time() - t0)
+            for d in os.listdir(base):                            # eski sürümlerin kopyaları yer tutmasın
+                if d != stamp:
+                    shutil.rmtree(os.path.join(base, d), ignore_errors=True)
+        return exe if os.path.exists(exe) else None
+    except Exception as e:
+        TESS_INFO["note"] = "gömülü Tesseract açılamadı: %r" % (e,)
+        return None
+
+
 try:
     import pytesseract
     _exe = "tesseract.exe" if os.name == "nt" else "tesseract"
-    for _p in (os.path.join(RES_DIR, _exe) if FROZEN else "",     # exe'ye gömülü Tesseract (4.2: kök klasörde)
+    _own = _bundled_tesseract(_exe) if FROZEN else None
+    for _p in (_own or "",                                         # exe'ye gömülü Tesseract (4.4: ayrı klasöre açılır)
                os.path.join(RES_DIR, "tesseract", _exe),          # eski derleme düzeni
                os.path.join(APP_DIR, "tesseract", _exe),
                r"C:\Program Files\Tesseract-OCR\tesseract.exe",
                r"C:\Program Files (x86)\Tesseract-OCR\tesseract.exe",
                os.path.join(os.environ.get("LOCALAPPDATA", ""), "Programs", "Tesseract-OCR", "tesseract.exe")):
-        if os.path.exists(_p):
+        if _p and os.path.exists(_p):
             pytesseract.pytesseract.tesseract_cmd = _p
+            TESS_INFO["path"] = _p
             _td = os.path.join(os.path.dirname(_p), "tessdata")
-            if os.path.isdir(_td) and os.path.dirname(_p).startswith((RES_DIR, APP_DIR)):
+            if os.path.isdir(_td) and (_p == _own or os.path.dirname(_p).startswith((RES_DIR, APP_DIR))):
                 os.environ["TESSDATA_PREFIX"] = _td        # gömülü Tesseract kendi dil dosyasını bulsun
             break
 except ImportError:  # pragma: no cover
@@ -582,6 +636,20 @@ class NameBook(object):
         if len(nm) < 3 or not self.party.spell:
             return 0.0
         return self.party.scores(nm)[0][0]
+
+    def match(self, raw):
+        """Parti panelinden okunan adı BİLİNEN parti üyelerine eşler; deftere hiçbir şey eklemez.
+        (Panel yazısı oyun dünyasının üstünde durduğu için bozuk okunabilir; bozuk okuma yeni bir kişi sayılırsa
+        drop tablosunda hayalet kişiler oluşur.) Dönüş: (anahtar ya da None, benzerlik)."""
+        nm = _clean_name(raw)
+        if len(nm) < 3 or not self.party.spell:
+            return None, 0.0
+        sc = self.party.scores(nm)
+        b1 = sc[0][0]
+        b2 = sc[1][0] if len(sc) > 1 else 0.0
+        if b1 >= 0.8 or (b1 >= 0.6 and b1 - b2 >= 0.12):
+            return ("p", sc[0][1]), b1
+        return None, b1
 
     def resolve(self, raw, party_only=False):
         """party_only: partideyken drop satırları sadece parti üyelerinden gelir; en yakın üye seçilir."""

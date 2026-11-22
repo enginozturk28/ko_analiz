@@ -47,7 +47,8 @@ copy /y "%TESS%\tessdata\eng.traineddata" build_tess\tessdata\ >nul
 if exist "%TESS%\tessdata\configs" xcopy /e /i /q /y "%TESS%\tessdata\configs" build_tess\tessdata\configs >nul
 
 echo [3/3] KO_Takip.exe olusturuluyor (birkac dakika surebilir)...
-rem Ayarlar KO_Takip.spec dosyasinda (Tesseract tek kopya, gereksiz video eklentisi haric: exe ~70 MB kuculur).
+rem Ayarlar KO_Takip.spec dosyasinda. 4.4: Tesseract exe'nin icine tek bir zip olarak girer (kendi DLL'leri
+rem Python'unkilerle karismasin diye); ilk calistirmada %LOCALAPPDATA%\KO_Takip\tesseract altina acilir.
 %PY% -m PyInstaller --noconfirm --clean KO_Takip.spec
 if errorlevel 1 (
   echo Olusturma basarisiz oldu. Yukaridaki hatayi Claude'a ilet.

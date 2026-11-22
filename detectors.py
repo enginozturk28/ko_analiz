@@ -248,7 +248,8 @@ class PartyHP(object):
     sadece kırmızıya bakıyordu: o üyeler hiç görülmüyor, canları izlenmiyordu). Artık renk yerine YAPIYA bakılır:
     mavi olmayan doygun renkli bir şerit + hemen altında aynı sol kenardan başlayan mavi mana barı = bir üye.
     Canı 0 olan (ölü) üye mana barından tanınır; böylece slot sayısı = partideki kişi sayısıdır."""
-    NAME_EVERY = 10.0
+    NAME_Y = (24, 42)             # ad satırı: can barının üst kenarından itibaren (panel ölçeklenmez; sabit düzen)
+    NAME_X = 16                   # barın sol başından itibaren (sınıf simgesinin sağı)
     REQUIRE_ICON = True           # tek üyelik sonuçta sınıf simgesi de aranır (yanlış pozitif olmasın)
     MANA_H = (2, 9)               # mana barının yüksekliği (piksel aralığı)
 
@@ -264,8 +265,6 @@ class PartyHP(object):
         self.y0 = None
         self.bar_h = 8
         self.names = {}           # slot -> okunan ad
-        self._name_t = 0.0
-        self._nslots = 0
 
     @staticmethod
     def red_mask(fr):
@@ -473,23 +472,36 @@ class PartyHP(object):
             slots.append(s)
         return slots[:max_slots]
 
-    def read_names(self, fr, slots, force=False):
-        now = time.time()
-        if not force and now - self._name_t < self.NAME_EVERY and len(slots) == self._nslots:
-            return self.names
-        self._name_t, self._nslots = now, len(slots)
+    def name_images(self, fr, slots, variant=0):
+        """Her üyenin ad satırını OCR'a hazırlar: [(slot, görüntü)].
+        Ad satırının yeri barın ölçülen kalınlığından DEĞİL sabit düzenden hesaplanır: kalınlık ölçümü 8-10 piksel
+        arasında oynadığında kesit yazının üstünü kırpıyor ya da alttaki üyenin çerçevesini içine alıyordu.
+        variant 1: ikili (Otsu) görüntü — aynı yazının farklı bir okuması; oylamaya çeşitlilik katar."""
         H, W = fr.shape[:2]
-        names = {}
+        x0 = min(W - 10, (self.tx0 or 0) + self.NAME_X)
+        out = []
         for s in slots:
-            y0 = s["y"] + int(self.bar_h * 2.9)
-            y1 = min(H, y0 + int(self.bar_h * 2.4))
-            x0 = min(W - 10, (self.tx0 or 0) + 16)
-            if y1 - y0 < 6:
+            y0, y1 = s["y"] + self.NAME_Y[0], min(H, s["y"] + self.NAME_Y[1])
+            if y1 - y0 < 8:
                 continue
-            txt = core.ocr_text(core.prep_for_ocr(fr[y0:y1, x0:W], 4), psm=7)
-            m = re.search(r"[A-Za-z0-9_]{3,}", txt or "")
-            if m:
-                names[s["slot"]] = m.group(0)
+            img = core.prep_for_ocr(fr[y0:y1, x0:W], 4)
+            if variant:
+                img = cv2.threshold(img, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)[1]
+            out.append((s["slot"], img))
+        return out
+
+    def read_names(self, fr, slots, force=False, variant=0):
+        """Ad satırlarını okur: {slot: ad}. Bütün üyeler tek Tesseract çağrısında okunur. Yazı oyun dünyasının
+        üstüne çizildiği için (arkası sabit değil) tek okuma güvenilmezdir; ne zaman okunacağına ve okumaların
+        oylanmasına çağıran karar verir (tracker.process_party_hp).
+        Okunan metnin TAMAMI kullanılır: Tesseract adın ortasına boşluk koyarsa ('Silent Boss') eskiden yalnızca
+        ilk parça ('Silent') alınıyordu."""
+        imgs = self.name_images(fr, slots, variant)
+        names = {}
+        for (slot, _im), t in zip(imgs, core.ocr_lines([im for _s, im in imgs])):
+            nm = core._clean_name(t)
+            if len(nm) >= 3:
+                names[slot] = nm
         self.names = names
         return names
 

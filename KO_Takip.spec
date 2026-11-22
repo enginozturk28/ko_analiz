@@ -1,25 +1,41 @@
 # -*- mode: python ; coding: utf-8 -*-
 # KO Takip — PyInstaller ayarları. Exe_Olustur.bat bu dosyayı kullanır:  python -m PyInstaller --noconfirm --clean KO_Takip.spec
 #
-# 4.2 değişiklikleri (exe ~195 MB -> ~125 MB):
-#  - Tesseract (tesseract.exe + DLL'leri) exe'nin kök klasörüne TEK kopya olarak girer. Önceden 'tesseract\'
-#    alt klasörüne veri olarak ekleniyor, PyInstaller aynı DLL'leri bir kez de köke kopyalıyordu (~50 MB çift).
-#  - OpenCV'nin video eklentisi (opencv_videoio_ffmpeg*.dll, ~17 MB) alınmaz; uygulama video okumaz.
-#  - osd.traineddata alınmaz (sayfa yönü tespiti; kullanılan okuma kiplerinde gerekmez).
-import glob, os
+# 4.4 — Tesseract artık exe'nin içine TEK BİR ZIP olarak girer (tesseract.zip) ve ilk çalıştırmada
+#   %LOCALAPPDATA%\KO_Takip\tesseract altına açılır (core._bundled_tesseract).
+#   Neden: Tesseract kendi (MinGW derlemesi) DLL'leriyle gelir; aralarında Python'un kendi DLL'leriyle aynı adı
+#   taşıyanlar var (libffi-8.dll, zlib1.dll). 4.2-4.3'te bu DLL'ler exe'nin kök klasörüne 'binaries' olarak
+#   konuyordu: Tesseract'ın libffi-8.dll'i Python'unkinin YERİNİ ALDI ve exe'de ctypes yabancı bir libffi ile çalıştı
+#   (yalnızca exe'de görülen ani kapanmanın baş şüphelisi). Zip'in içine PyInstaller bakmaz: hiçbir DLL köke
+#   taşınmaz, iki takım hiç karşılaşmaz. Kökte yalnızca Python'un ve paketlerin kendi DLL'leri kalır.
+# 4.2 — OpenCV'nin video eklentisi (opencv_videoio_ffmpeg*.dll, ~17 MB) alınmaz; uygulama video okumaz.
+import os, zipfile
 
 T = "build_tess"                                    # Exe_Olustur.bat Tesseract'ı buraya kopyalar
-binaries = [(f, ".") for f in glob.glob(os.path.join(T, "*.dll"))]
-if os.path.exists(os.path.join(T, "tesseract.exe")):
-    binaries.append((os.path.join(T, "tesseract.exe"), "."))
-datas = [(os.path.join(T, "tessdata"), "tessdata")] if os.path.isdir(os.path.join(T, "tessdata")) else []
-# 4.3: yeni arayüzün dosyaları (sayfa, stil, betik, yazı tipleri) ve pencere simgesi exe'nin içine girer
-datas += [("webui", "webui"), ("ikon.ico", ".")]
+datas = [("webui", "webui"), ("ikon.ico", ".")]     # yeni arayüzün dosyaları + pencere simgesi
+
+_tess = next((f for f in ("tesseract.exe", "tesseract") if os.path.exists(os.path.join(T, f))), None)
+if _tess:
+    _zip = os.path.join(T, "tesseract.zip")
+    if os.path.exists(_zip):
+        os.remove(_zip)
+    with zipfile.ZipFile(_zip, "w", zipfile.ZIP_DEFLATED, compresslevel=6) as z:
+        for f in sorted(os.listdir(T)):             # tesseract.exe + bütün DLL'leri (kendi klasöründe eksiksiz dursun)
+            p = os.path.join(T, f)
+            if os.path.isfile(p) and f != "tesseract.zip":
+                z.write(p, f)
+        for root, _dirs, files in os.walk(os.path.join(T, "tessdata")):
+            for f in sorted(files):
+                p = os.path.join(root, f)
+                z.write(p, os.path.relpath(p, T))
+    datas.append((_zip, "."))
+else:
+    print("UYARI: %s içinde tesseract bulunamadı; exe Tesseract'sız olacak (kurulu Tesseract aranır)." % T)
 
 a = Analysis(
-    ["ko_baslat.py"],                                # 4.3: başlatıcı (yeni arayüz; --klasik ile eski arayüz)
+    ["ko_baslat.py"],                                # başlatıcı (yeni arayüz; --klasik ile eski arayüz)
     pathex=[],
-    binaries=binaries,
+    binaries=[],
     datas=datas,
     hiddenimports=["pystray._win32", "windows_capture", "engine", "webserver", "shell", "ko_takip", "autodetect"],
     hookspath=[],
@@ -29,6 +45,10 @@ a = Analysis(
     noarchive=False,
 )
 a.binaries = [b for b in a.binaries if "opencv_videoio_ffmpeg" not in os.path.basename(b[0]).lower()]
+# Güvenlik ağı: kök klasöre Tesseract klasöründen gelen hiçbir ikili dosya girmemeli (yukarıdaki çakışma).
+_bad = [b for b in a.binaries if os.path.abspath(b[1]).startswith(os.path.abspath(T) + os.sep)]
+if _bad:
+    raise SystemExit("HATA: Tesseract DLL'leri exe'nin kökune girmek üzereydi: %s" % ", ".join(b[0] for b in _bad[:8]))
 pyz = PYZ(a.pure)
 exe = EXE(
     pyz,

@@ -30,9 +30,25 @@ body.alarm{animation:glow 1.2s infinite}
 .brand .name{font-family:var(--num);font-weight:700;font-size:26px;letter-spacing:1.5px}
 .ver{background:none;border:0;padding:2px 0;font-size:12px;color:var(--mut)}
 .ver.new{background:var(--gold);color:#1B1300;font-weight:600;padding:5px 10px;border-radius:4px}
-.spot{display:flex;align-items:center;gap:8px;min-height:40px;padding:0 12px;background:var(--panel2);border:1px solid var(--line);border-radius:4px}
-.spot span{font-size:11px;color:var(--mut);letter-spacing:1px}
-.spot input{background:none;border:0;outline:0;width:210px;font-weight:600}
+.spot{display:flex;align-items:center;gap:8px;min-height:40px;padding:0 4px 0 12px;background:var(--panel2);border:1px solid var(--line);border-radius:4px;cursor:text}
+.spot>span{font-size:11px;color:var(--mut);letter-spacing:1px}
+.spot input{background:none;border:0;outline:0;width:200px;font-weight:600}
+.spot.open{border-color:var(--gold)}
+/* Açılır liste: tarayıcının kendi listesi/otomatik doldurması yerine uygulamanın menüsü */
+.combo{position:relative}
+.combo .caret{width:30px;height:30px;display:grid;place-items:center;background:none;border:0;color:var(--mut);transition:transform .12s}
+.combo.open .caret{transform:rotate(180deg);color:var(--gold)}
+.menu{position:absolute;top:calc(100% + 6px);left:-1px;min-width:calc(100% + 2px);width:max-content;max-width:460px;max-height:336px;overflow:auto;padding:4px;
+  background:#121823;border:1px solid var(--line2);border-top:2px solid var(--gold);border-radius:0 0 4px 4px;box-shadow:0 18px 48px rgba(0,0,0,.7);z-index:15;cursor:default}
+.menu[hidden]{display:none}
+.menu .opt{display:flex;align-items:center;justify-content:space-between;gap:28px;padding:9px 12px;border-radius:3px;cursor:pointer;white-space:nowrap}
+.menu .opt .nm{font-weight:500;overflow:hidden;text-overflow:ellipsis}
+.menu .opt .rt{font-family:var(--num);font-size:15px;color:var(--mut)}
+.menu .opt:hover{background:#1A2130}
+.menu .opt.act{background:var(--line);box-shadow:inset 2px 0 0 var(--gold)}
+.menu .opt.cur .nm{color:var(--gold)}
+.menu .opt.new .nm{color:var(--green)}
+.menu .hint{padding:10px 12px;color:var(--mut);font-size:13px;white-space:normal}
 .src{display:flex;align-items:center;gap:8px;font-size:12px;color:var(--mut)}
 .dot{width:8px;height:8px;border-radius:50%;display:inline-block;background:var(--mut)}
 .tools{display:flex;gap:8px}
