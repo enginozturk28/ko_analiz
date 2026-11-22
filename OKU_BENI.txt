@@ -1,5 +1,17 @@
-KO TAKIP v4.4 - kullanim
+KO TAKIP v4.5 - kullanim
 ========================
+
+4.5 DUZELTMELER
+- ANI KAPANMA ('KO Takip kapanmis ya da yanit vermiyor'): asil neden bulundu. Ekran yakalama kutuphanesinde
+  (windows-capture) bilinen bir hata var: ayni calismada yakalama oturumu durdurulup yeniden baslatilinca yerel kod
+  cokuyor, uygulama iz birakmadan kapaniyor. KO Takip her 'Baslat'ta, her 'Durdur -> Baslat'ta ve Kurulum'da
+  oturumu yeniden aciyordu. Artik oturum bir kez acilir ve uygulama acik kaldikca hic durdurulmaz.
+  Oyun yeniden acilirsa (yeni pencere) KO Takip'i de kapatip yeniden acman istenir (uyari gelir); o zamana
+  kadar ekrandan okunur.
+- Farkli bir surum acikken yenisini calistirirsan eskisi kapatilir (takip suruyorsa once sorulur, 'Evet' dersen
+  rapor kaydedilir ve takip yeni surumle kendiliginden yeniden baslar). Onceden eski surumun penceresi one gelip
+  yeni surum sessizce kapaniyordu.
+
 
 4.4 DUZELTMELER
 - EXE'DE ANI KAPANMA ('baglanti yok'): 4.3 exe'sinde Tesseract'in DLL'leri exe'nin kok klasorune konuyordu;

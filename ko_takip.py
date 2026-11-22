@@ -193,6 +193,7 @@ class Worker(threading.Thread):
         lost_since = None
         hung_since = None
         diag_written = False
+        restart_warned = False
         with cap:
             while not self.stop_ev.is_set():
                 if tr.paused:                                   # duraklatıldı: hiçbir şey okunmaz
@@ -211,6 +212,11 @@ class Worker(threading.Thread):
                 frame = None
                 try:
                     frame, warn = cap.grab()
+                    if cap.restart_needed and not restart_warned:
+                        restart_warned = True
+                        self.q.put(("oyun", "Oyun yeniden açıldı: pencereden okumaya devam etmek için KO Takip'i kapatıp "
+                                            "yeniden aç (tepsi → Çıkış). O zamana kadar ekrandan okunur; oyun görünür kalmalı.",
+                                    "alarm"))
                     tr.dbg["source"] = cap.source
                     tr.dbg["capture"] = "WGC: %s · PrintWindow: %s" % (cap.diag["wgc"], cap.diag["printwindow"])
                     tr.dbg["fps_game"] = dict(cap.rates)

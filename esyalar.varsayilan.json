@@ -499,6 +499,14 @@
   {
    "aliases": [],
    "junk": false,
+   "name": "Lumber Axe",
+   "price": 0,
+   "track": false,
+   "valuable": false
+  },
+  {
+   "aliases": [],
+   "junk": false,
    "name": "Mace",
    "price": 10720,
    "track": false,
@@ -549,6 +557,14 @@
    "junk": false,
    "name": "Octagon Shield",
    "price": 5000,
+   "track": false,
+   "valuable": false
+  },
+  {
+   "aliases": [],
+   "junk": false,
+   "name": "Orc Staff",
+   "price": 0,
    "track": false,
    "valuable": false
   },
@@ -764,6 +780,14 @@
    "aliases": [],
    "junk": false,
    "name": "Short Blade",
+   "price": 0,
+   "track": false,
+   "valuable": false
+  },
+  {
+   "aliases": [],
+   "junk": false,
+   "name": "Short Bow",
    "price": 0,
    "track": false,
    "valuable": false

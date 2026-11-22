@@ -163,6 +163,7 @@ class Engine(object):
             tr = self._finish_worker()
             if not tr:
                 return None
+            diag("takip durduruldu (%s)" % core._hms(tr.active_seconds()))
             snap = tr.snapshot()
             try:
                 snap["hours"] = tr.hours_detail()

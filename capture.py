@@ -285,7 +285,9 @@ class WGCSource(object):
             raise RuntimeError("windows-capture paketi yok")
         self.hwnd = int(hwnd)
         self.frame = None
-        self.t = 0.0
+        self.t = 0.0                  # saklanan karenin zamanı
+        self.t_arr = 0.0              # oyundan gelen son karenin zamanı (kopyalanmasa da)
+        self.last_req = time.time()   # en son ne zaman kare istendi (kimse istemiyorsa kopyalama yapılmaz)
         self.arrivals = 0             # oyunun ürettiği kare sayısı (hız ölçümü)
         self.closed = False
         self.started = time.time()
@@ -304,8 +306,9 @@ class WGCSource(object):
                         return
                     now = time.time()
                     src.arrivals += 1
-                    if now - src.t < src.MIN_GAP:
-                        return
+                    src.t_arr = now
+                    if now - src.t < src.MIN_GAP or now - src.last_req > 4.0:
+                        return                    # sık gelen kare / şu an kimse okumuyor: kopyalama
                     buf = np.ascontiguousarray(frame.frame_buffer[:, :, :3])
                     with src._lock:
                         src.frame, src.t = buf, now
@@ -323,6 +326,7 @@ class WGCSource(object):
         raise RuntimeError("Windows Graphics Capture başlatılamadı: %r" % (last,))
 
     def latest(self, max_age=3.0):
+        self.last_req = time.time()
         with self._lock:
             if self.frame is None or time.time() - self.t > max_age:
                 return None
@@ -335,6 +339,35 @@ class WGCSource(object):
                 self.control.stop()
         except Exception:
             pass
+
+
+class WGCRestartNeeded(RuntimeError):
+    """Bu süreçte yeni bir yakalama oturumu açılamaz; uygulamanın yeniden başlatılması gerekir."""
+
+
+_WGC_LOCK = threading.Lock()
+_WGC_SHARED = {"src": None, "n": 0}
+
+
+def shared_wgc(hwnd):
+    """Bu süreçteki TEK pencere yakalama (WGC) oturumu; yoksa başlatır.
+
+    windows-capture kütüphanesinde bilinen bir hata var (issue #124): aynı süreçte bir oturum durdurulup ikincisi
+    başlatılınca yerel kod erişim ihlaliyle çöküyor ve Python hatası olmadığı için uygulama iz bırakmadan kapanıyor.
+    4.4'e kadar her 'Başlat', her kurulum karesi ve her 'Durdur → Başlat' yeni bir oturum açıp eskisini durduruyordu
+    ('bağlantı yok' kapanmaları). Artık oturum bir kez açılır ve süreç yaşadıkça HİÇ durdurulmaz; takip durup yeniden
+    başlasa da aynı oturum kullanılır. Oyun yeniden açılırsa (pencere değişir) bu süreçte ikinci oturum açılmaz:
+    WGCRestartNeeded fırlatılır, çağıran yedek yönteme (ekran) düşer ve kullanıcıdan uygulamayı yeniden açması istenir."""
+    with _WGC_LOCK:
+        s = _WGC_SHARED["src"]
+        if s is not None:
+            if s.hwnd == int(hwnd) and not s.closed:
+                return s
+            raise WGCRestartNeeded("oyun penceresi değişti (oyun yeniden açıldı)")
+        s = WGCSource(hwnd)
+        _WGC_SHARED["src"] = s
+        _WGC_SHARED["n"] += 1
+        return s
 
 
 class Capturer(object):
@@ -355,6 +388,7 @@ class Capturer(object):
         self._pw_off_until = 0.0
         self._wgc = None
         self._wgc_stale = False
+        self.restart_needed = False   # oyun yeniden açıldı: pencereden okumak için uygulama yeniden başlatılmalı
         self._rate = None
         self.rates = {}               # oyunun kare hızı: {"onde": fps, "arkada": fps}
         self._wgc_off_until = 0.0
@@ -365,9 +399,9 @@ class Capturer(object):
 
     def frame_age(self):
         """Oyunun ürettiği son yeni karenin yaşı (sn); pencereden (WGC) okunmuyorsa None."""
-        if self._wgc is None or not self._wgc.t:
+        if self._wgc is None or not self._wgc.t_arr:
             return None
-        return time.time() - self._wgc.t
+        return time.time() - self._wgc.t_arr
 
     def _replay(self, path):
         """Geliştirme/teşhis: KT_REPLAY ortam değişkeni bir resim ya da klasör gösteriyorsa oyun yerine o
@@ -406,9 +440,8 @@ class Capturer(object):
         self.close()
 
     def _stop_wgc(self):
-        if self._wgc is not None:
-            self._wgc.stop()
-            self._wgc = None
+        # Oturum süreç boyunca açık kalır (bkz. shared_wgc); burada yalnızca bu yakalayıcının bağı bırakılır.
+        self._wgc = None
 
     def _screen(self):
         if self._sct is None:
@@ -452,13 +485,18 @@ class Capturer(object):
         if self._wgc is None or self._wgc.hwnd != int(hw) or self._wgc.closed:
             self._stop_wgc()
             try:
-                self._wgc = WGCSource(hw)
+                self._wgc = shared_wgc(hw)
+            except WGCRestartNeeded as e:
+                self.restart_needed = True
+                self.diag["wgc"] = "kullanılamıyor: %s — KO Takip'i kapatıp yeniden aç" % e
+                self._wgc_off_until = now + self.RETRY
+                return None
             except Exception as e:
                 self.diag["wgc"] = "başlatılamadı: %s" % str(e)[:90]
                 self._wgc_off_until = now + self.RETRY
                 return None
-        if self._wgc.frame is None and time.time() - self._wgc.started < 1.0:
-            wait = max(wait, 0.6)          # yeni başladı: ilk kareyi bekle (yoksa ilk turlar boşuna yedeğe düşüyordu)
+        if (self._wgc.frame is None and time.time() - self._wgc.started < 1.0) or time.time() - self._wgc.last_req > 3.0:
+            wait = max(wait, 0.6)          # yeni başladı / bir süredir okunmuyordu: taze kareyi bekle (yedeğe düşmesin)
         end = time.time() + wait
         fr = self._wgc.latest()
         while fr is None and time.time() < end:
@@ -474,8 +512,7 @@ class Capturer(object):
                 return None
             if time.time() - self._wgc.started > 5:
                 self.diag["wgc"] = "kare gelmiyor"
-                self._stop_wgc()
-                self._wgc_off_until = time.time() + self.RETRY
+                self._wgc_off_until = time.time() + self.RETRY      # oturum açık kalır; sonra yeniden denenir
             return None
         self._wgc_stale = False
         x, y, w, h = rc
