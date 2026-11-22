@@ -1,0 +1,203 @@
+KO TAKIP v4.3 - kullanim
+========================
+
+4.3 YENILIKLER
+- YENI ARAYUZ: uygulama artik koyu, oyuncuya gore tasarlanmis yeni pencereyle acilir (Canli, Drop'lar, Olaylar,
+  Esyalar, Gecmis, Ayarlar, Kurulum). Pencere, Windows'ta hazir gelen Microsoft Edge'in 'uygulama kipi' ile acilir
+  (adres cubugu yok, ayri profil; tarayici gecmisine dokunmaz). Ek kurulum gerekmez.
+  Pencereyi kapatinca uygulama tepside calismaya devam eder; tamamen kapatmak icin tepsi -> Cikis ya da
+  Ayarlar -> Sistem -> 'Uygulamayi kapat'.
+  ESKI ARAYUZ duruyor: Ayarlar -> Sistem -> Arayuz: 'Klasik' sec ya da uygulamayi --klasik ile baslat.
+  Yeni pencere herhangi bir nedenle acilamazsa uygulama kendiliginden klasik arayuze duser.
+- BEN / PARTI: Canli ve Drop'lar sayfasinda 'Ben | Parti' sekmesi; ayni sayi alanlari secime gore degisir.
+  Saatlik hiz iki ayri sayi: 'coin + drop' ve 'sadece coin'.
+- PARTI COIN TAHMINI: oyun, diger uyelerin topladigi coin'i gostermez. Parti kazancini yaklastirmak icin senin
+  topladigin her coin, o anda partide olan diger uyelere de 'tahmini' olarak yazilir (Ayarlar -> Karakter ve
+  parti -> 'Diger uyelere tahmini coin yaz'). Raporda 'Coin (tahmini)' satiri olarak gorunur.
+- KAZANC DISI ESYA TURU: Normal / Degerli / Degersiz'e ek dorduncu tur. Sayilir, adedi ve degeri drop listesinde
+  gorunur ama kazanca ve saatlik hiza KATILMAZ (or. kendin kullandigin Potion of Soul). Esyaya tikla -> Tur.
+- OTOMATIK BOLGE BULMA: Kurulum -> 'Otomatik bul'. Oyundan bir kare alinir; can/mana barlarin, parti paneli,
+  envanter izgarasi, altin, mesaj ve sohbet kutulari kendiliginden isaretlenir. Yanlis olani surukleyerek duzelt,
+  'Test et' ile oku, 'Kaydet'. Takip sirasinda parti paneli ya da envanter penceresi oyunda tasinirsa bolge
+  kendiliginden yeniden bulunur (Ayarlar -> Sistem -> 'Tasinan pencereyi izle').
+- PARTY WAR BOARD GEREKMIYOR: kisi sayisi ve canlar parti panelinden (can barlarindan) okunur; yazi okumaya
+  gerek kalmadigi icin hem daha hizli hem daha az islemci. Eski yontem: Ayarlar -> 'Parti kisi sayisi nereden'.
+- KENDI CAN / MANA: sol ustteki barlarindan okunur. Olum, 'You have died' yazisi beklenmeden can 0 gorulur
+  gorulmez yakalanir; can esigin altina dusunce uyari (Ayarlar -> Uyarilar -> 'Canin dusunce').
+- OYUN DONDU UYARISI: oyun penceresi yanit vermiyorsa ya da su kadar saniyedir yeni goruntu gelmiyorsa uyarir.
+- ENVANTER TAHMINI: dolma hizindan 'yaklasik kac dk sonra dolar' hesaplanir; dolmadan N dk once Telegram'a
+  bilgi gider (Ayarlar -> Envanter -> 'Dolmadan kac dk once haber versin').
+- MINI PENCERE: ustteki mini pencere dugmesi. Oyunun ustunde duran kucuk ozet (sure, kazanc, saatlik, envanter,
+  parti, can; degerli drop ve uyarida renk degistirir). Oyun 'pencere' ya da 'kenarliksiz pencere' kipinde
+  olmali; tam ekran (exclusive) kipte hicbir pencere oyunun ustunde gorunmez.
+- TELEGRAM KOMUTLARI: /durum /goruntu /rapor /baslat /duraklat /durdur /guncelle. Ayrica her saat basi sessiz
+  ozet mesaji (Ayarlar -> Telegram -> 'Saatlik ozet').
+- SPOT KIYASI: Canli sayfasinda 'bu spotun ortalamasina gore %X ustunde/altinda' (ayni spotta en az bir eski
+  oturum varsa, 10. dakikadan sonra). Gecmis sayfasinda spot karsilastirma tablosu.
+- FIYAT LISTESI DAGITIMI: yazarin esya/fiyat listesi guncellemeyle birlikte gelir. Listende olmayan esyalar
+  eklenir; senin elle duzenledigin fiyat ve turlere DOKUNULMAZ (Ayarlar -> Guncelleme -> 'Fiyat listesini guncelle').
+- DAHA AZ ISLEMCI: ayni anda gelen birden cok mesaj satiri tek OCR cagrisiyla okunur (satir basina ayri surec
+  baslatilmaz); parti icin War Board yazisi okunmaz.
+
+4.3 NOTLAR
+- Ilk acilis: Kurulum -> Otomatik bul -> Kaydet -> Canli -> Takibi baslat. Eski ayarlarin ve bolgelerin aynen gecerli.
+- Yeni dosyalar: ko_baslat.py (baslatici), engine.py, webserver.py, shell.py, autodetect.py, webui\ klasoru.
+  Kur_ve_Baslat.bat ve KO_Takip.exe artik ko_baslat.py'yi acar.
+- Arayuz yalnizca bu bilgisayardan erisilen yerel bir adreste (127.0.0.1) calisir; her aciliste rastgele bir
+  anahtar uretilir, baska program ya da site arayuzun komutlarini cagiramaz.
+
+
+4.2 YENILIKLER
+- OTOMATIK GUNCELLEME: uygulama acilista ve 6 saatte bir depoya (git.uxidee.com/engin/ko_analiz) bakar.
+  Yeni surum varsa ustteki surum etiketi altin rengine doner; tiklayinca yeni exe iner, boyutu ve SHA-256
+  ozeti dogrulanir, uygulama yeni surumle yeniden acilir (takip suruyorsa rapor kaydedilir, sonra takip
+  kendiliginden yeniden baslar). Eski exe KO_Takip.eski.exe olarak yedek kalir.
+  Ayarlar -> Guncelleme: 'Yeni surumu denetle', 'Otomatik indir ve kur', depo adresi, 'Simdi denetle'.
+  Ayarlar, esya listesi, gecmis ve raporlar guncellemeden etkilenmez.
+- YAYINLAMA (yazar): Yayinla.bat -> surum numarasi -> exe -> version.json -> git commit + push.
+  Kisisel dosyalar (ko_takip.json / Telegram token, gecmis, esyalar, durum, Raporlar) depoya girmez.
+- EXE KUCULDU: Tesseract exe'ye iki kez giriyordu; tek kopya + gereksiz video eklentisi cikarildi.
+
+4.2 DUZELTMELER
+- Parti cani: can bari kirmizi degilken (turuncu / mor: etki altindaki uye, cogu zaman kendi karakterin)
+  o uye hic gorulmuyordu; cani izlenmiyor, parti listesinde eksik cikiyordu. Artik renge degil yapiya
+  bakilir (can bari + altinda mana bari). Iki bari da bos (olu / uzakta) uye de sayilir.
+  5 ve daha kalabalik partide son uyeyi kaciran izgara kaymasi giderildi.
+- Teshis kaydi artik varsayilan KAPALI (Ayarlar -> Sistem). Onceden kapatilamiyordu: her oturumun ilk
+  5 dakikasinda ~80 MB PNG yaziliyordu.
+- 'Bu kisi aslinda...' ile birlestirme sonrasi drop gecmisi 5000 kayda kisaliyordu (uzun oturumda saatlik
+  grafik eksiliyordu); artik kisalmiyor.
+- Taninmayan esya listeye baglaninca 'Zaman akisi' ve saatlik kazanc eski adla kaliyordu; artik yeni ad/fiyat.
+- Ayarlar'a aralik disi deger yazilinca (or. izgara 0 x 4) envanter okumasi her turda hata veriyordu;
+  degerler kaydederken gecerli araliga cekilir.
+- 'Bu pencere ... bolgesini kapatiyor' uyarisi oyun ekranin sol ustunde degilken yanlis hesaplaniyordu.
+- Mesaj kutusu bosalinca (yeniden giris, isinlanma) kutu yeniden dolana kadar satirlar okunmuyordu.
+- Oyun penceresinden ilk kareler bosuna yedege dusuyor, teshis dosyasinda eski uyari kaliyordu.
+- Zamanlayici 'otomatik durdur' dakikasi arayuz mesgulken kacarsa durdurmuyordu.
+- Teshis.bat eski (ekran koordinatli) okuma yapiyordu; artik uygulamadaki 'Test Et' ile ayni.
+- Exe_Olustur.bat her derlemede tum paketleri en yeni surume cekmiyor (calisan kurulum bozulmasin).
+
+
+4.1 YENILIKLER
+- TELEGRAM BILDIRIMI (Ayarlar -> Telegram):
+  1) Telegram'da @BotFather'a /newbot yaz, botuna bir ad ver; sana bir token verir.
+  2) Token'i Ayarlar'daki 'Bot token' alanina yapistir, 'Baglan'a bas.
+  3) 60 sn icinde Telegram'dan kendi botuna /start yaz. Uygulama sohbetini bulur, test mesaji gonderir.
+  Uyarilar (olum, DC, parti azaldi, envanter dolu, Genie, can) ve degerli drop'lar ekran
+  goruntusuyle gelir. Bota /durum yazarsan anlik durum, /goruntu yazarsan oyunun o anki ekrani gelir.
+  Telegram botlari arama yapamaz; bildirim telefonda normal Telegram mesaji gibi calar.
+- ANALIZ SEKMESI: Gecmis oturumlardan grafikler. Filtre: Ben / Tum parti / bir kisi, spot, son 7 gun /
+  30 gun / tumu. Oturum basina kazanc/saat, gunun saatine gore kazanc, en cok kazandiran esyalar,
+  spotlara gore kazanc/saat. Saat saat veri 4.1 ile kaydedilen oturumlardan itibaren tutulur.
+- Arkadasinla paylasirken sadece KO_Takip.exe yeterli (istersen esyalar.json da).
+
+
+4.0.3 DUZELTME
+- Olaylar listesinde cift tiklayinca 'Bu olayin ekran goruntusu yok' hatasi: goruntu kaydediliyordu
+  ama listedeki saat olayin saatinden 1 sn farkli olunca bulunamiyordu. Artik +-10 sn icindeki
+  olay ve Goruntuler klasorundeki dosya adi da kontrol ediliyor.
+
+4.0.2 DUZELTMELER
+- Esya yanlis kisiye yazilmiyor: listede olmayan ama duzgun okunan bir ad (or. SilentBoss) artik
+  benzer adli baska uyeye (SilentArcher) baglanmiyor, ayri kisi olarak sayiliyor.
+- Partide 'Picked up X' satiri tek basina esya saymiyor; esya '<kisi> got X' satiriyla sayiliyor.
+  (Eslesmeyen 'Picked up' satiri esyayi hem sana hem gercek sahibine yaziyordu.)
+- Drop'lar: 'Sadece ben / Tum parti' secici. Varsayilan: sadece sen. Tahmini kazanc, saatlik hiz,
+  rapor ve Gecmis artik senin kazancini gosterir (parti toplami yaninda yazar).
+- Mavi satirlar icin ek tekrar kontrolu (piksel-siki karsilastirma).
+- Teshis kaydi: her oturumun ilk ~5 dakikasinda mesaj kutusu kareleri Raporlar\teshis_log klasorune
+  kaydedilir (bir sonraki oturumda silinip yeniden yazilir).
+
+4.0.1 DUZELTMELER
+- Coin ve drop'larin cift sayilmasi giderildi: mavi/kirmizi satirlar yazi esiginin sinirindaydi,
+  karede kare gorunup kayboluyor ve eski satirlar yeniden sayiliyordu. Esik dusuruldu, satirlar
+  sabit satir araligina oturtuldu, her satir yalnizca bir kez sayiliyor.
+- 'X got Y' satiri 'Picked up Y'den once gelirse ayni esya iki kez yazilmiyor.
+- Oyun baska pencerenin arkasinda kalip kare cizmeyi kesince pencereden okuma 45 sn kapanmiyor;
+  oyun yeniden cizer cizmez okuma devam ediyor. Ust kartta 'Arkada - bekliyor' gorunur.
+- Oneri: oyunda mesaj kutusunun arka planini koyu (seffaf olmayan) tut.
+
+4.0'DA NELER DEGISTI (yeni tasarim)
+- Genis koyu tema: buyuk Baslat / Duraklat / Durdur ve Rapor dugmeleri, buyuk oturum suresi.
+- Ust seritte 8 durum karti: Baglanti, Karakter, Genie, Envanter, Parti, Coin/altin net,
+  Tahmini/saat, Okuma kaynagi. Sorun olan kart kirmiziya/sariya doner.
+- Drop'lar: ozet kartlari (toplam drop + son 30 dk, toplam deger, saatlik hiz, son drop),
+  Tumu/Degerli/Normal/Taninmayan filtreleri, arama kutusu, "Kisiye gore" / "Zaman akisi" gorunumu,
+  sagda parti drop dagilimi ve saatlik kazanc grafigi.
+- Esyalar: filtre + arama, sagda duzenleme karti (Normal / Degerli / Degersiz secimi) ve
+  taninmayan adlar.
+- Ayarlar: iki sutun kartlar, acik/kapali anahtarlar, altta tek "Ayarlari kaydet".
+- Tum mantik ve ayarlar 3.2 ile ayni; mevcut ayar, esya listesi ve gecmis aynen kullanilir.
+
+3.2'DE NELER DEGISTI
+- Isimler: OCR'in karistirdigi 5/S, 4/A, 0/O gibi harfler esit sayilir (54mGG = SamGG).
+  Partideyken okunan her isim en yakin parti uyesine baglanir (yeni sahte kisi olusmaz).
+- Ayarlar > Parti uyeleri: adlari virgulle yazarsan isimler kesin bunlara baglanir.
+- Drop'lar: karakter satirina sag tik > "Bu kisi aslinda..." ile birlestir.
+- "868) Goins" gibi bozuk okunan coin satirlari artik coin sayiliyor.
+- Envanterdeki altin okunur: "Coin · altin net" kutusunda toplanan coin ve gercek bakiye degisimi
+  (Genie pot alimi, tamir, isinlanma gibi harcamalar dusulmus) birlikte gorunur. Raporda da var.
+  Bolgeleri Ayarla'nin 8. adimi: altin rakamini kapsayan dar kutu.
+
+3.1'DE NELER DEGISTI
+- Duraklat / Devam dugmesi (duraklamada hicbir sey okunmaz, sure ve Genie sayaci islemez).
+- Alt-tab: oyun penceresi Windows Graphics Capture ile okunur (onu kapali olsa da). Pencereden
+  okunamazsa ekrandan okunur ama SADECE oyun ondeyken; oyun arkadaysa okuma bekletilir, yanlis alarm olmaz.
+  "Okuma kaynagi" kutusu nereden okundugunu gosterir. Ayrinti: yakalama_teshis.txt
+- Solo: partide degilken parti/can uyarilari calismaz; "Parti: Solo" yazar.
+- Envanter dolu: envanter penceresindeki slotlar sayilir (oyunda envanter acik kalmali).
+  "Envanter" kutusu 14/28 gibi gosterir. Ayarlar'dan "kac bos slot kalinca uyarsin".
+- Drop'lar sekmesinde esyayi sec (ya da cift tikla / sag tikla): "Listeye ekle" ve "Degersiz yap".
+- Esya turu: Normal / Degerli / Degersiz. Degersizler drop listesine, rapora ve kazanca girmez.
+- Bolgeleri Ayarla'ya 7. adim eklendi: envanter izgarasi (7x4 slotun dis kenarindan ciz).
+
+
+KURULUM
+- Python ile: Kur_ve_Baslat.bat'a cift tikla (eksik paketleri kurar, uygulamayi acar).
+- Tek exe: Exe_Olustur.bat'a BIR KEZ cift tikla -> ayni klasorde KO_Takip.exe olusur.
+  Bundan sonra sadece KO_Takip.exe'yi ac; Python/Tesseract gerekmez, baska PC'ye de kopyalanabilir.
+  (Windows Defender bazen yeni exe'leri ilk acilista sorabilir: "Ek bilgi > Yine de calistir".)
+
+ILK AYAR
+1) Oyun acikken "Bolgeleri Ayarla": 8 kutuyu sirayla ciz
+   (mesaj kutusu, Party War Board, ekran ortasi, karakter adi, sohbet kutusu, sagdaki parti paneli,
+   envanter izgarasi, envanterdeki altin).
+   Enter / sag tik: o kutuyu degistirmeden gec. Esc: iptal.
+2) "Test Et": her kutunun ne okudugunu resimli gosterir (parti canlari, Genie satirlari dahil).
+3) Spot adini yaz (or. Military Camp 2) ve Baslat.
+
+SEKMELER
+- Drop'lar : karakter bazinda drop, adet ve tahmini deger.
+- Parti    : uyelerin can barlari (kesik cizgi = uyari esigi) ve Genie durumu.
+- Olaylar  : tum olaylar; gorunrulu olaya cift tikla -> o anin ekran goruntusu.
+- Esyalar  : esya listesi, fiyat (50k, 1.5m ...), "Degerli" isareti; taninmayan OCR adlarini
+             dogru esyaya bagla ya da yeni esya yap. (items.txt yerine esyalar.json kullanilir.)
+- Gecmis   : her oturum (spot, sure, coin, kazanc, kazanc/saat) ve spot ortalamalari; raporu ac,
+             spot adini degistir, sil.
+- Ayarlar  : her uyariyi ac/kapa; Genie suresi, can esigi/suresi/izlenen uyeler, envanter mesaji,
+             degerli drop kapsami, ekran goruntusu, zamanlayici, tepsi, Windows'la baslat,
+             durum dosyasi, goruntu kaynagi.
+
+UYARILAR (hepsi Ayarlar'dan acilip kapatilabilir)
+- Olum, Disconnect, parti azalmasi, oyun penceresi kapanmasi.
+- Genie: "X has stopped using Genie" goruldukten sonra ayarlanan surede (varsayilan 5 dk)
+  "X used Genie" gelmezse. Varsayilan sadece kendi karakterin; istersen parti uyeleri de.
+- Parti cani: bir uyenin cani esigin altinda ayarlanan sure kalirsa (bar bossa "olmus olabilir").
+- Envanter dolu: envanter penceresindeki dolu slot sayisi (istege bagli: oyundaki mesaj metni).
+- Degerli drop: Esyalar'da "Degerli" isaretli esya dusunce ayri ses + altin serit.
+- Uyari aninda ve degerli dropta oyun goruntusu Raporlar\Goruntuler'e kaydedilir.
+- Uygulama telefon aramasi YAPMAZ.
+
+SISTEM
+- Kucultunce saatin yanindaki tepsiye gizlenir; simgeye cift tik = goster. Tepsideyken uyarilar
+  bildirim olarak da gelir.
+- Zamanlayici: belirli saatte baslat / durdur, ya da X saat sonra durdur.
+- durum.json: takip surerken 5 sn'de bir guncellenen canli durum. Claude'dan gece takibi
+  istedigin zaman bu dosyayi okuyarak takip edebilir (C:\ko_analiz klasorune erisim gerekir).
+- Oyunun onune pencere acabilirsin; oyunu sadece KUCULTME.
+- Oyun bulunamazsa Ayarlar > Sistem > Oyun penceresi > Listele ile oyunun penceresini sec.
+
+DOSYALAR
+- ko_takip.json (ayarlar), esyalar.json, gecmis.json, durum.json, yakalama_teshis.txt
+- Raporlar\ (txt/html/csv raporlar, _otomatik_kayit.txt, Goruntuler\)
+- hata_kaydi.txt : bir sorun olursa bunu Claude'a gonder.

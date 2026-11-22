@@ -1,0 +1,957 @@
+{
+ "items": [
+  {
+   "aliases": [],
+   "junk": false,
+   "name": "Abyss Gem",
+   "price": 32000,
+   "track": false,
+   "valuable": false
+  },
+  {
+   "aliases": [],
+   "junk": false,
+   "name": "Abyss Wing",
+   "price": 20000,
+   "track": false,
+   "valuable": false
+  },
+  {
+   "aliases": [],
+   "junk": false,
+   "name": "Alchemy Staff",
+   "price": 61735,
+   "track": false,
+   "valuable": false
+  },
+  {
+   "aliases": [],
+   "junk": false,
+   "name": "Assassin Dagger",
+   "price": 53070,
+   "track": false,
+   "valuable": false
+  },
+  {
+   "aliases": [],
+   "junk": false,
+   "name": "Bamboo Bow",
+   "price": 174,
+   "track": false,
+   "valuable": false
+  },
+  {
+   "aliases": [],
+   "junk": false,
+   "name": "Bardish",
+   "price": 0,
+   "track": false,
+   "valuable": false
+  },
+  {
+   "aliases": [],
+   "junk": false,
+   "name": "Bastard Sword",
+   "price": 495,
+   "track": false,
+   "valuable": false
+  },
+  {
+   "aliases": [],
+   "junk": false,
+   "name": "Battle Mace",
+   "price": 18619,
+   "track": false,
+   "valuable": false
+  },
+  {
+   "aliases": [],
+   "junk": false,
+   "name": "Battle Scythe",
+   "price": 12586,
+   "track": false,
+   "valuable": false
+  },
+  {
+   "aliases": [],
+   "junk": false,
+   "name": "Battle Sword",
+   "price": 4000,
+   "track": false,
+   "valuable": false
+  },
+  {
+   "aliases": [],
+   "junk": false,
+   "name": "Bill",
+   "price": 74215,
+   "track": false,
+   "valuable": false
+  },
+  {
+   "aliases": [],
+   "junk": false,
+   "name": "Bipennis",
+   "price": 21000,
+   "track": false,
+   "valuable": false
+  },
+  {
+   "aliases": [],
+   "junk": false,
+   "name": "Blessed Elemental Scroll",
+   "price": 1000000,
+   "track": false,
+   "valuable": true
+  },
+  {
+   "aliases": [],
+   "junk": false,
+   "name": "Blessed Upgrade Scroll",
+   "price": 2350000,
+   "track": false,
+   "valuable": true
+  },
+  {
+   "aliases": [],
+   "junk": false,
+   "name": "Bone Staff",
+   "price": 32917,
+   "track": false,
+   "valuable": false
+  },
+  {
+   "aliases": [],
+   "junk": false,
+   "name": "Bow",
+   "price": 146,
+   "track": false,
+   "valuable": false
+  },
+  {
+   "aliases": [],
+   "junk": false,
+   "name": "Breaker",
+   "price": 55901,
+   "track": false,
+   "valuable": false
+  },
+  {
+   "aliases": [],
+   "junk": false,
+   "name": "Broad Sword",
+   "price": 1043,
+   "track": false,
+   "valuable": false
+  },
+  {
+   "aliases": [],
+   "junk": false,
+   "name": "Chitin Boots",
+   "price": 0,
+   "track": false,
+   "valuable": false
+  },
+  {
+   "aliases": [],
+   "junk": false,
+   "name": "Chitin Shell Boots",
+   "price": 0,
+   "track": false,
+   "valuable": false
+  },
+  {
+   "aliases": [],
+   "junk": false,
+   "name": "Cleaver Axe",
+   "price": 80692,
+   "track": false,
+   "valuable": false
+  },
+  {
+   "aliases": [],
+   "junk": false,
+   "name": "Combined Blade",
+   "price": 495,
+   "track": false,
+   "valuable": false
+  },
+  {
+   "aliases": [],
+   "junk": false,
+   "name": "Complete Gloves",
+   "price": 0,
+   "track": false,
+   "valuable": false
+  },
+  {
+   "aliases": [],
+   "junk": false,
+   "name": "Complete Helmet",
+   "price": 0,
+   "track": false,
+   "valuable": false
+  },
+  {
+   "aliases": [],
+   "junk": false,
+   "name": "Composite Bow",
+   "price": 4730,
+   "track": false,
+   "valuable": false
+  },
+  {
+   "aliases": [],
+   "junk": false,
+   "name": "Cracker",
+   "price": 333324,
+   "track": false,
+   "valuable": false
+  },
+  {
+   "aliases": [],
+   "junk": false,
+   "name": "Crescent",
+   "price": 20812,
+   "track": false,
+   "valuable": false
+  },
+  {
+   "aliases": [],
+   "junk": false,
+   "name": "Cross Spear",
+   "price": 24000,
+   "track": false,
+   "valuable": false
+  },
+  {
+   "aliases": [],
+   "junk": false,
+   "name": "Double Axe",
+   "price": 0,
+   "track": false,
+   "valuable": false
+  },
+  {
+   "aliases": [],
+   "junk": false,
+   "name": "Dungeon Key",
+   "price": 0,
+   "track": false,
+   "valuable": false
+  },
+  {
+   "aliases": [],
+   "junk": false,
+   "name": "Elemental Staff",
+   "price": 104595,
+   "track": false,
+   "valuable": false
+  },
+  {
+   "aliases": [],
+   "junk": false,
+   "name": "Falchion",
+   "price": 7647,
+   "track": false,
+   "valuable": false
+  },
+  {
+   "aliases": [],
+   "junk": false,
+   "name": "Flamberge",
+   "price": 61553,
+   "track": false,
+   "valuable": false
+  },
+  {
+   "aliases": [],
+   "junk": false,
+   "name": "Flame Sword",
+   "price": 16135,
+   "track": false,
+   "valuable": false
+  },
+  {
+   "aliases": [],
+   "junk": true,
+   "name": "Gargoyle Skin",
+   "price": 0,
+   "track": false,
+   "valuable": false
+  },
+  {
+   "aliases": [],
+   "junk": false,
+   "name": "Giant Morning Star",
+   "price": 26000,
+   "track": false,
+   "valuable": false
+  },
+  {
+   "aliases": [],
+   "junk": false,
+   "name": "Giant Sword",
+   "price": 32000,
+   "track": false,
+   "valuable": false
+  },
+  {
+   "aliases": [],
+   "junk": false,
+   "name": "Glave",
+   "price": 44449,
+   "track": false,
+   "valuable": false
+  },
+  {
+   "aliases": [],
+   "junk": true,
+   "name": "Golden Goblet",
+   "price": 0,
+   "track": false,
+   "valuable": false
+  },
+  {
+   "aliases": [],
+   "junk": false,
+   "name": "Golden Pendant",
+   "price": 0,
+   "track": false,
+   "valuable": false
+  },
+  {
+   "aliases": [],
+   "junk": false,
+   "name": "Gradius",
+   "price": 61000,
+   "track": false,
+   "valuable": false
+  },
+  {
+   "aliases": [],
+   "junk": false,
+   "name": "Great Axe",
+   "price": 46080,
+   "track": false,
+   "valuable": false
+  },
+  {
+   "aliases": [],
+   "junk": false,
+   "name": "Great Mace",
+   "price": 26815,
+   "track": false,
+   "valuable": false
+  },
+  {
+   "aliases": [],
+   "junk": false,
+   "name": "Great Maul",
+   "price": 0,
+   "track": false,
+   "valuable": false
+  },
+  {
+   "aliases": [],
+   "junk": false,
+   "name": "Great Sword",
+   "price": 16331,
+   "track": false,
+   "valuable": false
+  },
+  {
+   "aliases": [],
+   "junk": false,
+   "name": "Grim Scythe",
+   "price": 33722,
+   "track": false,
+   "valuable": false
+  },
+  {
+   "aliases": [],
+   "junk": false,
+   "name": "Hacker",
+   "price": 191000,
+   "track": false,
+   "valuable": false
+  },
+  {
+   "aliases": [],
+   "junk": false,
+   "name": "Halberd",
+   "price": 113560,
+   "track": false,
+   "valuable": false
+  },
+  {
+   "aliases": [],
+   "junk": false,
+   "name": "Hand Axe",
+   "price": 1286,
+   "track": false,
+   "valuable": false
+  },
+  {
+   "aliases": [],
+   "junk": false,
+   "name": "Harsh Scythe",
+   "price": 33000,
+   "track": false,
+   "valuable": false
+  },
+  {
+   "aliases": [],
+   "junk": false,
+   "name": "Horn Bow",
+   "price": 9460,
+   "track": false,
+   "valuable": false
+  },
+  {
+   "aliases": [],
+   "junk": false,
+   "name": "Hunter's Bow",
+   "price": 0,
+   "track": false,
+   "valuable": false
+  },
+  {
+   "aliases": [],
+   "junk": false,
+   "name": "Iron Bow",
+   "price": 2100000,
+   "track": false,
+   "valuable": true
+  },
+  {
+   "aliases": [],
+   "junk": false,
+   "name": "Iron Impact",
+   "price": 2900000,
+   "track": false,
+   "valuable": true
+  },
+  {
+   "aliases": [],
+   "junk": false,
+   "name": "Iron Star",
+   "price": 10000,
+   "track": false,
+   "valuable": false
+  },
+  {
+   "aliases": [],
+   "junk": false,
+   "name": "Kekuri Ring",
+   "price": 7500000,
+   "track": false,
+   "valuable": true
+  },
+  {
+   "aliases": [],
+   "junk": false,
+   "name": "Key of Hell",
+   "price": 0,
+   "track": false,
+   "valuable": false
+  },
+  {
+   "aliases": [],
+   "junk": false,
+   "name": "Kite Shield",
+   "price": 5325,
+   "track": false,
+   "valuable": false
+  },
+  {
+   "aliases": [],
+   "junk": false,
+   "name": "Large Axe",
+   "price": 6664,
+   "track": false,
+   "valuable": false
+  },
+  {
+   "aliases": [],
+   "junk": false,
+   "name": "Large Breaker",
+   "price": 96000,
+   "track": false,
+   "valuable": false
+  },
+  {
+   "aliases": [],
+   "junk": false,
+   "name": "Large Shield",
+   "price": 1000,
+   "track": false,
+   "valuable": false
+  },
+  {
+   "aliases": [],
+   "junk": false,
+   "name": "Long Spear",
+   "price": 147851,
+   "track": false,
+   "valuable": false
+  },
+  {
+   "aliases": [],
+   "junk": false,
+   "name": "Mace",
+   "price": 10720,
+   "track": false,
+   "valuable": false
+  },
+  {
+   "aliases": [],
+   "junk": false,
+   "name": "Mage Staff",
+   "price": 33000,
+   "track": false,
+   "valuable": false
+  },
+  {
+   "aliases": [],
+   "junk": false,
+   "name": "Military Pick",
+   "price": 45000,
+   "track": false,
+   "valuable": false
+  },
+  {
+   "aliases": [],
+   "junk": false,
+   "name": "Mirage Dagger",
+   "price": 250000,
+   "track": false,
+   "valuable": false
+  },
+  {
+   "aliases": [],
+   "junk": false,
+   "name": "Monster Stone",
+   "price": 0,
+   "track": false,
+   "valuable": true
+  },
+  {
+   "aliases": [],
+   "junk": false,
+   "name": "Mythril Staff",
+   "price": 16000,
+   "track": false,
+   "valuable": false
+  },
+  {
+   "aliases": [],
+   "junk": false,
+   "name": "Octagon Shield",
+   "price": 5000,
+   "track": false,
+   "valuable": false
+  },
+  {
+   "aliases": [],
+   "junk": false,
+   "name": "Philum",
+   "price": 0,
+   "track": false,
+   "valuable": false
+  },
+  {
+   "aliases": [],
+   "junk": false,
+   "name": "Pike",
+   "price": 113230,
+   "track": false,
+   "valuable": false
+  },
+  {
+   "aliases": [],
+   "junk": false,
+   "name": "Potion of Sagacity",
+   "price": 0,
+   "track": false,
+   "valuable": false
+  },
+  {
+   "aliases": [],
+   "junk": false,
+   "name": "Potion of Soul",
+   "price": 0,
+   "track": false,
+   "valuable": false
+  },
+  {
+   "aliases": [],
+   "junk": false,
+   "name": "Priest Bone crasher",
+   "price": 444450,
+   "track": false,
+   "valuable": false
+  },
+  {
+   "aliases": [],
+   "junk": false,
+   "name": "Priest Breaker",
+   "price": 37537,
+   "track": false,
+   "valuable": false
+  },
+  {
+   "aliases": [],
+   "junk": false,
+   "name": "Priest Chitin Gauntlets",
+   "price": 0,
+   "track": false,
+   "valuable": false
+  },
+  {
+   "aliases": [],
+   "junk": false,
+   "name": "Priest Chitin Shell Pants",
+   "price": 0,
+   "track": false,
+   "valuable": false
+  },
+  {
+   "aliases": [],
+   "junk": false,
+   "name": "Priest Cracker",
+   "price": 133000,
+   "track": false,
+   "valuable": false
+  },
+  {
+   "aliases": [],
+   "junk": false,
+   "name": "Priest Hacker",
+   "price": 74000,
+   "track": false,
+   "valuable": false
+  },
+  {
+   "aliases": [],
+   "junk": false,
+   "name": "Priest Iron Star",
+   "price": 1700,
+   "track": false,
+   "valuable": false
+  },
+  {
+   "aliases": [],
+   "junk": false,
+   "name": "Priest Mace",
+   "price": 148410,
+   "track": false,
+   "valuable": false
+  },
+  {
+   "aliases": [],
+   "junk": false,
+   "name": "Priest Morning Star",
+   "price": 292,
+   "track": false,
+   "valuable": false
+  },
+  {
+   "aliases": [],
+   "junk": false,
+   "name": "Priest Spike Club",
+   "price": 32000,
+   "track": false,
+   "valuable": false
+  },
+  {
+   "aliases": [],
+   "junk": false,
+   "name": "Priest War Hammer",
+   "price": 32975,
+   "track": false,
+   "valuable": false
+  },
+  {
+   "aliases": [],
+   "junk": true,
+   "name": "Rainworm",
+   "price": 0,
+   "track": false,
+   "valuable": false
+  },
+  {
+   "aliases": [],
+   "junk": false,
+   "name": "Rapier",
+   "price": 33000,
+   "track": false,
+   "valuable": false
+  },
+  {
+   "aliases": [],
+   "junk": false,
+   "name": "Rapt Bow",
+   "price": 771,
+   "track": false,
+   "valuable": false
+  },
+  {
+   "aliases": [],
+   "junk": false,
+   "name": "Raptor",
+   "price": 7300000,
+   "track": false,
+   "valuable": true
+  },
+  {
+   "aliases": [],
+   "junk": false,
+   "name": "Red Eye Staff",
+   "price": 3534,
+   "track": false,
+   "valuable": false
+  },
+  {
+   "aliases": [],
+   "junk": false,
+   "name": "Rogue Chitin Shell Gauntlets",
+   "price": 0,
+   "track": false,
+   "valuable": false
+  },
+  {
+   "aliases": [],
+   "junk": false,
+   "name": "Rogue Chitin Shell Helmet",
+   "price": 0,
+   "track": false,
+   "valuable": false
+  },
+  {
+   "aliases": [],
+   "junk": false,
+   "name": "Rogue Chitin Shell Pauldron",
+   "price": 0,
+   "track": false,
+   "valuable": false
+  },
+  {
+   "aliases": [],
+   "junk": false,
+   "name": "Round Shield",
+   "price": 1000,
+   "track": false,
+   "valuable": false
+  },
+  {
+   "aliases": [],
+   "junk": false,
+   "name": "Sabre",
+   "price": 16000,
+   "track": false,
+   "valuable": false
+  },
+  {
+   "aliases": [],
+   "junk": false,
+   "name": "Scimitar",
+   "price": 7467,
+   "track": false,
+   "valuable": false
+  },
+  {
+   "aliases": [],
+   "junk": false,
+   "name": "Short Blade",
+   "price": 0,
+   "track": false,
+   "valuable": false
+  },
+  {
+   "aliases": [],
+   "junk": false,
+   "name": "Spetum",
+   "price": 33000,
+   "track": false,
+   "valuable": false
+  },
+  {
+   "aliases": [],
+   "junk": false,
+   "name": "Spiked Club",
+   "price": 53406,
+   "track": false,
+   "valuable": false
+  },
+  {
+   "aliases": [],
+   "junk": false,
+   "name": "Stiletto",
+   "price": 0,
+   "track": false,
+   "valuable": false
+  },
+  {
+   "aliases": [],
+   "junk": false,
+   "name": "Sword Breaker",
+   "price": 101000,
+   "track": false,
+   "valuable": false
+  },
+  {
+   "aliases": [],
+   "junk": false,
+   "name": "Sword of Beast",
+   "price": 0,
+   "track": false,
+   "valuable": false
+  },
+  {
+   "aliases": [],
+   "junk": false,
+   "name": "Tabar",
+   "price": 0,
+   "track": false,
+   "valuable": false
+  },
+  {
+   "aliases": [],
+   "junk": false,
+   "name": "Timber Axe",
+   "price": 6818,
+   "track": false,
+   "valuable": false
+  },
+  {
+   "aliases": [],
+   "junk": false,
+   "name": "Trident",
+   "price": 309000,
+   "track": false,
+   "valuable": false
+  },
+  {
+   "aliases": [],
+   "junk": false,
+   "name": "Twin Axe",
+   "price": 42349,
+   "track": false,
+   "valuable": false
+  },
+  {
+   "aliases": [],
+   "junk": false,
+   "name": "Two-Handed Sword",
+   "price": 1197,
+   "track": false,
+   "valuable": false
+  },
+  {
+   "aliases": [],
+   "junk": false,
+   "name": "Upgrade Scroll",
+   "price": 60000,
+   "track": false,
+   "valuable": false
+  },
+  {
+   "aliases": [],
+   "junk": true,
+   "name": "Urkthron's Essence",
+   "price": 0,
+   "track": false,
+   "valuable": false
+  },
+  {
+   "aliases": [],
+   "junk": false,
+   "name": "Viper Staff",
+   "price": 166990,
+   "track": false,
+   "valuable": false
+  },
+  {
+   "aliases": [],
+   "junk": false,
+   "name": "War Axe",
+   "price": 2768,
+   "track": false,
+   "valuable": false
+  },
+  {
+   "aliases": [],
+   "junk": false,
+   "name": "War Club",
+   "price": 18000,
+   "track": false,
+   "valuable": false
+  },
+  {
+   "aliases": [],
+   "junk": false,
+   "name": "War Hammer",
+   "price": 26703,
+   "track": false,
+   "valuable": false
+  },
+  {
+   "aliases": [],
+   "junk": false,
+   "name": "War Scythe",
+   "price": 25172,
+   "track": false,
+   "valuable": false
+  },
+  {
+   "aliases": [],
+   "junk": false,
+   "name": "War Sword",
+   "price": 3956,
+   "track": false,
+   "valuable": false
+  },
+  {
+   "aliases": [],
+   "junk": false,
+   "name": "Warrior Axe",
+   "price": 21000,
+   "track": false,
+   "valuable": false
+  },
+  {
+   "aliases": [],
+   "junk": true,
+   "name": "Weapon Fragment",
+   "price": 0,
+   "track": false,
+   "valuable": false
+  },
+  {
+   "aliases": [],
+   "junk": false,
+   "name": "Weight Hammer",
+   "price": 112000,
+   "track": false,
+   "valuable": false
+  },
+  {
+   "aliases": [],
+   "junk": false,
+   "name": "Wizard Staff",
+   "price": 3534,
+   "track": false,
+   "valuable": false
+  },
+  {
+   "aliases": [],
+   "junk": false,
+   "name": "Wrist Cutter",
+   "price": 0,
+   "track": false,
+   "valuable": false
+  }
+ ],
+ "v": 2
+}

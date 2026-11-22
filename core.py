@@ -1,0 +1,988 @@
+# -*- coding: utf-8 -*-
+"""KO Takip - çekirdek: ekran okuma, algılama, drop sayacı, rapor.
+Sadece ekran görüntüsüne bakar; oyuna müdahale etmez, oyun belleğine dokunmaz."""
+import os, re, sys, json, time, difflib, datetime, html, collections, threading
+
+import numpy as np
+import cv2
+
+VERSION = "4.3"
+FROZEN = getattr(sys, "frozen", False)
+# Ayarlar, raporlar, geçmiş: exe'nin / betiğin yanında. Gömülü dosyalar (Tesseract): exe'nin içinde.
+APP_DIR = os.path.dirname(os.path.abspath(sys.executable if FROZEN else __file__))
+RES_DIR = getattr(sys, "_MEIPASS", APP_DIR)
+HERE = APP_DIR
+
+try:
+    import pytesseract
+    _exe = "tesseract.exe" if os.name == "nt" else "tesseract"
+    for _p in (os.path.join(RES_DIR, _exe) if FROZEN else "",     # exe'ye gömülü Tesseract (4.2: kök klasörde)
+               os.path.join(RES_DIR, "tesseract", _exe),          # eski derleme düzeni
+               os.path.join(APP_DIR, "tesseract", _exe),
+               r"C:\Program Files\Tesseract-OCR\tesseract.exe",
+               r"C:\Program Files (x86)\Tesseract-OCR\tesseract.exe",
+               os.path.join(os.environ.get("LOCALAPPDATA", ""), "Programs", "Tesseract-OCR", "tesseract.exe")):
+        if os.path.exists(_p):
+            pytesseract.pytesseract.tesseract_cmd = _p
+            _td = os.path.join(os.path.dirname(_p), "tessdata")
+            if os.path.isdir(_td) and os.path.dirname(_p).startswith((RES_DIR, APP_DIR)):
+                os.environ["TESSDATA_PREFIX"] = _td        # gömülü Tesseract kendi dil dosyasını bulsun
+            break
+except ImportError:  # pragma: no cover
+    pytesseract = None
+
+# ---------------------------------------------------------------- ayarlar
+DEFAULT_CONFIG = {
+    # bölgeler: [x0, y0, x1, y1] (birincil monitörün piksel koordinatları)
+    "regions": {
+        "log":   [1323, 351, 1664, 1007],   # sistem/loot mesajları kutusu
+        "board": [1371, 163, 1648, 330],    # Party War Board satırları (başlık hariç)
+        "alert": [480, 330, 1440, 750],     # ekran ortası: DC / ölüm kutusu
+        "hud":   [13, 10, 237, 29],         # sol üst: karakter adı
+        "chat":  [198, 825, 835, 985],      # sohbet kutusu (Genie mesajları)
+        "party_hp": [1660, 160, 1810, 580], # sağdaki parti paneli (can barları)
+        "inventory": [1549, 415, 1899, 613], # envanter penceresindeki ana slot ızgarası (7x4)
+        "gold": [1596, 378, 1726, 396],     # envanterdeki altın miktarı (ör. 3.703.472)
+        "self": [14, 30, 254, 76],          # sol üst: kendi can ve mana barların (karakter adının altı)
+    },
+    "main_name": "",        # boşsa HUD'dan okunur
+    "ref_party": 0,         # 0 = otomatik
+    "alarm_sound": True,
+    "topmost": False,
+    "autosave_min": 5,
+    "fps": 3,
+    "only_blue": True,      # drop satırları mavi renktedir
+    "capture": "auto",      # auto: önce oyun penceresinden, olmazsa ekrandan | window | screen
+    "game_process": "KnightOnline.exe", "game_title": "",
+    "regions_space": "client",   # bölgeler oyun penceresinin içine göre (eski sürüm: "screen")
+    # uyarılar (aç/kapa)
+    "alarm_dead": True, "alarm_dc": True, "alarm_party": True, "alarm_game": True,
+    "genie_enabled": True, "genie_minutes": 5, "genie_party": False,
+    "hp_enabled": True, "hp_threshold": 30, "hp_seconds": 3, "hp_members": "",
+    "gold_enabled": True, "party_members": "",
+    # 4.3: parti kişi sayısı ve adları parti panelinden okunur ("board" = eski yöntem, Party War Board)
+    "party_source": "panel",
+    "party_coin_est": True,     # diğer parti üyelerine benim topladığım kadar coin yaz (parti kazancı tahmini)
+    "self_enabled": True, "self_hp_enabled": True, "self_hp_threshold": 20,   # kendi can/mana barların
+    "alarm_freeze": True, "freeze_sec": 45,                                    # oyun dondu / yanıt vermiyor
+    "inv_warn_min": 10,         # envanter şu kadar dakika içinde dolacaksa önceden haber ver (0 = kapalı)
+    "auto_follow": True,        # parti paneli / envanter oyunda taşınırsa bölgeyi yeniden bul
+    "inv_enabled": True, "inv_free": 0, "inv_cols": 7, "inv_rows": 4, "inv_msg": False,
+    "inv_keywords": "inventory is full|inventory full|not enough space|cannot carry|can't carry|bag is full",
+    "valuable_enabled": True, "valuable_scope": "all",
+    "shots_enabled": True, "shots_valuable": True,
+    "tg_enabled": False, "tg_token": "", "tg_chat": "", "tg_alarm": True, "tg_valuable": True,
+    "tg_photo": True, "tg_commands": True, "tg_hourly": True,
+    # sistem
+    "status_file": True, "save_lines": False, "tray_enabled": True, "autostart": False,
+    "debug_record": False,  # teşhis: her oturumun ilk ~5 dk'sında mesaj kutusu karelerini kaydet (Raporlar/teshis_log)
+    # güncelleme (Forgejo deposundaki version.json + KO_Takip.exe)
+    "update_check": True, "update_auto": False,
+    "update_repo": "https://git.uxidee.com/engin/ko_analiz", "update_branch": "main",
+    "prices_auto": True, "prices_merged": "",      # depodaki varsayılan fiyat listesi (özet = son alınan)
+    "ui": "yeni",               # yeni = tarayıcı tabanlı arayüz | klasik = eski pencere
+    "mini_start": False, "scope": "me",
+    "sched_start": "", "sched_stop": "", "stop_after_h": 0,
+    "spot": "",
+    "spots": "",            # kayıtlı spot adları, virgülle
+}
+
+REGION_NAMES = collections.OrderedDict([
+    ("log", "mesaj kutusu"), ("board", "parti tablosu"), ("alert", "ekran ortası"), ("hud", "karakter adı"),
+    ("chat", "sohbet kutusu"), ("party_hp", "parti paneli (can barları)"), ("inventory", "envanter ızgarası"), ("gold", "envanterdeki altın"),
+    ("self", "kendi can/mana barların")])
+
+ITEM_VOCAB = [
+    "Weapon Fragment", "Potion of Sagacity", "Potion of Soul", "Rainworm",
+    "Golden Pendant", "Urkthron's Essence", "Kekuri Ring", "Blessed Upgrade Scroll",
+    "Upgrade Scroll", "Monster Stone", "Sword of Beast",
+]
+
+# Eski teşhis betiği uyumluluğu için duruyor; artık kullanılmıyor (bkz. ocr_text).
+WHITELIST = None
+
+
+def _valid_box(v):
+    return (isinstance(v, (list, tuple)) and len(v) == 4
+            and all(isinstance(x, (int, float)) and not isinstance(x, bool) for x in v)
+            and v[2] > v[0] and v[3] > v[1])
+
+
+def load_config(path):
+    cfg = json.loads(json.dumps(DEFAULT_CONFIG))
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            user = json.load(f)
+    except (OSError, ValueError):
+        return cfg
+    if not isinstance(user, dict):
+        return cfg
+    if "regions" in user and "regions_space" not in user:
+        user["regions_space"] = "screen"        # v2.0 ve öncesi: ekran koordinatı
+    ur = user.get("regions")
+    if isinstance(ur, dict) and "self" not in ur and _valid_box(ur.get("hud")):
+        h = [int(x) for x in ur["hud"]]         # 4.3 öncesi ayar: can/mana barları ad satırının hemen altında
+        ur["self"] = [h[0], h[3], h[0] + 240, h[3] + 46]
+    for k, v in user.items():
+        if k == "regions" and isinstance(v, dict):
+            for rk, rv in v.items():
+                if rk in cfg["regions"] and _valid_box(rv):
+                    cfg["regions"][rk] = [int(x) for x in rv]
+        elif k in cfg and k != "regions":
+            d = cfg[k]
+            if isinstance(d, bool):
+                if isinstance(v, bool):
+                    cfg[k] = v
+            elif isinstance(d, int):
+                if isinstance(v, (int, float)) and not isinstance(v, bool):
+                    cfg[k] = int(v)
+            elif isinstance(v, type(d)):
+                cfg[k] = v
+    return normalize_config(cfg)
+
+
+_LIMITS = {"self_hp_threshold": (1, 90), "freeze_sec": (15, 600), "inv_warn_min": (0, 120), "fps": (1, 6), "genie_minutes": (1, 120), "inv_free": (0, 20), "inv_cols": (1, 12), "inv_rows": (1, 10),
+           "hp_threshold": (1, 99), "hp_seconds": (0, 120), "stop_after_h": (0, 48), "ref_party": (0, 8),
+           "autosave_min": (1, 120)}
+
+
+def normalize_config(cfg):
+    """Değerleri geçerli aralığa çeker. Hem dosyadan okurken hem Ayarlar'dan kaydederken kullanılır
+    (ör. ızgara sütunu 0 yazılırsa envanter okuması her turda hata veriyordu)."""
+    if cfg.get("capture") not in ("auto", "window", "screen"):
+        cfg["capture"] = "auto"
+    if cfg.get("regions_space") not in ("client", "screen"):
+        cfg["regions_space"] = "screen"
+    for k, (lo, hi) in _LIMITS.items():
+        try:
+            v = int(cfg.get(k, DEFAULT_CONFIG[k]))
+        except (TypeError, ValueError):
+            v = DEFAULT_CONFIG[k]
+        cfg[k] = max(lo, min(hi, v))
+    if cfg.get("valuable_scope") not in ("all", "me"):
+        cfg["valuable_scope"] = "all"
+    if cfg.get("party_source") not in ("panel", "board"):
+        cfg["party_source"] = "panel"
+    if cfg.get("ui") not in ("yeni", "klasik"):
+        cfg["ui"] = "yeni"
+    if cfg.get("scope") not in ("me", "party"):
+        cfg["scope"] = "me"
+    for k in ("sched_start", "sched_stop"):
+        if not re.match(r"^([01]?\d|2[0-3]):[0-5]\d$", cfg.get(k) or ""):
+            cfg[k] = ""
+    repo = str(cfg.get("update_repo") or "").strip().rstrip("/")
+    if repo.lower().endswith(".git"):
+        repo = repo[:-4]
+    if not repo.lower().startswith("https://"):       # güncelleme sadece https üzerinden
+        repo = DEFAULT_CONFIG["update_repo"]
+    cfg["update_repo"] = repo
+    cfg["update_branch"] = str(cfg.get("update_branch") or "").strip() or "main"
+    return cfg
+
+
+def save_config(path, cfg):
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(cfg, f, ensure_ascii=False, indent=2)
+    os.replace(tmp, path)          # yarım yazılmış ayar dosyası kalmasın
+
+
+def load_items_txt(path=None):
+    path = path or os.path.join(HERE, "items.txt")
+    out = []
+    try:
+        with open(path, encoding="utf-8-sig") as f:
+            for line in f:
+                line = line.strip()
+                if line and not line.startswith("#"):
+                    out.append(line)
+    except OSError:
+        pass
+    return out
+
+
+def clamp_box(box, W, H, min_w=20, min_h=8):
+    """Bölgeyi ekran sınırına kırpar; geçersiz/çok küçükse None."""
+    if not _valid_box(box):
+        return None
+    x0, y0, x1, y1 = [int(v) for v in box]
+    x0, y0 = max(0, x0), max(0, y0)
+    x1, y1 = min(W, x1), min(H, y1)
+    if x1 - x0 < min_w or y1 - y0 < min_h:
+        return None
+    return x0, y0, x1, y1
+
+
+def boxes_overlap(a, b):
+    return a[0] < b[2] and b[0] < a[2] and a[1] < b[3] and b[1] < a[3]
+
+
+# ------------------------------------------------------- görüntü işleme
+def prep_for_ocr(bgr, scale=3):
+    """Renkli (mavi/kırmızı/sarı/beyaz) yazıları tek tip, açık zemin üzerinde koyu OCR girdisine çevirir."""
+    mx = bgr.max(axis=2)
+    big = cv2.resize(mx, None, fx=scale, fy=scale, interpolation=cv2.INTER_CUBIC)
+    bg = cv2.GaussianBlur(big, (0, 0), 25)
+    d = cv2.subtract(big, bg)
+    d = cv2.normalize(d, None, 0, 255, cv2.NORM_MINMAX)
+    return 255 - d
+
+
+LAST_ERR = [""]
+
+
+def tesseract_version():
+    if pytesseract is None:
+        return None
+    try:
+        return str(pytesseract.get_tesseract_version())
+    except Exception:
+        return None
+
+
+def ocr_text(img, psm=6, whitelist=None):
+    """Tesseract ile okur.
+    NOT: Karakter listesi (whitelist) bilerek kullanılmıyor. Windows'ta pytesseract tırnaklı
+    parametreyi bölüyor; boşluksuz liste de Tesseract'ın kelime aralarındaki boşlukları silmesine
+    yol açıyordu ('Pickedup518Coins'). Listesiz okuma aynı doğrulukta ve boşlukları koruyor."""
+    if pytesseract is None or img is None or img.size == 0:
+        return ""
+    try:
+        return pytesseract.image_to_string(img, config="--psm %d" % psm, timeout=8)
+    except Exception as e:
+        LAST_ERR[0] = "%s %s" % (datetime.datetime.now().strftime("%H:%M"), repr(e)[:70])
+        return ""
+
+
+OCR_STATS = {"calls": 0, "lines": 0, "batches": 0, "fallback": 0}
+BATCH_GAP = 36          # toplu okumada satırlar arasındaki beyaz boşluk (piksel, büyütülmüş görüntüde)
+BATCH_MAX = 8           # tek çağrıda en çok satır
+
+
+def ocr_lines(imgs):
+    """Hazırlanmış (prep_for_ocr) tek satırlık görüntüleri okur; dönüş: her görüntü için metin.
+
+    Tesseract her çağrıda ayrı bir süreç olarak başlar (Windows'ta ~0,1 sn ve işlemci yükü). Aynı turda birden çok
+    yeni satır varsa hepsi alt alta tek görüntüde, TEK çağrıyla okunur; kelimeler konumlarına göre ait oldukları
+    satıra dağıtılır. Toplu okuma bir satırda hiç kelime bulamazsa o satır tek başına yeniden okunur (güvenlik ağı)."""
+    imgs = [im for im in imgs]
+    if not imgs:
+        return []
+    if pytesseract is None:
+        return [""] * len(imgs)
+    out = [None] * len(imgs)
+    if len(imgs) > 1:
+        for s in range(0, len(imgs), BATCH_MAX):
+            part = imgs[s:s + BATCH_MAX]
+            if len(part) < 2:
+                break
+            got = _ocr_batch(part)
+            if got is not None:
+                OCR_STATS["batches"] += 1
+                for j, t in enumerate(got):
+                    if t:
+                        out[s + j] = t
+    for i, im in enumerate(imgs):
+        if out[i] is None:
+            if len(imgs) > 1:
+                OCR_STATS["fallback"] += 1
+            OCR_STATS["calls"] += 1
+            out[i] = ocr_text(im, psm=7)
+    OCR_STATS["lines"] += len(imgs)
+    return out
+
+
+def _ocr_batch(imgs):
+    """Birden çok satır görüntüsünü tek Tesseract çağrısıyla okur. Dönüş: metin listesi ya da None (çağrı başarısız)."""
+    try:
+        w = max(im.shape[1] for im in imgs) + 2 * BATCH_GAP
+        bands, parts, y = [], [np.full((BATCH_GAP, w), 255, np.uint8)], BATCH_GAP
+        for im in imgs:
+            if im.ndim == 3:
+                im = cv2.cvtColor(im, cv2.COLOR_BGR2GRAY)
+            row = np.full((im.shape[0], w), 255, np.uint8)
+            row[:, BATCH_GAP:BATCH_GAP + im.shape[1]] = im
+            parts += [row, np.full((BATCH_GAP, w), 255, np.uint8)]
+            bands.append((y - BATCH_GAP // 2, y + im.shape[0] + BATCH_GAP // 2))
+            y += im.shape[0] + BATCH_GAP
+        OCR_STATS["calls"] += 1
+        d = pytesseract.image_to_data(np.vstack(parts), config="--psm 6", timeout=12,
+                                      output_type=pytesseract.Output.DICT)
+    except Exception as e:
+        LAST_ERR[0] = "%s %s" % (datetime.datetime.now().strftime("%H:%M"), repr(e)[:70])
+        return None
+    words = [[] for _ in imgs]
+    for i, t in enumerate(d.get("text", [])):
+        t = (t or "").strip()
+        if not t:
+            continue
+        cy = d["top"][i] + d["height"][i] / 2.0
+        for k, (a, b) in enumerate(bands):
+            if a <= cy < b:
+                words[k].append(((d["block_num"][i], d["par_num"][i], d["line_num"][i]), d["left"][i], t))
+                break
+    res = []
+    for ws in words:
+        # Bir bantta Tesseract birden çok satır gördüyse (kaydırma anında üst üste binmiş yazı) toplu sonuç güvenilmez:
+        # boş bırakılır, o satır tek başına (psm 7) yeniden okunur.
+        if len(set(w[0] for w in ws)) != 1:
+            res.append("")
+            continue
+        ws.sort(key=lambda x: x[1])
+        res.append(" ".join(w[2] for w in ws))
+    return res
+
+
+def text_mask(bgr):
+    """Yazı piksellerini yerel kontrasta göre bulur."""
+    mx = bgr.max(axis=2)
+    bg = cv2.GaussianBlur(mx, (0, 0), 6)
+    # 4.0.1: eşik 110 -> 70. KO'nun mavi (coin/drop) ve kırmızı satırları koyu zeminde ~100-130 parlaklıkta;
+    # eski eşikte bu satırlar karede kare görünüp kayboluyor, satır sırası kayıyor ve eski satırlar yeniden sayılıyordu.
+    return (mx.astype(np.int16) - bg.astype(np.int16) > 32) & (mx > 70)
+
+
+def segment_rows(mask, min_h=6, gap=2):
+    prof = mask.sum(axis=1)
+    on = prof >= 2
+    rows, start = [], None
+    for i, v in enumerate(on):
+        if v and start is None:
+            start = i
+        elif not v and start is not None:
+            rows.append([start, i])
+            start = None
+    if start is not None:
+        rows.append([start, len(on)])
+    merged = []
+    for r in rows:
+        if merged and r[0] - merged[-1][1] <= gap:
+            merged[-1][1] = r[1]
+        else:
+            merged.append(r)
+    merged = [(a, b) for a, b in merged if b - a >= min_h]
+    if not merged:
+        return []
+    hs = sorted(b - a for a, b in merged)
+    med = hs[len(hs) // 2]
+    out = []
+    for a, b in merged:           # birleşmiş (dokunan) satırları böl
+        h = b - a
+        n = max(1, int(round(h / float(med)))) if h > 1.6 * med else 1
+        for k in range(n):
+            out.append((a + int(round(k * h / float(n))), a + int(round((k + 1) * h / float(n)))))
+    return out
+
+
+def row_sig(mask_row):
+    a = cv2.resize(mask_row.astype(np.uint8) * 255, (128, 12), interpolation=cv2.INTER_AREA)
+    return a.astype(np.float32)
+
+
+def sig_dist(a, b):
+    d = np.sort(np.abs(a - b).reshape(12, 16, 8).mean(axis=(0, 2)))
+    return float(d[:12].mean())        # en kötü 4 blok (kaydırma çubuğu, parlak leke) sayılmaz
+
+
+def row_is_blue(bgr_row, mask_row):
+    px = bgr_row[mask_row]
+    if len(px) < 8:
+        return False
+    lum = px.astype(np.int32).sum(axis=1)
+    top = px[lum >= np.percentile(lum, 60)].astype(np.float32)
+    b, g, r = top.mean(axis=0)
+    return b > r + 20 and b > g + 20
+
+
+def align_new_rows(prev, cur, tol=22.0, min_ratio=0.85, pb=None, cb=None):
+    """Log yukarı kayar. Önceki ve şimdiki satır imzalarından YENİ satırların
+    başlangıç indeksini bulur. Renk (mavi/değil) de eşleşmeli; en iyi eşleşme seçilir.
+    Hizalanamazsa None döner."""
+    n, m = len(prev), len(cur)
+    if n == 0:
+        return None
+    best, bests = None, 0.0
+    for sft in range(0, n + 1):
+        ov = n - sft
+        if ov <= 0 or m < ov:
+            continue
+        if ov < min(4, n):
+            break
+        ok = 0
+        for i in range(ov):
+            if pb is not None and pb[sft + i] != cb[i]:
+                continue
+            if sig_dist(prev[sft + i], cur[i]) <= tol:
+                ok += 1
+        r = ok / float(ov)
+        if r >= min_ratio and r > bests + 1e-9:
+            best, bests = n - sft, r
+    return best
+
+
+# ---------------------------------------------------------- metin işleme
+def _ds(x):
+    return re.sub(r"[^a-z0-9]", "", (x or "").lower())
+
+
+def _ratio(a, b):
+    return difflib.SequenceMatcher(None, a, b).ratio()
+
+
+_NAME_FIX = str.maketrans({"5": "s", "4": "a", "0": "o", "1": "l", "2": "z", "8": "b", "6": "g",
+                           "3": "e", "7": "t", "9": "g", "|": "l"})
+
+
+def _nk(x):
+    """İsim karşılaştırma anahtarı: küçük harf + OCR'ın karıştırdığı rakamlar harf (54mGG -> samgg)."""
+    return re.sub(r"[^a-z]", "", (x or "").lower().translate(_NAME_FIX)).replace("rn", "m")
+
+
+def _clean_name(s):
+    return re.sub(r"[^A-Za-z0-9_]", "", s or "")
+
+
+def fuzzy_find(text, key, thr=0.78):
+    text, key = text.lower(), key.lower()
+    L = len(key)
+    if len(text) < L - 2:
+        return False
+    for i in range(0, max(1, len(text) - L + 3)):
+        if difflib.SequenceMatcher(None, text[i:i + L], key).ratio() >= thr:
+            return True
+    return False
+
+
+def fmt_coin(n):
+    n = int(n)
+    m, r = divmod(n, 1000000)
+    k = r // 1000
+    if m:
+        return "%dM %dK" % (m, k) if k else "%dM" % m
+    if n >= 10000:
+        return "%dK" % (n // 1000)
+    return str(n)
+
+
+def fmt_int(n):
+    return format(int(n), ",").replace(",", ".")
+
+
+class Clusters(object):
+    """OCR varyantlarını kümeler. Anahtar = ilk görülen yazım; görünen ad = en sık yazım
+    (ya da kullanıcının sabitlediği ad)."""
+
+    def __init__(self, keyfn=None):
+        self.spell = collections.OrderedDict()   # anahtar -> Counter(yazım)
+        self.fixed = {}
+        self.keyfn = keyfn or _ds
+
+    def scores(self, s, keys=None):
+        d = self.keyfn(s)
+        out = []
+        for k in (self.spell if keys is None else keys):
+            cands = [v for v, _ in self.spell[k].most_common(4)]
+            if k in self.fixed:
+                cands.append(self.fixed[k])
+            best = max(_ratio(d, self.keyfn(v)) for v in cands)
+            out.append((best, k))
+        out.sort(key=lambda x: -x[0])
+        return out
+
+    def add(self, s, key=None):
+        if key is None:
+            key = s
+        self.spell.setdefault(key, collections.Counter())[s] += 1
+        return key
+
+    def display(self, key):
+        if key in self.fixed:
+            return self.fixed[key]
+        c = self.spell.get(key)
+        return c.most_common(1)[0][0] if c else key
+
+
+class NameBook(object):
+    """Oyuncu adları. Parti tablosundan ve ayarlardan gelen adlar güvenilirdir; drop satırındaki
+    OCR'lı ad bunlara ancak yeterince benziyor ve ikinci en iyi adayla karışmıyorsa bağlanır.
+    (Eski sürüm %55 benzerlikle bağlıyordu: SilentArcher/SilentBoss gibi adlar karışabiliyordu.)"""
+
+    def __init__(self):
+        self.party = Clusters(_nk)
+        self.other = Clusters(_nk)
+        self.manual = []
+
+    def set_manual(self, names):
+        """Ayarlardaki 'Parti üyeleri': kesin adlar. Okunan her isim önce bunlara bağlanır."""
+        names = [n for n in (_clean_name(x) for x in names) if len(n) >= 3]
+        for nm in names:
+            sc = self.party.scores(nm)
+            key = sc[0][1] if sc and sc[0][0] >= 0.85 else nm
+            self.party.add(nm, key)
+            self.party.fixed[key] = nm
+        self.manual = names
+
+    def merge(self, src, dst):
+        """src kişisini dst kişisine katar (ör. '54mGG' aslında 'SamGG'). Anahtarlar ('p'|'o', k)."""
+        sb = self.party if src[0] == "p" else self.other
+        db = self.party if dst[0] == "p" else self.other
+        if src == dst or src[1] not in sb.spell:
+            return
+        for sp, c in sb.spell.pop(src[1]).items():
+            db.spell.setdefault(dst[1], collections.Counter())[sp] += c
+        sb.fixed.pop(src[1], None)
+
+    def find(self, display):
+        for ns, b in (("p", self.party), ("o", self.other)):
+            for k in b.spell:
+                if b.display(k) == display:
+                    return (ns, k)
+        return None
+
+    def add_party(self, rows):
+        """rows: parti tablosundaki her satır için o satırın okunan yazımları (liste).
+        Aynı satırın farklı okumaları aynı kişiye; farklı satırlar farklı kişilere gider."""
+        used = set()
+        for spells in rows:
+            if isinstance(spells, str):
+                spells = [spells]
+            spells = [x for x in (_clean_name(v) for v in spells) if len(x) >= 3]
+            if not spells:
+                continue
+            best = None
+            for sp in spells:
+                for r, k in self.party.scores(sp):
+                    if k not in used:
+                        if r >= 0.85 and (best is None or r > best[0]):
+                            best = (r, k)
+                        break
+            if best:
+                key = best[1]
+            else:
+                key = collections.Counter(spells).most_common(1)[0][0]
+                while key in used:          # aynı okumadaki iki ayrı satır tek kişiye karışmasın
+                    key += "_"
+            for sp in spells:
+                self.party.add(sp, key)
+            used.add(key)
+
+    def add_main(self, name, fixed=False):
+        nm = _clean_name(name)
+        if len(nm) < 3:
+            return None
+        sc = self.party.scores(nm)
+        key = sc[0][1] if sc and sc[0][0] >= 0.85 else nm
+        self.party.add(nm, key)
+        if fixed:
+            self.party.fixed[key] = nm
+        return ("p", key)
+
+    def score(self, raw):
+        nm = _clean_name(raw)
+        if len(nm) < 3 or not self.party.spell:
+            return 0.0
+        return self.party.scores(nm)[0][0]
+
+    def resolve(self, raw, party_only=False):
+        """party_only: partideyken drop satırları sadece parti üyelerinden gelir; en yakın üye seçilir."""
+        nm = _clean_name(raw)
+        if len(nm) < 3:
+            return None
+        sc = self.party.scores(nm)
+        if sc:
+            b1 = sc[0][0]
+            b2 = sc[1][0] if len(sc) > 1 else 0.0
+            if b1 >= 0.8 or (b1 >= 0.6 and b1 - b2 >= 0.15):
+                return ("p", sc[0][1])
+            if b1 >= 0.75 and b1 - b2 >= 0.1:
+                return ("p", sc[0][1])
+            # 4.0.1: yalnızca rakam içeren (OCR'ın bozduğu: 54mGG, 2aMGsS) adlar en yakın üyeye bağlanır.
+            # 'SilentBoss' gibi düzgün okunmuş ama listede olmayan bir ad ayrı kişidir; SilentArcher'a yazılmaz.
+            if party_only and any(ch.isdigit() for ch in nm) and b1 >= 0.4 and b1 - b2 >= 0.1:
+                self.party.add(nm, sc[0][1])
+                return ("p", sc[0][1])
+            if party_only:
+                return ("p", self.party.add(nm))
+        so = self.other.scores(nm)
+        if so and so[0][0] >= 0.8:
+            return ("o", self.other.add(nm, so[0][1]))
+        return ("o", self.other.add(nm))
+
+    def display(self, key):
+        ns, k = key
+        return (self.party if ns == "p" else self.other).display(k)
+
+
+class ItemBook(object):
+    """Eşya adları: bilinen listeye (ad + takma adlar) benzerse oraya bağlanır;
+    bilinmeyen adlar kendi aralarında kümelenir (OCR varyantları tek satırda toplanır)."""
+
+    def __init__(self, vocab):
+        self.unk = Clusters()
+        self.set_vocab(vocab)
+
+    def set_vocab(self, vocab):
+        self.vds = []
+        for v in vocab:
+            m, c = (v, v) if isinstance(v, str) else v
+            d = _ds(m)
+            if d:
+                self.vds.append((d, c))
+
+    def match_vocab(self, raw):
+        d = _ds(raw)
+        if len(d) < 3 or not self.vds:
+            return None
+        best = {}
+        for vd, c in self.vds:
+            r = _ratio(d, vd)
+            if r > best.get(c, 0):
+                best[c] = r
+        sc = sorted(best.items(), key=lambda x: -x[1])
+        c1, b1 = sc[0]
+        b2 = sc[1][1] if len(sc) > 1 else 0.0
+        if b1 >= 0.82 or (b1 >= 0.72 and b1 - b2 >= 0.15):
+            return c1
+        return None
+
+    def resolve(self, raw):
+        raw = re.sub(r"\s+", " ", raw or "").strip(" .,:;'\"-*_|")
+        if len(_ds(raw)) < 3:
+            return None
+        c = self.match_vocab(raw)
+        if c:
+            return ("v", c)
+        if " " not in raw:
+            raw = re.sub(r"(?<=[a-z])(?=[A-Z])", " ", raw)
+        su = self.unk.scores(raw)
+        if su and su[0][0] >= 0.85:
+            return ("u", self.unk.add(raw, su[0][1]))
+        return ("u", self.unk.add(raw))
+
+    def display(self, key):
+        ns, k = key
+        return k if ns == "v" else self.unk.display(k)
+
+
+# OCR'ın sık karıştırdığı harf→rakam düzeltmeleri (sadece coin miktarında kullanılır)
+_DIGIT_FIX = str.maketrans({"O": "0", "o": "0", "D": "0", "Q": "0", "I": "1", "l": "1", "|": "1",
+                            "i": "1", "Z": "2", "z": "2", "S": "5", "s": "5", "B": "8", "G": "6",
+                            "g": "9", "q": "9"})
+PICK_RE = re.compile(r"^[^A-Za-z]{0,3}[Pp][il1|][cs]\w{0,4}\s*u[pq]\s*(.*)$")
+COINNUM_RE = re.compile(r"^([0-9ODQIl|iZzSsBGgq.,]{1,12})[^A-Za-z0-9]{0,3}([A-Za-z]{2,6})")
+GOT_SPACED = re.compile(r"\s[gq][o0]t\s", re.I)
+GOT_ANY = re.compile(r"[gq][o0]t", re.I)
+
+
+def parse_line(text, name_score=None):
+    """Bir log satırını çözer:
+      ('coin', miktar) | ('coin_bad',) | ('pickup', eşya) | ('item', isim, eşya) | None
+    'Picked up <eşya>' kendi aldığın eşyadır; partide hemen ardından '<sen> got <eşya>' gelir."""
+    raw = (text or "").strip()
+    ds = re.sub(r"\s+", "", raw)
+    if len(ds) < 6:
+        return None
+    low = ds.lower()
+    if "damage" in low or "received" in low or "recovered" in low:
+        return None
+
+    pm = PICK_RE.match(raw) or PICK_RE.match(ds)
+    if pm:
+        rest = pm.group(1).strip()
+        cm = COINNUM_RE.match(rest)
+        w = cm.group(2).lower() if cm else ""
+        ndig = sum(ch.isdigit() for ch in cm.group(1)) if cm else 0
+        if cm and (_ratio(w, "coins") >= 0.6 or w[:2] in ("co", "ca", "c0", "go", "ga")
+                   or (ndig >= 2 and w[:1] in ("c", "g"))):
+            num = re.sub(r"[.,]", "", cm.group(1).translate(_DIGIT_FIX))
+            if num.isdigit() and 1 <= int(num) <= 50000000:
+                return ("coin", int(num))
+            return ("coin_bad",)
+        if re.search(r"c[o0a][il1]n", rest.lower()):
+            return ("coin_bad",)
+        item = rest.strip(" .,:;")
+        return ("pickup", item) if len(_ds(item)) >= 3 else None
+
+    # '<isim> got <eşya>'
+    sm = GOT_SPACED.search(raw)
+    if sm:
+        name, item = raw[:sm.start()], raw[sm.end():]
+        if len(_clean_name(name)) >= 3 and len(_ds(item)) >= 3:
+            return ("item", _clean_name(name), item.strip(" .,:;"))
+    # boşluksuz/bozuk metin: her 'got' adayını dene, ad kısmı parti adına en çok benzeyeni seç
+    best = None
+    for m in GOT_ANY.finditer(ds):
+        name, item = _clean_name(ds[:m.start()]), ds[m.end():].strip(" .,:;")
+        if len(name) < 3 or len(_ds(item)) < 3:
+            continue
+        sc = name_score(name) if name_score else 0.0
+        if best is None or sc > best[0] + 1e-9:
+            best = (sc, name, item)
+        if not name_score:
+            break
+    if best:
+        return ("item", best[1], best[2])
+    return None
+
+
+def alert_flags(txt):
+    t = (txt or "").lower()
+    dc = fuzzy_find(t, "disconnected from server") or fuzzy_find(t, "disconnected")
+    dead = (fuzzy_find(t, "teleport back") or fuzzy_find(t, "re-spawn point")
+            or fuzzy_find(t, "respawn point"))
+    return dc, dead
+
+
+BOARD_ROW_RE = re.compile(r"(?<!\d)([1-8])\s*[.,:]\s*([A-Za-z0-9_]{3,})")
+
+
+def read_board(frame):
+    """Party War Board'u üç farklı ayarla okur, sonuçları birleştirir.
+    Dönüş: (kişi sayısı, {sıra: [o satırın okunan yazımları]})"""
+    idx, pct = collections.OrderedDict(), 0
+    for psm, sc in ((6, 3), (4, 4), (6, 4)):
+        lines = ocr_text(prep_for_ocr(frame, sc), psm=psm).splitlines()
+        pct = max(pct, sum(1 for l in lines if "%" in l))
+        for l in lines:
+            m = BOARD_ROW_RE.search(l)
+            if m:
+                idx.setdefault(int(m.group(1)), []).append(m.group(2))
+    return max(pct, len(idx)), idx
+
+
+def board_name(spells):
+    return collections.Counter(spells).most_common(1)[0][0] if spells else "?"
+
+
+def parse_gold(txt):
+    """Envanterdeki altın yazısı: '3.703.472' -> 3703472 (okunamazsa None)."""
+    best = None
+    for g in re.findall(r"[0-9OoDIlSB][0-9OoDIlSB.,' ]{2,16}", txt or ""):
+        d = re.sub(r"[^0-9]", "", g.translate(_DIGIT_FIX))
+        if len(d) >= 1 and (best is None or len(d) > len(best)):
+            best = d
+    if not best or len(best) > 10:
+        return None
+    v = int(best)
+    return v if v <= 2100000000 else None
+
+
+def read_gold(frame):
+    """Altını üç ölçekte okur, en az ikisi aynıysa o değeri döndürür (tek okumaya güvenmez)."""
+    vals = [parse_gold(ocr_text(prep_for_ocr(frame, sc), psm=7)) for sc in (3, 4, 5)]
+    vals = [v for v in vals if v is not None]
+    if not vals:
+        return None
+    v, n = collections.Counter(vals).most_common(1)[0]
+    return v if n >= 2 else None
+
+
+HUD_RE = re.compile(r"[Ll][vV]\s*\d+\s*([A-Za-z0-9_]{3,})")
+
+
+def read_hud(frame):
+    m = HUD_RE.search(ocr_text(prep_for_ocr(frame, 4), psm=7))
+    return m.group(1) if m else None
+
+
+# --------------------------------------------------------------- rapor
+EVENT_KINDS = {"dead": "ölüm", "dc": "bağlantı kopması", "parti": "parti uyarısı", "oyun": "oyun kapanması", "donma": "oyun donması",
+               "genie": "Genie uyarısı", "envanter": "envanter dolu", "can": "düşük can", "degerli": "değerli drop"}
+
+
+def report_rows(s):
+    """[(karakter, toplam_eşya, değer, [(etiket, adet_metni, bilinmeyen_mi, değer)])] — ana karakter en üstte.
+    Etiketi 'Coin' ile başlayan satır coin'dir ('Coin (tahmini)': diğer üyeye yazılan tahmini coin).
+    'Kazanç dışı' eşyaların (s["track"]) değeri satırda görünür ama kişinin toplamına katılmaz."""
+    names = list(s["items"].keys())
+    if s["main"] not in names:
+        names.insert(0, s["main"])
+    prices = s.get("prices", {})
+    est = s.get("coin_est") or {}
+    out = []
+    for n in sorted(names, key=lambda x: (x != s["main"], x.lower())):
+        rows = []
+        if n == s["main"] and s["coins"]:
+            rows.append(("Coin", fmt_coin(s["coins"]), False, s["coins"]))
+        elif n != s["main"] and est.get(n):
+            rows.append(("Coin (tahmini)", fmt_coin(est[n]), False, est[n]))
+        ctr = s["items"].get(n, collections.Counter())
+        for item, c in sorted(ctr.items(), key=lambda x: (-x[1], x[0])):
+            rows.append((item, str(c), item in s["unknown"], c * prices.get(item, 0)))
+        out.append((n, sum(ctr.values()), s.get("value", {}).get(n, 0), rows))
+    return out
+
+
+def rates(s):
+    """Saatlik hızlar (aktif süreye göre): kendi ve parti için ayrı ayrı 'sadece coin' ve 'coin + eşya'.
+    {"me": {"coin", "items", "total", "coin_h", "total_h"}, "party": {...}} — süre 2 dakikadan kısaysa hızlar 0."""
+    sec = max(1, int(s.get("active_sec") or 0))
+    k = 3600.0 / sec if sec >= 120 else 0.0
+    me_coin, me_total = s["coins"], s.get("value_me", s["coins"])
+    p_coin = s.get("coins_party", s["coins"])
+    p_total = s.get("value_total", me_total)
+    out = {}
+    for key, coin, total in (("me", me_coin, me_total), ("party", p_coin, p_total)):
+        out[key] = {"coin": coin, "items": total - coin, "total": total, "coin_h": coin * k, "total_h": total * k}
+    return out
+
+
+def _duration(s):
+    if "active_sec" in s:                       # duraklatılan süre hariç
+        return max(0, int(s["active_sec"]))
+    return max(0, int((s["ended"] or time.time()) - s["started"]))
+
+
+def _hms(sec):
+    return "%02d:%02d:%02d" % (sec // 3600, sec % 3600 // 60, sec % 60)
+
+
+def _event_summary(s):
+    ev = [e for e in s["events"] if (len(e) > 3 and e[3] in ("alarm", "valuable")) or e[1] in ("parti", "oyun")]
+    c = collections.Counter(e[1] for e in s["events"] if len(e) > 3 and e[3] in ("alarm", "valuable"))
+    parts = ["%d %s" % (c[k], v) for k, v in EVENT_KINDS.items() if c[k]]
+    return ev, (", ".join(parts) if parts else "uyarı yok")
+
+
+def _notes(s):
+    notes = ["Coin = yerden toplanan (brüt). 'Altın net' ise envanterdeki bakiyenin değişimi: Genie'nin pot alımı,"
+             " tamir, ışınlanma gibi harcamalar düşülmüş hâlidir. Coin sadece kendi karakterin için görünür."]
+    if s.get("value_total"):
+        notes.append("Tahmini kazanç = coin + (eşya adedi × Eşyalar sekmesindeki fiyat).")
+    if s.get("track"):
+        notes.append("'Kazanç dışı' işaretli eşyalar (%s) sayılır ve değeri gösterilir ama kazanca katılmaz."
+                     % ", ".join(sorted(s["track"])[:6]))
+    if s.get("coin_est"):
+        notes.append("Parti toplamında diğer üyelerin coin'i TAHMİNİDİR: her üyeye, partide olduğu sürede senin "
+                     "topladığın kadar coin yazılır (oyun başkasının topladığı coin'i göstermez).")
+    if s["coin_bad"]:
+        notes.append("%d coin satırının miktarı okunamadı; toplam coin biraz eksik olabilir." % s["coin_bad"])
+    if s["gaps"]:
+        notes.append("%d karede mesaj kutusu hizalanamadı; birkaç drop kaçmış olabilir." % s["gaps"])
+    if s["unknown"]:
+        notes.append("'?' işaretli eşya adları OCR tahminidir; Drop'lar sekmesinde seçip listeye ekleyebilirsin.")
+    if s.get("junk_hidden"):
+        notes.append("%d değersiz eşya listelenmedi (Eşyalar sekmesinde 'Değersiz' işaretli)." % s["junk_hidden"])
+    return notes
+
+
+def build_report(t):
+    s = t.snapshot() if hasattr(t, "snapshot") else t
+    dur = _duration(s)
+    fmt = "%d.%m.%Y %H:%M:%S"
+    lines = ["KO Takip Raporu (v%s)" % VERSION]
+    if s.get("spot"):
+        lines.append("Spot      : %s" % s["spot"])
+    lines += ["Başlangıç : %s" % datetime.datetime.fromtimestamp(s["started"]).strftime(fmt),
+              "Bitiş     : %s" % datetime.datetime.fromtimestamp(s["ended"] or time.time()).strftime(fmt),
+              "Süre      : %s" % _hms(dur)]
+    if s.get("gold_net") is not None:
+        lines.append("Altın      : %s → %s  (net %s%s, harcamalar dahil)" % (
+            fmt_int(s["gold_start"]), fmt_int(s["gold_now"]), "+" if s["gold_net"] >= 0 else "-", fmt_int(abs(s["gold_net"]))))
+    if s.get("value_total"):
+        me = s.get("value_me", s["value_total"])
+        v = "Tahmini kazancın: %s" % fmt_coin(me)
+        if dur >= 300:
+            v += "  (saatte ~%s · sadece coin ~%s/sa)" % (fmt_coin(me * 3600.0 / dur), fmt_coin(s["coins"] * 3600.0 / dur))
+        lines.append(v)
+        v = "Parti toplamı   : %s" % fmt_coin(s["value_total"])
+        if dur >= 300:
+            v += "  (saatte ~%s%s)" % (fmt_coin(s["value_total"] * 3600.0 / dur),
+                                      " · coin tahmini dahil" if s.get("coin_est") else "")
+        lines.append(v)
+        tv = sum((s.get("track_value") or {}).values())
+        if tv:
+            lines.append("Kazanç dışı     : %s (kazanca katılmadı)" % fmt_coin(tv))
+    lines.append("")
+    for n, total, value, rows in report_rows(s):
+        head = n + ("   (%d eşya)" % total if total else "")
+        if value and value != s["coins"]:
+            head += "   ~%s" % fmt_coin(value)
+        lines.append(head)
+        if not rows:
+            lines.append("   (drop yok)")
+        for label, val, unk, v in rows:
+            if label == "Coin":
+                extra = "%d satır" % s["coin_lines"]
+                if fmt_coin(s["coins"]) != str(s["coins"]):
+                    extra = "%s · %s" % (fmt_int(s["coins"]), extra)
+                if dur >= 300:
+                    extra += " · saatte ~%s" % fmt_coin(s["coins"] * 3600.0 / dur)
+                lines.append("   %s Coin   (%s)" % (val, extra))
+            else:
+                lines.append("   %s %s%s%s%s" % (val, label, " ?" if unk else "", "   ~%s" % fmt_coin(v) if v else "",
+                                               "  (kazanç dışı)" if label in (s.get("track") or ()) else ""))
+        lines.append("")
+    ev, summary = _event_summary(s)
+    lines.append("Olaylar: " + summary)
+    lines += ["   %s  %s%s" % (e[0], e[2], "  [görüntü]" if len(e) > 4 and e[4] else "") for e in ev] or ["   (olay yok)"]
+    lines.append("")
+    lines.append("Notlar:")
+    lines += [" - " + x for x in _notes(s)]
+    return "\n".join(lines)
+
+
+def build_html(t, base_dir=None):
+    s = t.snapshot() if hasattr(t, "snapshot") else t
+    e = html.escape
+    dur = _duration(s)
+    fmt = "%d.%m.%Y %H:%M"
+    parts = ["<!DOCTYPE html><html lang='tr'><head><meta charset='utf-8'><title>KO Takip Raporu</title><style>",
+             "body{font-family:Segoe UI,Arial,sans-serif;background:#14171c;color:#e6e6e6;margin:0;padding:24px}",
+             "h1{font-size:20px;margin:0 0 4px}.meta{color:#9aa4b2;margin-bottom:18px}.big{font-size:18px;color:#ffd166;margin-bottom:14px}",
+             ".grid{display:flex;flex-wrap:wrap;gap:14px}.card{background:#1d2128;border-radius:8px;padding:12px 16px;min-width:260px}",
+             ".card h2{font-size:15px;margin:0 0 8px;color:#7fb2ff}.card h2 small{color:#ffd166;font-weight:normal;margin-left:6px}",
+             "table{border-collapse:collapse;width:100%}td{padding:3px 6px;border-bottom:1px solid #2a2f38}",
+             "td.n{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}td.v{color:#9aa4b2;text-align:right}",
+             ".unk{color:#ffb020}.ev{margin-top:20px}.ev li{margin:4px 0}.note{color:#9aa4b2;font-size:13px}",
+             ".shots{display:flex;flex-wrap:wrap;gap:10px;margin-top:10px}.shots a{color:#9aa4b2;font-size:12px;text-decoration:none}",
+             ".shots img{display:block;width:320px;border-radius:6px;border:1px solid #2a2f38}",
+             "</style></head><body>"]
+    title = "KO Takip Raporu" + (" · " + e(s["spot"]) if s.get("spot") else "")
+    parts.append("<h1>%s</h1><div class='meta'>%s – %s · süre %s</div>" % (
+        title, e(datetime.datetime.fromtimestamp(s["started"]).strftime(fmt)),
+        e(datetime.datetime.fromtimestamp(s["ended"] or time.time()).strftime(fmt)), _hms(dur)))
+    if s.get("value_total"):
+        me = s.get("value_me", s["value_total"])
+        parts.append("<div class='big'>Tahmini kazancın: %s%s <small>(parti toplamı %s)</small></div>" % (
+            fmt_coin(me), " · saatte ~%s" % fmt_coin(me * 3600.0 / dur) if dur >= 300 else "", fmt_coin(s["value_total"])))
+    parts.append("<div class='grid'>")
+    for n, total, value, rows in report_rows(s):
+        parts.append("<div class='card'><h2>%s%s</h2><table>" % (
+            e(n), "<small>~%s</small>" % fmt_coin(value) if value else ""))
+        if not rows:
+            parts.append("<tr><td class='note'>drop yok</td></tr>")
+        for label, val, unk, v in rows:
+            title = " title='%s'" % fmt_int(s["coins"]) if label == "Coin" else ""
+            trk = label in (s.get("track") or ())
+            parts.append("<tr><td class='n'%s>%s</td><td%s>%s%s%s</td><td class='v'>%s</td></tr>" % (
+                title, e(val), " class='unk'" if unk else "", e(label), " ?" if unk else "",
+                " <small style='color:#38bdf8'>kazanç dışı</small>" if trk else "",
+                fmt_coin(v) if v and label != "Coin" else ""))
+        parts.append("</table></div>")
+    parts.append("</div>")
+    ev, summary = _event_summary(s)
+    items = []
+    shots = []
+    for x in ev:
+        items.append("<li>%s &nbsp; %s</li>" % (e(x[0]), e(x[2])))
+        if len(x) > 4 and x[4]:
+            rel = os.path.relpath(x[4], base_dir).replace("\\", "/") if base_dir else x[4]
+            shots.append("<a href='%s'><img src='%s'>%s %s</a>" % (e(rel), e(rel), e(x[0]), e(x[2])))
+    parts.append("<div class='ev'><b>Olaylar:</b> %s<ul>%s</ul></div>" % (e(summary), "".join(items) or "<li>olay yok</li>"))
+    if shots:
+        parts.append("<div class='shots'>%s</div>" % "".join(shots))
+    parts.append("<div class='note'>%s</div></body></html>" % "<br>".join(e(x) for x in _notes(s)))
+    return "".join(parts)
+
+
+def build_csv(t):
+    s = t.snapshot() if hasattr(t, "snapshot") else t
+    prices = s.get("prices", {})
+    rows = ["karakter;kalem;adet;birim_fiyat;deger"]
+    rows.append("%s;Coin;%d;1;%d" % (s["main"], s["coins"], s["coins"]))
+    for n, ctr in s["items"].items():
+        for item, k in sorted(ctr.items(), key=lambda x: -x[1]):
+            p = prices.get(item, 0)
+            rows.append("%s;%s;%d;%d;%d" % (n.replace(";", ","), item.replace(";", ","), k, p, p * k))
+    return "\n".join(rows)

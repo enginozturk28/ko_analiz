@@ -1,0 +1,24 @@
+# --- Kişisel ayarlar ve veriler: ASLA depoya girmez (Telegram token'ı ko_takip.json içindedir)
+ko_takip.json
+durum.json
+gecmis.json
+esyalar.json
+*.json.tmp
+hata_kaydi.txt*
+yakalama_teshis.txt
+Raporlar/
+teshis/
+
+# --- Güncelleme artıkları
+*.eski.exe
+*.yeni.exe
+*.indir
+
+# --- Derleme
+build/
+build_tess/
+dist/
+__pycache__/
+*.pyc
+.kurulum_tamam
+ko_takip.kilit

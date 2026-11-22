@@ -1,0 +1,936 @@
+# -*- coding: utf-8 -*-
+"""KO Takip — motor (arayüzden bağımsız uygulama mantığı).
+
+Yeni (tarayıcı tabanlı) arayüz bu sınıfı HTTP üzerinden kullanır (webserver.py); penceresi yoktur.
+Takibi başlatır/durdurur, uyarıları ve sesi yönetir, raporu ve geçmişi kaydeder, zamanlayıcıyı, Telegram'ı,
+güncellemeyi ve fiyat listesini yürütür. Klasik (tkinter) arayüz aynı işleri kendi içinde yapar (ko_takip.App).
+
+İş parçacıkları: işçi (oyunu okur) -> self.q -> motor döngüsü (_loop); HTTP istekleri ayrı iş parçacıklarından
+gelir. Paylaşılan durum self.lock altındadır."""
+import os, sys, time, json, queue, base64, threading, datetime, traceback, collections
+
+import numpy as np
+import cv2
+
+import core, capture, tracker, itemdb, updater, autodetect
+import ko_telegram as tgmod
+import tray as traymod
+import ko_takip as kt          # Worker, grab_game, dosya yolları (klasik arayüz modülü; içe aktarmak pencere açmaz)
+
+UPDATE_EVERY = 6 * 3600
+EVENT_MAX = 600
+
+
+def _jpeg(frame, max_w=1600, q=82):
+    h, w = frame.shape[:2]
+    if w > max_w:
+        frame = cv2.resize(frame, (max_w, int(h * float(max_w) / w)), interpolation=cv2.INTER_AREA)
+    ok, buf = cv2.imencode(".jpg", frame, [cv2.IMWRITE_JPEG_QUALITY, q])
+    return buf.tobytes() if ok else None
+
+
+class Engine(object):
+    def __init__(self):
+        self.lock = threading.RLock()
+        self.cfg = core.load_config(kt.CFG_PATH)
+        self.itemdb = tracker.default_itemdb(kt.ITEMS_PATH)
+        self.history = itemdb.History(kt.HISTORY_PATH)
+        self.q = queue.Queue()
+        self.worker = None
+        self.started_at = None
+        self.last_snap = None            # son (durdurulmuş) oturumun görüntüsü
+        self.last_report = None          # (metin, dosya tabanı)
+        self.events = collections.deque(maxlen=EVENT_MAX)
+        self._ev_id = 0
+        self.alarm = None                # {"time", "text", "kind", "acked"}
+        self.muted = not self.cfg.get("alarm_sound", True)
+        self.last_beep = 0.0
+        self.last_autosave = 0.0
+        self._sched = {}
+        self._hour_sent = 0
+        self.upd = {"info": None, "busy": False, "label": "Henüz denetlenmedi.", "tone": "muted",
+                    "last_check": time.time() - UPDATE_EVERY + 6}
+        self.setup = {"busy": False, "result": None, "test": None, "frame": None, "size": None, "error": ""}
+        self.tg_state = {"label": "", "tone": "muted"}
+        self.shell = None                # pencere yöneticisi (shell.Shell); başlatıcı atar
+        self.quit_ev = threading.Event()
+        self.restart_args = None
+        self.tray = None
+        self.ui_seen = {}                # pencere adı -> son istek zamanı
+        self.tg = tgmod.Telegram(self.cfg, status_fn=self._tg_status, shot_fn=self._tg_shot,
+                                 log_fn=lambda t: self._tg_error(t), action_fn=self._tg_action)
+        self._setup_tray()
+        self._t = threading.Thread(target=self._loop, daemon=True)
+        self._t.start()
+
+    # ================================================================== yardımcılar
+    def event(self, text, kind="info", shot=None):
+        with self.lock:
+            self._ev_id += 1
+            self.events.append({"id": self._ev_id, "t": datetime.datetime.now().strftime("%H:%M:%S"), "text": text,
+                                "kind": kind, "shot": shot})
+
+    def running(self):
+        return self.worker is not None
+
+    def _tr(self):
+        w = self.worker
+        return w.tracker if w else None
+
+    def save_cfg(self):
+        kt.save_cfg_file(self.cfg)
+
+    # ================================================================== takip
+    def start(self, quiet=True):
+        """Dönüş: (başladı_mı, mesaj)."""
+        with self.lock:
+            if self.worker:
+                return True, "Takip zaten çalışıyor."
+            if not core.tesseract_version():
+                return self._fail("Tesseract OCR bulunamadı ya da çalışmıyor. Kur_ve_Baslat.bat'ı tekrar çalıştır.")
+            try:
+                fr, warn, _src, found = kt.grab_game(self.cfg)
+            except Exception:
+                kt.log_error("başlangıç yakalama", traceback.format_exc())
+                fr, warn, found = None, "Görüntü alınamadı", False
+            if fr is None:
+                return self._fail("%s — oyunu aç (küçültülmüş olmasın) ve tekrar dene." % warn)
+            H, W = fr.shape[:2]
+            bad = [core.REGION_NAMES[k] for k in kt.required_regions(self.cfg)
+                   if core.clamp_box(self.cfg["regions"].get(k), W, H) is None]
+            if bad:
+                return self._fail("Şu bölgeler oyun görüntüsünün dışında ya da çok küçük: %s. Kurulum sayfasından "
+                                  "'Otomatik bul' ile yeniden bul." % ", ".join(bad))
+            self.save_cfg()
+            self.alarm = None
+            self.last_snap = None
+            self.last_report = None
+            self.worker = kt.Worker(self.cfg, self.q, self.itemdb.copy())
+            self.started_at = time.time()
+            self.last_autosave = time.time()
+            self._hour_sent = 0
+            self.worker.start()
+            msg = "Takip başladı%s (%s)" % (" · " + self.cfg["spot"] if self.cfg.get("spot") else "",
+                                           "oyun penceresi bulundu" if found else "oyun penceresi bulunamadı, ekrandan okunacak")
+            self.event(msg)
+            return True, msg
+
+    def _fail(self, msg):
+        self.event(msg, "warn")
+        return False, msg
+
+    def _finish_worker(self):
+        w = self.worker
+        if not w:
+            return None
+        w.stop()
+        w.join(timeout=10)
+        w.tracker.finish()
+        self.worker = None
+        self.alarm = None
+        if self.cfg.get("status_file", True):
+            try:
+                tracker.write_status(kt.STATUS_PATH, w.tracker.status_dict(False))
+            except Exception:
+                kt.log_error("durum dosyası", traceback.format_exc())
+        return w.tracker
+
+    def stop(self):
+        """Takibi durdurur, raporu ve geçmişi kaydeder. Dönüş: rapor metni ya da None."""
+        with self.lock:
+            tr = self._finish_worker()
+            if not tr:
+                return None
+            snap = tr.snapshot()
+            try:
+                snap["hours"] = tr.hours_detail()
+            except Exception:
+                kt.log_error("saatlik veri", traceback.format_exc())
+            self.last_snap = snap
+            res = self._save_report(tr)
+            try:
+                self.history.add(itemdb.session_from_snapshot(snap, self.cfg.get("spot", ""), res[1] if res else ""))
+            except Exception:
+                kt.log_error("geçmiş", traceback.format_exc())
+            self.last_report = res
+            self.event("Takip durdu. Tahmini kazancın: %s" % core.fmt_coin(snap["value_me"]))
+            if self.tray:
+                self.tray.notify("Takip durdu. Tahmini kazancın: %s" % core.fmt_coin(snap["value_me"]))
+            return res[0] if res else None
+
+    def toggle_pause(self):
+        with self.lock:
+            tr = self._tr()
+            if not tr:
+                return False
+            (tr.resume if tr.paused else tr.pause)()
+            return tr.paused
+
+    def set_spot(self, name):
+        with self.lock:
+            name = (name or "").strip()
+            spots = [s.strip() for s in str(self.cfg.get("spots", "")).split(",") if s.strip()]
+            for s in spots + self.history.spots():          # büyük/küçük harf farkı: listedeki yazımı kullan
+                if s.casefold() == name.casefold():
+                    name = s
+                    break
+            if name and name.casefold() not in [s.casefold() for s in spots]:
+                self.cfg["spots"] = ", ".join(spots + [name])
+            if name != self.cfg.get("spot"):
+                self.cfg["spot"] = name
+                self.save_cfg()
+                if name and self.worker:
+                    self.event("Spot: %s" % name)
+            return name
+
+    def spots(self):
+        out = []
+        for s in [x.strip() for x in str(self.cfg.get("spots", "")).split(",")] + self.history.spots():
+            if s and s.casefold() not in [o.casefold() for o in out]:
+                out.append(s)
+        return out
+
+    def _save_report(self, tr):
+        try:
+            os.makedirs(kt.REPORT_DIR, exist_ok=True)
+            base = os.path.join(kt.REPORT_DIR, "rapor_" + datetime.datetime.now().strftime("%Y%m%d_%H%M%S"))
+            text = core.build_report(tr)
+            with open(base + ".txt", "w", encoding="utf-8") as f:
+                f.write(text)
+            with open(base + ".html", "w", encoding="utf-8") as f:
+                f.write(core.build_html(tr, base_dir=kt.REPORT_DIR))
+            with open(base + ".csv", "w", encoding="utf-8-sig") as f:
+                f.write(core.build_csv(tr))
+            return text, base
+        except Exception:
+            tb = traceback.format_exc()
+            kt.log_error("rapor", tb)
+            self.event("Rapor kaydedilemedi: %s" % tb.strip().splitlines()[-1], "warn")
+            return None
+
+    # ================================================================== uyarı
+    def _alarm_condition(self):
+        tr = self._tr()
+        return bool(tr and not tr.paused and tr.active_alarms())
+
+    def _raise_alarm(self, text, kind):
+        cur = self.alarm
+        if kind == "valuable" and cur and not cur["acked"] and cur["kind"] == "alarm" and self._alarm_condition():
+            self._beep(valuable=True)                    # süren sorun uyarısını değerli drop ezmesin
+        else:
+            self.alarm = {"time": datetime.datetime.now().strftime("%H:%M:%S"), "text": text, "kind": kind,
+                          "acked": False, "t": time.time()}
+            self.last_beep = time.time()
+            self._beep(valuable=kind == "valuable")
+        if self.shell:
+            self.shell.flash()
+        if self.tray and not self.ui_alive("main"):
+            self.tray.notify(text, "KO Takip – " + ("Değerli drop" if kind == "valuable" else "Uyarı"))
+
+    def ack(self):
+        with self.lock:
+            if self.alarm:
+                self.alarm["acked"] = True
+
+    def toggle_mute(self):
+        with self.lock:
+            self.muted = not self.muted
+            self.cfg["alarm_sound"] = not self.muted
+            self.save_cfg()
+            return self.muted
+
+    def _beep(self, valuable=False):
+        if self.muted:
+            return
+        notes = (880, 1175, 1568, 2093) if valuable else (1200, 900, 1200, 900)
+
+        def run():
+            try:
+                import winsound
+                for f in notes:
+                    winsound.Beep(f, 140)
+            except Exception:
+                pass
+        threading.Thread(target=run, daemon=True).start()
+
+    # ================================================================== döngü
+    def _loop(self):
+        last1 = 0.0
+        while not self.quit_ev.is_set():
+            try:
+                self._drain()
+                if time.time() - last1 >= 1.0:
+                    last1 = time.time()
+                    self._tick1s()
+            except Exception:
+                kt.log_error("motor", traceback.format_exc())
+            self.quit_ev.wait(0.25)
+
+    def _drain(self):
+        while True:
+            try:
+                kind, text, level = self.q.get_nowait()
+            except queue.Empty:
+                return
+            with self.lock:
+                if kind == "drop":
+                    continue                              # droplar akışta gösterilir (olay listesini doldurmasın)
+                if kind == "error":
+                    self.event("HATA: " + text, "warn")
+                elif kind == "fatal":
+                    self.event(text, "alarm")
+                    self._finish_worker()
+                else:
+                    self.event(text, level if level in ("alarm", "valuable") else ("warn" if level == "notice" else "info"),
+                               shot=None)
+                    if level in ("alarm", "valuable"):
+                        self._raise_alarm(text, level)
+                        self.tg.notify(text, level, photo_fn=lambda t=text: self._shot_path_for(t))
+                    elif level == "notice":
+                        self.tg.notify(text, "notice")
+
+    def _tick1s(self):
+        with self.lock:
+            tr = self._tr()
+            now = time.time()
+            if tr:
+                if now - self.last_autosave >= max(1, int(self.cfg.get("autosave_min", 5))) * 60:
+                    self.last_autosave = now
+                    try:
+                        os.makedirs(kt.REPORT_DIR, exist_ok=True)
+                        with open(os.path.join(kt.REPORT_DIR, "_otomatik_kayit.txt"), "w", encoding="utf-8") as f:
+                            f.write(core.build_report(tr))
+                    except Exception:
+                        kt.log_error("otomatik kayıt", traceback.format_exc())
+                # süren uyarıda 30 sn'de bir ses
+                a = self.alarm
+                if a and not a["acked"] and a["kind"] == "alarm" and self._alarm_condition() and now - self.last_beep >= 30:
+                    self.last_beep = now
+                    self._beep()
+                # olayların ekran görüntüsü yolu (kaydedilince) listeye işlenir
+                self._link_shots(tr)
+                # saatlik Telegram özeti (sessiz)
+                h = tr.active_seconds() // 3600
+                if h > self._hour_sent:
+                    self._hour_sent = h
+                    if self.cfg.get("tg_hourly", True) and self.tg.ready():
+                        self.tg.send_text("🕐 %d. saat doldu\n%s" % (h, self._tg_status()), silent=True)
+                if self.tray:
+                    self.tray.set_title("KO Takip — %s · %s" % (core._hms(tr.active_seconds()), "duraklatıldı" if tr.paused
+                                                                 else (", ".join(tr.active_alarms()) or "sorun yok")))
+            self._scheduler()
+            if self.cfg.get("update_check", True) and now - self.upd["last_check"] >= UPDATE_EVERY:
+                self.upd_check()
+
+    def _link_shots(self, tr):
+        shots = {}
+        with tr.lock:
+            for e in tr.events[-40:]:
+                if len(e) > 4 and e[4]:
+                    shots[e[2]] = e[4]
+        if shots:
+            for ev in list(self.events)[-60:]:
+                if not ev.get("shot") and ev["text"] in shots:
+                    ev["shot"] = os.path.basename(shots[ev["text"]])
+
+    def _shot_path_for(self, text):
+        tr = self._tr()
+        if not tr:
+            return None
+        with tr.lock:
+            for e in reversed(tr.events[-30:]):
+                if e[2] == text and len(e) > 4 and e[4]:
+                    return e[4]
+        return None
+
+    def _scheduler(self):
+        now = datetime.datetime.now()
+        today = now.date().isoformat()
+        minute = now.hour * 60 + now.minute
+        at = lambda hhmm: int(hhmm.split(":")[0]) * 60 + int(hhmm.split(":")[1])
+        st, sp = self.cfg.get("sched_start"), self.cfg.get("sched_stop")
+        if st and not self.worker and self._sched.get("start") != today:
+            if (minute - at(st)) % 1440 < 10 and time.time() - self._sched.get("try", 0) >= 30:
+                self._sched["try"] = time.time()
+                self.event("Zamanlayıcı: takip başlatılıyor")
+                if self.start()[0]:
+                    self._sched["start"] = today
+        if sp and self.worker and self._sched.get("stop") != today and (minute - at(sp)) % 1440 < 2:
+            self._sched["stop"] = today
+            self.event("Zamanlayıcı: takip durduruluyor")
+            self.stop()
+        h = int(self.cfg.get("stop_after_h", 0) or 0)
+        if h and self.worker and self.started_at and time.time() - self.started_at >= h * 3600:
+            self.event("Zamanlayıcı: %d saat doldu, takip durduruluyor" % h)
+            self.stop()
+
+    # ================================================================== arayüze durum
+    def ui_alive(self, name, within=4.0):
+        return time.time() - self.ui_seen.get(name, 0) <= within
+
+    def window_open(self, name="main"):
+        """Pencere açık mı? Simge durumundaki pencerede tarayıcı sayfayı uyuttuğu için (istekler seyrekleşir) önce
+        pencerenin kendisine bakılır; bilinemiyorsa son isteğin zamanına (uyuyan sayfa en az dakikada bir sorar)."""
+        ex = self.shell.exists(name) if self.shell else None
+        return ex if ex is not None else self.ui_alive(name, within=150)
+
+    def bench(self, snap):
+        """Bu oturumun hızı, aynı spotun geçmiş ortalamasına göre."""
+        spot = self.cfg.get("spot", "")
+        if not spot or not snap:
+            return None
+        avg, n = self.history.spot_avg(spot)
+        sec = snap.get("active_sec") or 0
+        if not n or avg <= 0 or sec < 600:
+            return {"avg": int(avg), "n": n, "pct": None} if n else None
+        cur = snap["value_me"] * 3600.0 / sec
+        return {"avg": int(avg), "n": n, "pct": int(round((cur / avg - 1) * 100))}
+
+    def state(self, window="main", iv=None, ev=0):
+        """Arayüzün ~0,7 sn'de bir çektiği durum. Ağır kısımlar (eşya listesi, akış) yalnızca değişince gönderilir."""
+        self.ui_seen[window] = time.time()
+        with self.lock:
+            tr = self._tr()
+            s = tr.snapshot() if tr else self.last_snap
+            a = self.alarm
+            if a and a["kind"] == "valuable" and not a["acked"] and time.time() - a.get("t", 0) > 45:
+                a["acked"] = True                        # değerli drop şeridi kendiliğinden kapanır
+            out = {
+                "v": core.VERSION, "running": bool(tr), "paused": bool(tr and tr.paused),
+                "clock": tr.active_seconds() if tr else (s or {}).get("active_sec", 0),
+                "spot": self.cfg.get("spot", ""), "spots": self.spots(), "muted": self.muted,
+                "scope": self.cfg.get("scope", "me"), "topmost": bool(self.cfg.get("topmost")),
+                "alarm": ({"text": a["text"], "kind": a["kind"], "time": a["time"],
+                           "active": a["kind"] == "valuable" or self._alarm_condition()} if a and not a["acked"] else None),
+                "upd": {"available": bool(self.upd["info"]), "version": (self.upd["info"] or {}).get("version", ""),
+                        "notes": (self.upd["info"] or {}).get("notes", ""), "busy": self.upd["busy"],
+                        "label": self.upd["label"], "tone": self.upd["tone"], "can": updater.can_self_update()},
+                "report": bool(self.last_report), "ended": bool(s and not tr),
+                "events": [e for e in self.events if e["id"] > ev],
+                "tg": dict(self.tg_state), "setup_busy": self.setup["busy"],
+                "mini": bool(self.shell and self.ui_alive("mini")),
+            }
+            if s:
+                st = s["state"]
+                d = s["dbg"]
+                out["s"] = {
+                    "iv": s["version"], "main": s["main"], "coins": s["coins"], "coin_lines": s["coin_lines"],
+                    "coins_party": s.get("coins_party", s["coins"]), "value_me": s["value_me"], "value_total": s["value_total"],
+                    "gold_net": s.get("gold_net"), "gold_now": s.get("gold_now"), "rates": core.rates(s),
+                    "track_value": sum((s.get("track_value") or {}).values()),
+                    "track_me": (s.get("track_value") or {}).get(s["main"], 0),
+                    "me": {k: s["me"].get(k) for k in ("seen", "hp", "mp", "cur", "max")},
+                    "party_now": s["party_now"], "ref": s["ref"], "solo": s["solo"], "party_hp": s["party_hp"],
+                    "inv": s["inv"], "state": st, "active": s["active"], "genie": s.get("my_genie"),
+                    "genie_on": bool(self.cfg.get("genie_enabled")), "inv_on": bool(self.cfg.get("inv_enabled")),
+                    "src": d.get("source"), "warn": d.get("warn") or "", "last": d.get("last") or "",
+                    "dbg": "tur %d · %d ms · log %d satır (%d mavi) · okunan %d · hizalanamayan %d · hata %d" % (
+                        d["ticks"], d["ms"], d["rows"], d["blue"], d["ocr"], d["align_fail"], d["errors"]),
+                    "hourly": s.get("hourly_split"), "bench": self.bench(s), "drops30": s.get("drops_30", 0),
+                    "est_on": bool(s.get("coin_est")),
+                }
+                if iv != s["version"]:
+                    out["items"] = self._items(s)
+                    out["feed"] = self._feed(s)
+            return out
+
+    def _kind(self, label, s):
+        return "unknown" if label in s.get("unknown", ()) else self.itemdb.kind(label)
+
+    def _items(self, s):
+        """Kişi kişi eşya satırları (arayüzün Drop'lar tablosu ve özetleri bundan hesaplanır)."""
+        out = []
+        for name, total, value, rows in core.report_rows(s):
+            rr = []
+            for label, val, _unk, v in rows:
+                coin = label.startswith("Coin")
+                rr.append({"label": label, "n": val, "price": 0 if coin else s["prices"].get(label, 0), "value": v,
+                           "kind": "coin" if coin else self._kind(label, s)})
+            out.append({"who": name, "me": name == s["main"], "total": total, "value": value, "rows": rr})
+        return out
+
+    def _feed(self, s):
+        """Canlı akış: son droplar + son coin satırları, yeniden eskiye."""
+        feed = [{"ts": t, "who": who, "item": label, "value": s["prices"].get(label, 0), "kind": self._kind(label, s)}
+                for t, who, label in (s.get("drops") or [])[-120:]]
+        feed += [{"ts": t, "who": s["main"], "item": "%s coin" % core.fmt_int(n), "value": n, "kind": "coin"}
+                 for t, n in s.get("coin_feed") or []]
+        feed.sort(key=lambda x: -x["ts"])
+        for f in feed:
+            f["t"] = datetime.datetime.fromtimestamp(f["ts"]).strftime("%H:%M:%S")
+        return feed[:150]
+
+    # ================================================================== eşyalar
+    def items_list(self):
+        with self.lock:
+            return [dict(name=n, kind=self.itemdb.kind(n), price=v["price"], aliases=v.get("aliases", []))
+                    for n, v in sorted(self.itemdb.items.items(), key=lambda x: x[0].lower())]
+
+    def _items_changed(self):
+        try:
+            self.itemdb.save()
+        except Exception:
+            kt.log_error("eşya kaydı", traceback.format_exc())
+        tr = self._tr()
+        if tr:
+            tr.update_itemdb(self.itemdb.copy())
+
+    def item_save(self, name, price, kind, old=None, alias_of=None, alias=None):
+        """Eşya ekle/düzenle. alias_of verilirse 'alias' yazımı o eşyaya bağlanır (yanlış okunmuş ad)."""
+        with self.lock:
+            if alias_of:
+                if alias_of not in self.itemdb.items:
+                    raise ValueError("Eşya bulunamadı: %s" % alias_of)
+                self.itemdb.add_alias(alias_of, alias)
+                self._items_changed()
+                self.event("'%s' artık '%s' olarak sayılacak" % (alias, alias_of))
+                return alias_of
+            name = (name or "").strip()
+            if not name:
+                raise ValueError("Eşya adını yaz.")
+            p = itemdb.parse_price(price) if isinstance(price, str) else int(price or 0)
+            if kind not in itemdb.KINDS:
+                kind = "normal"
+            old = old if old in self.itemdb.items else None
+            name = self.itemdb.set(name, p, kind == "valuable", old_name=old, junk=kind == "junk", track=kind == "track",
+                                   user=True)
+            if alias and alias != name:
+                self.itemdb.add_alias(name, alias)       # okunan (yanlış) yazım da bu eşyaya bağlansın
+            self._items_changed()
+            return name
+
+    def item_delete(self, name):
+        with self.lock:
+            self.itemdb.delete(name)
+            self._items_changed()
+
+    def item_kind(self, label, kind):
+        with self.lock:
+            self.itemdb.set_kind(label, kind)
+            self._items_changed()
+            self.event("'%s' %s olarak işaretlendi" % (label, itemdb.KIND_LABELS.get(kind, kind).lower()))
+
+    def merge_names(self, src, dst):
+        with self.lock:
+            tr = self._tr()
+            if not tr:
+                raise ValueError("Birleştirme takip sürerken yapılabilir.")
+            if tr.merge_names(src, dst):
+                cur = [x.strip() for x in (self.cfg.get("party_members") or "").split(",") if x.strip()]
+                if dst not in cur:
+                    self.cfg["party_members"] = ", ".join(cur + [dst])
+                    self.save_cfg()
+                return True
+            return False
+
+    # ================================================================== geçmiş
+    def history_list(self):
+        with self.lock:
+            ses = []
+            for s in reversed(self.history.sessions):
+                dur = max(1, s.get("duration", 1))
+                val = s.get("value_main", s.get("value_total", 0))
+                c = s.get("counts", {})
+                ses.append({"id": s["id"], "start": s["start"], "spot": s.get("spot") or "", "duration": dur,
+                            "coins": s.get("coins", 0), "value": val, "value_party": s.get("value_total", val),
+                            "rate": int(val * 3600.0 / dur), "coin_rate": int(s.get("coins", 0) * 3600.0 / dur),
+                            "gold_net": s.get("gold_net"), "people": len(s.get("items") or {}),
+                            "dead": c.get("dead", 0), "dc": c.get("dc", 0), "valuable": c.get("degerli", 0),
+                            "has_report": bool(s.get("report") and os.path.exists(s["report"] + ".html"))})
+            spots = [{"spot": k, "n": a["n"], "sec": a["sec"], "rate": int(a["value"] * 3600.0 / max(1, a["sec"])),
+                      "coin_rate": int(a["coins"] * 3600.0 / max(1, a["sec"])), "dead": a["dead"]}
+                     for k, a in self.history.by_spot().items()]
+            spots.sort(key=lambda x: -x["rate"])
+            return {"sessions": ses, "spots": spots}
+
+    def history_delete(self, ids):
+        with self.lock:
+            for i in ids:
+                self.history.delete(i)
+            self.event("Geçmişten %d oturum silindi" % len(ids))
+
+    def report_path(self, sid=None):
+        """Bir oturumun html raporu (sid yoksa son rapor)."""
+        with self.lock:
+            if sid:
+                s = self.history.get(sid)
+                base = s.get("report") if s else None
+            else:
+                base = self.last_report[1] if self.last_report else None
+        p = (base or "") + ".html"
+        return p if base and os.path.exists(p) else None
+
+    # ================================================================== ayarlar
+    INT_KEYS = ("ref_party", "genie_minutes", "hp_threshold", "hp_seconds", "stop_after_h", "fps", "inv_free", "inv_cols",
+                "inv_rows", "self_hp_threshold", "freeze_sec", "inv_warn_min", "autosave_min")
+
+    def config(self):
+        with self.lock:
+            c = {k: v for k, v in self.cfg.items()}
+            c["_app_dir"] = kt.APP_DIR
+            c["_frozen"] = kt.FROZEN
+            return c
+
+    def save_config(self, new):
+        """Arayüzden gelen ayarları doğrulayıp kaydeder; çalışan takip aynı sözlüğü kullandığı için hemen geçerlidir."""
+        with self.lock:
+            c = dict(self.cfg)
+            for k, v in (new or {}).items():
+                if k.startswith("_") or k == "regions" or k not in core.DEFAULT_CONFIG:
+                    continue
+                d = core.DEFAULT_CONFIG[k]
+                if isinstance(d, bool):
+                    c[k] = bool(v)
+                elif isinstance(d, int):
+                    try:
+                        c[k] = int(str(v).strip() or 0)
+                    except ValueError:
+                        raise ValueError("'%s' alanına sadece rakam yaz." % k)
+                else:
+                    c[k] = str(v).strip()
+            for k in ("sched_start", "sched_stop"):
+                v = c.get(k) or ""
+                if v and not __import__("re").match(r"^([01]?\d|2[0-3]):[0-5]\d$", v):
+                    raise ValueError("Saat SS:DD biçiminde olmalı (ör. 01:30): %s" % v)
+                c[k] = v.zfill(5) if v else ""
+            core.normalize_config(c)
+            old_auto = self.cfg.get("autostart")
+            self.cfg.update(c)
+            self.muted = not self.cfg.get("alarm_sound", True)
+            self.save_cfg()
+            if bool(old_auto) != bool(self.cfg["autostart"]) and not kt.set_autostart(self.cfg["autostart"]):
+                self.event("Windows açılışında başlatma ayarlanamadı (ayrıntı: hata_kaydi.txt).", "warn")
+            self._setup_tray()
+            if self.shell:
+                self.shell.set_topmost("main", bool(self.cfg.get("topmost")))
+            return self.config()
+
+    def list_windows(self):
+        try:
+            ws = [w for w in capture.list_windows() if w["title"].strip() and (w["w"] * w["h"] > 40000 or w["iconic"])]
+        except Exception:
+            ws = []
+        ws.sort(key=lambda w: (w["proc"] != (self.cfg.get("game_process") or "").lower(), "knight" not in w["title"].lower()))
+        return [w["title"] for w in ws]
+
+    # ================================================================== kurulum (bölgeler)
+    def _grab(self):
+        """Kurulum/test için bir kare: takip sürüyorsa işçinin son karesi, yoksa oyundan taze kare."""
+        w = self.worker
+        fr = getattr(w, "last_frame", None) if w else None
+        if fr is not None:
+            return fr.copy(), ""
+        try:
+            fr, warn, _src, _found = kt.grab_game(self.cfg)
+        except Exception as e:
+            return None, str(e)
+        return fr, warn or ("" if fr is not None else "Görüntü alınamadı")
+
+    def setup_scan(self, detect=True):
+        """Oyundan kare alır; detect ise bölgeleri kendiliğinden bulur. Sonuç self.setup'ta (arka planda çalışır)."""
+        with self.lock:
+            if self.setup["busy"]:
+                return
+            self.setup.update(busy=True, error="")
+
+        def job():
+            try:
+                fr, warn = self._grab()
+                if fr is None:
+                    self.setup.update(busy=False, error="%s — oyunu aç (küçültülmüş olmasın)." % warn)
+                    return
+                res = None
+                if detect:
+                    res = autodetect.detect(fr, int(self.cfg.get("inv_cols", 7)), int(self.cfg.get("inv_rows", 4)))
+                self.setup.update(frame=fr, size=[fr.shape[1], fr.shape[0]], result=res, test=None)
+            except Exception:
+                kt.log_error("kurulum", traceback.format_exc())
+                self.setup.update(error="Bölgeler aranırken hata oluştu (ayrıntı: hata_kaydi.txt).")
+            self.setup["busy"] = False
+        threading.Thread(target=job, daemon=True).start()
+
+    def setup_info(self):
+        with self.lock:
+            st = self.setup
+            names = collections.OrderedDict((k, v) for k, v in core.REGION_NAMES.items() if k != "board")
+            if self.cfg.get("party_source") == "board":
+                names["board"] = core.REGION_NAMES["board"]
+            return {"busy": st["busy"], "error": st["error"], "size": st["size"], "has_frame": st["frame"] is not None,
+                    "regions": self.cfg["regions"], "found": (st["result"] or {}).get("regions"),
+                    "info": (st["result"] or {}).get("info"), "names": names, "test": st["test"],
+                    "running": bool(self.worker)}
+
+    def setup_frame_jpeg(self):
+        fr = self.setup["frame"]
+        return _jpeg(fr, max_w=1920, q=80) if fr is not None else None
+
+    def save_regions(self, regions):
+        with self.lock:
+            cur = dict(self.cfg["regions"])
+            for k, b in (regions or {}).items():
+                if k in core.REGION_NAMES and core._valid_box(b):
+                    cur[k] = [int(round(v)) for v in b]
+            self.cfg["regions"] = cur
+            self.cfg["regions_space"] = "client"
+            self.save_cfg()
+            self.event("Bölgeler kaydedildi")
+            return cur
+
+    def setup_test(self, regions=None):
+        """'Test et': her bölgeyi bir kez okur. regions verilirse (kaydedilmemiş kutular) onlarla dener."""
+        with self.lock:
+            if self.setup["busy"]:
+                return
+            self.setup.update(busy=True, error="")
+        cfg = dict(self.cfg)
+        regs = dict(self.cfg["regions"])
+        for k, b in (regions or {}).items():
+            if core._valid_box(b):
+                regs[k] = [int(round(v)) for v in b]
+
+        def job():
+            try:
+                fr = self.setup["frame"]
+                if fr is None:
+                    fr, warn = self._grab()
+                    if fr is None:
+                        self.setup.update(busy=False, error=warn)
+                        return
+                    self.setup.update(frame=fr, size=[fr.shape[1], fr.shape[0]])
+                out = []
+                for k, r in tracker.diagnose(fr, regs, cfg).items():
+                    if k == "board" and cfg.get("party_source") != "board":
+                        continue
+                    img = None
+                    if r["crop"] is not None:
+                        j = _jpeg(r["crop"], max_w=520, q=80)
+                        img = "data:image/jpeg;base64," + base64.b64encode(j).decode("ascii") if j else None
+                    out.append({"key": k, "name": core.REGION_NAMES.get(k, k), "lines": r["lines"], "img": img})
+                self.setup["test"] = out
+            except Exception:
+                kt.log_error("test", traceback.format_exc())
+                self.setup["error"] = "Test başarısız (ayrıntı: hata_kaydi.txt)."
+            self.setup["busy"] = False
+        threading.Thread(target=job, daemon=True).start()
+
+    # ================================================================== telegram
+    def _tg_error(self, text):
+        self.tg_state.update(label="⚠ " + text, tone="warn")
+        self.event(text, "warn")
+
+    def _tg_shot(self):
+        w = self.worker
+        fr = getattr(w, "last_frame", None) if w else None
+        return _jpeg(fr) if fr is not None else None
+
+    def _tg_status(self):
+        tr = self._tr()
+        if not tr:
+            return "KO Takip açık, takip ÇALIŞMIYOR."
+        s = tr.snapshot()
+        st = s["state"]
+        r = core.rates(s)
+        L = ["KO Takip · %s%s" % (core._hms(s.get("active_sec", 0)), " · DURAKLATILDI" if s.get("paused") else "")]
+        if self.cfg.get("spot"):
+            L.append("Spot: %s" % self.cfg["spot"])
+        L.append("Bağlantı: %s" % ("OYUN KAPALI" if st.get("game") else "OYUN DONDU ❌" if st.get("frozen")
+                                   else "KOPTU ❌" if st["dc"] else "bağlı ✅"))
+        me = s.get("me") or {}
+        hp = " · can %%%d" % me["hp"] if me.get("seen") and me.get("hp") is not None else ""
+        L.append("Karakter: %s%s%s" % (s["main"], " — ÖLDÜ ❌" if st["dead"] else " ✅", "" if st["dead"] else hp))
+        if s.get("solo"):
+            L.append("Parti: solo")
+        elif s["party_now"] is not None:
+            L.append("Parti: %d%s kişi%s" % (s["party_now"], "/%d" % s["ref"] if s["ref"] else "", " ⚠" if st["party_low"] else ""))
+        inv = s.get("inv") or {}
+        if inv.get("visible"):
+            eta = " · ~%d dk sonra dolar" % round(inv["eta"] / 60.0) if inv.get("eta") else ""
+            L.append("Envanter: %d / %d dolu%s%s" % (inv["used"], inv["total"], eta, " ⚠" if st.get("inv") else ""))
+        net = s.get("gold_net")
+        L.append("Coin: %s%s" % (core.fmt_coin(s["coins"]), " · altın net %s%s" % ("+" if net >= 0 else "−", core.fmt_coin(abs(net)))
+                                  if net is not None else ""))
+        L.append("Kazancın: %s" % core.fmt_coin(r["me"]["total"]))
+        if r["me"]["total_h"]:
+            L.append("Saatlik: ~%s (sadece coin ~%s)" % (core.fmt_coin(r["me"]["total_h"]), core.fmt_coin(r["me"]["coin_h"])))
+        if not s.get("solo"):
+            L.append("Parti toplamı: %s%s" % (core.fmt_coin(r["party"]["total"]), " (coin tahmini dahil)" if s.get("coin_est") else ""))
+        b = self.bench(s)
+        if b and b.get("pct") is not None:
+            L.append("Spot ortalamasına göre: %s%%%d (ort. ~%s/sa, %d oturum)" % ("+" if b["pct"] >= 0 else "−", abs(b["pct"]),
+                                                                                 core.fmt_coin(b["avg"]), b["n"]))
+        if s["active"]:
+            L.append("AKTİF UYARI: " + ", ".join(s["active"]))
+        return "\n".join(L)
+
+    def _tg_action(self, act):
+        """Telegram komutları (Telegram iş parçacığından çağrılır; motor kilidiyle güvenli)."""
+        if act == "baslat":
+            ok, msg = self.start()
+            return msg if ok else "Takip başlatılamadı: %s" % msg
+        if act == "durdur":
+            text = self.stop()
+            return "Takip durduruldu.\n\n%s" % text[:3500] if text else "Takip zaten çalışmıyor."
+        if act == "duraklat":
+            if not self.worker:
+                return "Takip çalışmıyor."
+            return "Duraklatıldı." if self.toggle_pause() else "Devam ediyor."
+        if act == "rapor":
+            tr = self._tr()
+            return core.build_report(tr)[:3500] if tr else "Takip çalışmıyor."
+        if act == "guncelle":
+            if not updater.can_self_update():
+                return "Güncelleme yalnızca KO_Takip.exe ile çalışırken yapılabilir."
+            if self.upd["info"]:
+                self.upd_install()
+                return "v%s indiriliyor; uygulama yeniden açılacak." % self.upd["info"]["version"]
+            self.upd_check(manual=True)
+            return "Denetleniyor… yeni sürüm varsa birazdan haber veririm; sonra /guncelle yaz."
+        return None
+
+    def tg_connect(self, token):
+        token = (token or "").strip()
+        if not token:
+            raise ValueError("Önce @BotFather'dan aldığın token'ı yapıştır.")
+        self.tg_state.update(label="Bağlanıyor… Telegram'da botuna /start yaz (60 sn bekleniyor)", tone="amber")
+
+        def job():
+            try:
+                name = tgmod.bot_name(token)
+                self.tg_state.update(label="Bot bulundu: @%s — şimdi Telegram'da bu bota /start yaz…" % name, tone="amber")
+                r = tgmod.find_chat(token, wait=60)
+            except Exception as e:
+                self.tg_state.update(label="⚠ Bağlanamadı: %s" % e, tone="warn")
+                return
+            if not r:
+                self.tg_state.update(label="⚠ 60 sn içinde /start mesajı gelmedi. Tekrar dene.", tone="warn")
+                return
+            chat, who = r
+            with self.lock:
+                self.cfg.update(tg_token=token, tg_chat=chat, tg_enabled=True)
+                self.save_cfg()
+            self.tg_state.update(label="✓ Bağlandı: %s (sohbet %s). Test mesajı gönderildi." % (who, chat), tone="good")
+            self.tg.send_text("✅ KO Takip bağlandı. Uyarılar buraya gelecek.\n\n" + tgmod.HELP)
+        threading.Thread(target=job, daemon=True).start()
+
+    def tg_test(self):
+        if not (self.cfg.get("tg_token") and self.cfg.get("tg_chat")):
+            raise ValueError("Önce 'Bağlan' ile botu bağla.")
+        self.tg.send_text("🔔 KO Takip test mesajı · %s" % datetime.datetime.now().strftime("%H:%M:%S"))
+        self.tg_state.update(label="Test mesajı gönderildi; Telegram'a bak.", tone="good")
+
+    # ================================================================== güncelleme + fiyat listesi
+    def upd_check(self, manual=False):
+        u = self.upd
+        u["last_check"] = time.time()
+        if u["busy"]:
+            return
+        u["busy"] = True
+        if manual:
+            u.update(label="Denetleniyor…", tone="amber")
+        cfg = dict(self.cfg)
+
+        def job():
+            res = updater.check(cfg, core.VERSION)
+            now = datetime.datetime.now().strftime("%H:%M")
+            with self.lock:
+                u["busy"] = False
+                if not res.get("ok"):
+                    u.update(label="Güncelleme denetlenemedi (%s): %s" % (now, res.get("error", "?")),
+                             tone="warn" if manual else "muted")
+                    return
+                if res["available"]:
+                    first = not u["info"] or u["info"]["version"] != res["version"]
+                    u["info"] = res
+                    size = " · %s" % updater.fmt_size(res["size"]) if res.get("size") else ""
+                    u.update(label="Yeni sürüm hazır: v%s%s" % (res["version"], size), tone="gold")
+                    if first:
+                        self.event("Yeni sürüm var: v%s (kurulu: v%s)" % (res["version"], core.VERSION), "valuable")
+                else:
+                    u["info"] = None
+                    u.update(label="Güncel: v%s (son denetim %s)" % (core.VERSION, now), tone="good")
+            self._prices(res)
+            if res["available"] and not manual and self.cfg.get("update_auto") and not self.worker and updater.can_self_update():
+                self.upd_install()
+        threading.Thread(target=job, daemon=True).start()
+
+    def _prices(self, res):
+        """Depodaki varsayılan fiyat listesi değiştiyse kişisel listeye katar (kullanıcının düzenledikleri korunur)."""
+        p = res.get("prices")
+        if not (p and p.get("sha256") and self.cfg.get("prices_auto", True)) or p["sha256"] == self.cfg.get("prices_merged"):
+            return
+        try:
+            data = updater.fetch_json(res, p.get("file") or "esyalar.varsayilan.json", p["sha256"])
+        except Exception as e:
+            self.event("Fiyat listesi alınamadı: %s" % e, "warn")
+            return
+        with self.lock:
+            added, updated = self.itemdb.merge_defaults(data)
+            self.cfg["prices_merged"] = p["sha256"]
+            self.save_cfg()
+            if added or updated:
+                self._items_changed()
+                self.event("Fiyat listesi güncellendi: %d yeni eşya, %d fiyat/tür (kendi düzenlediklerin korundu)" % (added, updated))
+
+    def upd_install(self):
+        u = self.upd
+        info = u["info"]
+        if not info:
+            self.upd_check(manual=True)
+            return
+        if u["busy"]:
+            return
+        if not updater.can_self_update():
+            u.update(label="Yeni sürüm: v%s. Uygulama kaynak koddan çalışıyor; kendini güncelleme KO_Takip.exe ile yapılır."
+                     % info["version"], tone="warn")
+            return
+        u["busy"] = True
+        u.update(label="v%s indiriliyor…" % info["version"], tone="amber")
+
+        def prog(got, total):
+            u["label"] = "v%s indiriliyor… %s%s" % (info["version"], updater.fmt_size(got),
+                                                   " / %s (%%%d)" % (updater.fmt_size(total), got * 100 // total) if total else "")
+
+        def job():
+            try:
+                path = updater.download(info, kt.APP_DIR, progress=prog)
+                args = ["--baslat"] if self.worker else []
+                if not self.window_open("main"):
+                    args.append("--tepside")
+                if self.worker:
+                    self.stop()                           # raporu kaydet, geçmişe ekle
+                updater.launch_swap(path, args)
+            except Exception as e:
+                kt.log_error("güncelleme", traceback.format_exc())
+                u["busy"] = False
+                u.update(label="Güncelleme başarısız: %s" % (str(e) or e.__class__.__name__), tone="warn")
+                self.event("Güncelleme başarısız: %s" % e, "warn")
+                return
+            self.quit()
+        threading.Thread(target=job, daemon=True).start()
+
+    # ================================================================== tepsi / kapanış
+    def _setup_tray(self):
+        want = bool(self.cfg.get("tray_enabled", True))
+        if want and not self.tray:
+            t = traymod.Tray(lambda: self.shell and self.shell.show("main"), lambda: self.start(), lambda: self.stop(),
+                             self.quit, lambda: self.worker is not None, lambda: self.toggle_pause(),
+                             lambda: bool(self.worker and self.worker.tracker.paused))
+            self.tray = t if t.ok else None
+        elif not want and self.tray:
+            self.tray.stop()
+            self.tray = None
+
+    def quit(self, save=True):
+        """Uygulamayı kapatır (takip sürüyorsa rapor kaydedilir)."""
+        try:
+            if self.worker:
+                self.stop() if save else self._finish_worker()
+        except Exception:
+            kt.log_error("kapanış", traceback.format_exc())
+        if self.tray:
+            self.tray.stop()
+            self.tray = None
+        self.tg.stop()
+        if self.shell:
+            self.shell.close_all()                       # eski pencere açık kalıp 'bağlantı yok' göstermesin
+        self.quit_ev.set()

@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>KO Takip</title>
+<link rel="icon" href="/favicon.ico">
+<link rel="stylesheet" href="/app.css">
+</head>
+<body>
+<header id="top">
+  <div class="brand">
+    <svg width="30" height="30" viewBox="0 0 30 30" aria-hidden="true"><path d="M15 2 L27 8 V16 C27 22 22 26.5 15 28 C8 26.5 3 22 3 16 V8 Z" fill="#151B26" stroke="#E8B84A" stroke-width="1.6"/><path d="M10 10 V20 M10 15 L16 10 M10 15 L16 20" fill="none" stroke="#E8B84A" stroke-width="2" stroke-linecap="round"/><circle cx="20.5" cy="15" r="3.2" fill="none" stroke="#E8B84A" stroke-width="2"/></svg>
+    <span class="name">KO TAKİP</span>
+    <button type="button" id="ver" class="ver" title="Güncellemeyi denetle"></button>
+  </div>
+  <label class="spot"><span>SPOT</span><input id="spot" list="spots" placeholder="Spot adı yaz veya seç" autocomplete="off"><datalist id="spots"></datalist></label>
+  <div class="grow"></div>
+  <div id="src" class="src"></div>
+  <div class="tools">
+    <button type="button" id="b-mute" class="ico" aria-label="Ses"></button>
+    <button type="button" id="b-mini" class="ico" aria-label="Mini pencere" title="Mini pencere (oyunun üstünde durur)"><svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><rect x="2.5" y="3.5" width="13" height="11" fill="none" stroke="currentColor" stroke-width="1.5"/><rect x="9" y="9" width="5" height="4" fill="currentColor"/></svg></button>
+    <button type="button" id="b-top" class="ico" aria-label="Üstte tut" title="Bu pencereyi üstte tut"><svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><path d="M9 15 V8 M5.5 8 H12.5 L11 3 H7 Z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"/></svg></button>
+  </div>
+</header>
+<div id="alarm"></div>
+<nav id="tabs" aria-label="Sayfalar"></nav>
+<main id="page"></main>
+<footer id="foot"></footer>
+<div id="modal" hidden></div>
+<div id="toast" role="status" aria-live="polite"></div>
+<script src="/app.js"></script>
+</body>
+</html>
