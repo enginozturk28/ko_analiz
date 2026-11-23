@@ -87,6 +87,7 @@ a.btn{color:var(--fg);text-decoration:none}
 .seg.gold button.on{background:var(--gold);color:#1B1300}
 .chip{display:inline-flex;align-items:center;gap:6px;min-height:32px;padding:0 12px;background:var(--panel2);border:1px solid var(--line);border-radius:16px;font-size:13px}
 .chip.on{background:var(--gold);border-color:var(--gold);color:#1B1300;font-weight:600}
+input.in[data-secret]{-webkit-text-security:disc}
 input.in,select.in,textarea.in{background:var(--panel2);border:1px solid var(--line);border-radius:4px;padding:8px 10px;min-height:38px;outline:0}
 input.in:focus,select.in:focus{border-color:var(--gold)}
 

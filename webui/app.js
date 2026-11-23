@@ -218,6 +218,12 @@ PAGES.canli = {
       '<div style="display:flex;flex-wrap:wrap;gap:8px"><span class="pill"><span class="mut">Coin </span><b>' + fInt(r.coin) + '</b>' + (!mine() && x.est_on ? ' <span class="mut">(diğerleri tahmini)</span>' : '') + '</span>' +
       '<span class="pill"><span class="mut">Drop </span><b>' + fInt(r.items) + '</b></span>';
     if (mine() && x.gold_net != null) h += '<span class="pill"><span class="mut">Altın net </span><b class="' + (x.gold_net >= 0 ? 'good' : 'bad') + '">' + (x.gold_net >= 0 ? '+' : '−') + fInt(Math.abs(x.gold_net)) + '</b></span>';
+    if (s.gb && s.gb.on && s.gb.buy && s.gb.coin) {            // kazancın TL karşılığı (GB alış fiyatıyla)
+      const tl = v => { v = v / s.gb.coin * s.gb.buy; return v >= 100 ? fInt(v) : v.toFixed(2).replace('.', ','); };
+      const rate = fInt(s.gb.buy) + ' TL';
+      h += '<span class="pill" title="1 GB = ' + fInt(s.gb.coin) + ' coin · GB alış fiyatı ' + rate + ' (EnUcuzGB)"><span class="mut">TL karşılığı </span>' +
+        (r.total > 0 ? '<b class="good">≈ ' + tl(r.total) + ' TL</b>' + (r.total_h ? '<span class="mut"> · saatte ≈ ' + tl(r.total_h) + ' TL</span>' : '') : '<span class="mut">GB ' + rate + '</span>') + '</span>';
+    }
     const tv = mine() ? x.track_me : x.track_value;
     if (tv) h += '<span class="pill"><span class="mut">Kazanç dışı </span><b class="cyan">' + fInt(tv) + '</b></span>';
     h += '</div>';
@@ -451,8 +457,17 @@ const SET = [
     ['tg_hourly', 'Saatlik özet (sessiz)', '', 'bool'], ['tg_commands', 'Komutlara yanıt ver', '/durum /goruntu /rapor /baslat /duraklat /durdur /guncelle', 'bool']]],
   ['Zamanlayıcı', [['sched_start', 'Otomatik başlat', 'SS:DD, boş = kapalı', 'text'], ['sched_stop', 'Otomatik durdur', 'SS:DD, boş = kapalı', 'text'], ['stop_after_h', 'Şu kadar saat sonra durdur', '0 = kapalı', 'int']]],
   ['Piyasa fiyatları', [
-    ['market_enabled', 'Değerli eşyaların fiyatını piyasadan güncelle', 'enucuzgb.com pazar ilanlarından; yalnızca takip sürerken', 'bool'],
-    ['market_minutes', 'Kaç dakikada bir', 'en az 5', 'int'], ['market_server', 'Sunucu', 'ilanların arandığı sunucu grubu', 'text']]],
+    ['market_server', 'Sunucu', 'ilanların arandığı sunucu grubu', 'text'],
+    ['market_auto', 'Takip sürerken kendiliğinden de güncelle', 'kapalı önerilir: site istekleri sınırlıyor', 'bool'],
+    ['market_minutes', 'Kendiliğinden güncelleme aralığı (dk)', 'en az 15', 'int']]],
+  ['GB fiyatı (TL karşılığı)', [
+    ['gb_enabled', 'Kazancın TL karşılığını göster', 'EnUcuzGB Fiyat Geçmişi API v1 ile; takip sürerken aralıkla sorulur', 'bool'],
+    ['gb_api_key', 'API anahtarı', 'yalnızca bu bilgisayardaki ayar dosyasında durur', 'pass'],
+    ['gb_game', 'Oyun kodu', 'knight · rise · risemobile', 'text'],
+    ['gb_server', 'Sunucu kodu', 'API’deki kod (örn. server1); boşken “Şimdi çek” gelen sunucuları listeler', 'text'],
+    ['gb_source', 'Kaynak', 'boş = gelen kaynakların en iyisi', 'text'],
+    ['gb_minutes', 'Kaç dakikada bir', 'en az 10; API sınırının çok altında', 'int'],
+    ['gb_coin', '1 GB kaç coin', 'API fiyatı 1 GB içindir', 'int']]],
   ['Güncelleme', [['update_check', 'Yeni sürümü denetle', 'açılışta ve 6 saatte bir', 'bool'], ['update_auto', 'Otomatik indir ve kur', 'takip çalışmıyorken', 'bool'], ['prices_auto', 'Fiyat listesini güncelle', 'kendi düzenlediklerin korunur', 'bool'], ['update_repo', 'Depo adresi', '', 'text']]],
   ['Sistem', [
     ['ui', 'Arayüz', 'klasik seçilirse bir sonraki açılışta eski pencere gelir', 'sel', [['yeni', 'Yeni arayüz'], ['klasik', 'Klasik arayüz']]], ['mini_start', 'Açılışta mini pencereyi de aç', '', 'bool'],
@@ -474,12 +489,14 @@ PAGES.ayarlar = {
         let w;
         if (type === 'bool') w = '<button type="button" class="sw' + (v ? ' on' : '') + '" data-k="' + k + '" role="switch" aria-checked="' + !!v + '" aria-label="' + esc(label) + '"></button>';
         else if (type === 'sel') w = '<select class="in" data-k="' + k + '" aria-label="' + esc(label) + '">' + opts.map(([ov, ot]) => '<option value="' + ov + '"' + (ov === v ? ' selected' : '') + '>' + ot + '</option>').join('') + '</select>';
-        else w = '<input class="in" data-k="' + k + '" value="' + esc(v == null ? '' : v) + '" style="width:' + (type === 'int' ? '90px;text-align:center' : '230px') + '"' + (type === 'int' ? ' inputmode="numeric"' : '') + ' aria-label="' + esc(label) + '">';
+        else w = '<input class="in" data-k="' + k + '" value="' + esc(v == null ? '' : v) + '" style="width:' + (type === 'int' ? '110px;text-align:center' : '230px') + '"' + (type === 'int' ? ' inputmode="numeric"' : '') + (type === 'pass' ? ' data-secret="1"' : '') + ' aria-label="' + esc(label) + '">';
         h += '<div class="fld"><div class="tx"><b>' + label + '</b>' + (note ? '<small>' + note + '</small>' : '') + '</div>' + w + '</div>';
       }
       if (title === 'Telegram') h += '<div style="display:flex;gap:8px;margin-top:10px"><button class="btn sm" data-act="tgconnect">Bağlan</button><button class="btn sm ghost" data-act="tgtest">Test mesajı</button></div><div id="tglbl" class="mut" style="font-size:13px;margin-top:8px"></div>';
-      if (title === 'Piyasa fiyatları') h += '<div style="display:flex;gap:8px;margin-top:10px"><button class="btn sm" data-act="mktnow">Şimdi güncelle</button></div><div id="mktlbl" class="mut" style="font-size:13px;margin-top:8px"></div>' +
-        '<p class="mut" style="font-size:12px;margin:8px 0 0">Fiyat: adı birebir aynı ilanlardan, en ucuz 5 satıcının ortancası. Bir eşyayı dışarıda tutmak için Eşyalar’da eşyayı aç ve “piyasadan güncelle”yi kapat.</p>';
+      if (title.startsWith('GB fiyatı')) h += '<div style="display:flex;gap:8px;margin-top:10px"><button class="btn sm" data-act="gbnow">Şimdi çek</button></div><div id="gblbl" class="mut" style="font-size:13px;margin-top:8px"></div>' +
+        '<p class="mut" style="font-size:12px;margin:8px 0 0">TL karşılığı, sitelerin GB <b>alış</b> fiyatlarının en yükseğiyle hesaplanır (GB’yi satsan eline geçecek en iyi fiyat). Anahtarı ve sunucuyu girip “Ayarları kaydet”e bas, sonra “Şimdi çek”.</p>';
+      if (title === 'Piyasa fiyatları') h += '<div style="display:flex;gap:8px;margin-top:10px"><button class="btn sm gold" data-act="mktnow">Şimdi güncelle</button></div><div id="mktlbl" class="mut" style="font-size:13px;margin-top:8px"></div>' +
+        '<p class="mut" style="font-size:12px;margin:8px 0 0">Fiyatlar yalnızca bu düğmeye bastığında sorulur. Fiyat: adı birebir aynı ilanlardan, en ucuz 5 satıcının ortancası. Bir eşyayı dışarıda tutmak için Eşyalar’da eşyayı aç ve “piyasadan güncelle”yi kapat.</p>';
       if (title === 'Güncelleme') h += '<div style="display:flex;gap:8px;margin-top:10px"><button class="btn sm" data-act="updcheck">Şimdi denetle</button><button class="btn sm gold" data-act="updinstall">Güncelle</button></div><div id="updlbl" class="mut" style="font-size:13px;margin-top:8px"></div>';
       if (title === 'Sistem') h += '<div style="display:flex;gap:8px;margin-top:10px"><button class="btn sm ghost" data-act="open" data-v="app">Uygulama klasörü</button><button class="btn sm ghost" data-act="quit">Uygulamayı kapat</button></div>';
       h += '</div>';
@@ -495,7 +512,12 @@ PAGES.ayarlar = {
   },
   update() {
     const tone = { good: 'var(--green)', warn: 'var(--amber)', amber: 'var(--amber)', gold: 'var(--gold)', muted: 'var(--mut)' };
-    const t = $('#tglbl'), u = $('#updlbl'), m = $('#mktlbl');
+    const t = $('#tglbl'), u = $('#updlbl'), m = $('#mktlbl'), g = $('#gblbl');
+    if (g && S.gb) {
+      g.textContent = S.gb.label || ''; g.style.color = tone[S.gb.tone] || tone.muted;
+      const sv = $('#set [data-k="gb_server"]');             // tek sunucu geldiyse uygulama kodu kendisi yazar
+      if (sv && !sv.value && S.gb.server && document.activeElement !== sv) sv.value = S.gb.server;
+    }
     if (m && S.market) { m.textContent = S.market.label || ''; m.style.color = tone[S.market.tone] || tone.muted; }
     if (t) { t.textContent = S.tg.label || ''; t.style.color = tone[S.tg.tone] || tone.muted; }
     if (u) { u.textContent = 'Kurulu sürüm v' + S.v + ' · ' + S.upd.label + (S.upd.notes ? ' — ' + S.upd.notes : ''); u.style.color = tone[S.upd.tone] || tone.muted; }
@@ -626,6 +648,10 @@ const ACT = {
   async cfgsave() { const r = await act('cfg_save', { cfg: PAGES.ayarlar.collect() }); if (r) { CFG = r.cfg; toast('Ayarlar kaydedildi'); PAGES.ayarlar.load(); } },
   tgconnect: () => act('tg_connect', { token: ($('#set [data-k="tg_token"]') || {}).value }), tgtest: () => act('tg_test'),
   updcheck: () => act('upd_check'),
+  async gbnow() {                                            // önce formdaki anahtar/sunucu kaydedilir, sonra sorulur
+    const c = await act('cfg_save', { cfg: PAGES.ayarlar.collect() }); if (!c) return; CFG = c.cfg;
+    const r = await act('gb_now'); if (r) toast(r.ok ? 'GB fiyatı soruluyor… sonuç aşağıdaki satırda.' : 'Şu an sorulamıyor (ayrıntı aşağıdaki satırda).');
+  },
   async mktnow() { const r = await act('market_now'); if (r) toast(r.ok ? 'Piyasa fiyatları soruluyor…' : 'Şu an sorulamıyor (zaten soruluyor ya da değerli eşya yok).'); },
   updinstall() { if (!S.upd.available) return act('upd_check'); if (confirm('KO Takip v' + S.v + ' → v' + S.upd.version + ' güncellensin mi?\n\nUygulama kapanıp yeni sürümle yeniden açılır; ayarların ve verilerin aynen kalır.' + (S.running ? '\n\nTakip sürüyor: rapor kaydedilir, güncellemeden sonra takip kendiliğinden yeniden başlar.' : ''))) act('upd_install'); },
   quit() { if (confirm('KO Takip kapatılsın mı?' + (S.running ? ' Takip durdurulup rapor kaydedilir.' : ''))) act('quit'); },

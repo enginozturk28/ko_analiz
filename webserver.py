@@ -176,6 +176,8 @@ class Server(object):
                                         b.get("alias"), b.get("mx"))}
         elif a == "market_now":
             return {"ok": e.market_update(manual=True)}
+        elif a == "gb_now":
+            return {"ok": e.gb_update(manual=True)}
         elif a == "item_delete":
             e.item_delete(b.get("name"))
         elif a == "item_kind":

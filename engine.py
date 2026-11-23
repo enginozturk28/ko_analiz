@@ -62,6 +62,10 @@ class Engine(object):
         self._sched = {}
         self._hour_sent = 0
         self.mkt = {"t": 0.0, "busy": False, "label": "Henüz sorulmadı.", "tone": "muted"}     # piyasa fiyatları
+        # GB'nin TL fiyatı (API v1): son değerler ayar dosyasında saklanır ki açılışta hemen görünsün
+        g = self.cfg.get("_gb") if isinstance(self.cfg.get("_gb"), dict) else {}
+        self.gb = {"t": 0.0, "busy": False, "wait": 0.0, "label": "Henüz sorulmadı.", "tone": "muted",
+                   "buy": g.get("buy"), "sell": g.get("sell"), "at": g.get("at", 0)}
         self.upd = {"info": None, "busy": False, "label": "Henüz denetlenmedi.", "tone": "muted",
                     "last_check": time.time() - UPDATE_EVERY + 6}
         self.setup = {"busy": False, "result": None, "test": None, "frame": None, "size": None, "error": ""}
@@ -320,9 +324,12 @@ class Engine(object):
             tr = self._tr()
             now = time.time()
             if tr:
-                if self.cfg.get("market_enabled", True) and not self.mkt["busy"] and \
-                        now - self.mkt["t"] >= max(5, int(self.cfg.get("market_minutes", 15) or 15)) * 60:
+                if self.cfg.get("market_auto") and not self.mkt["busy"] and \
+                        now - self.mkt["t"] >= max(15, int(self.cfg.get("market_minutes", 60) or 60)) * 60:
                     self.market_update()
+                if self.cfg.get("gb_enabled") and self.cfg.get("gb_api_key") and self.cfg.get("gb_server") and not self.gb["busy"] and \
+                        now >= self.gb["wait"] and now - self.gb["t"] >= max(10, int(self.cfg.get("gb_minutes", 60) or 60)) * 60:
+                    self.gb_update()
                 if not self._tick_logged and tr.dbg.get("ticks", 0) >= 3:
                     self._tick_logged = True
                     diag("ilk turlar tamam: %d tur · %s ms · kaynak %s" % (tr.dbg.get("ticks", 0), tr.dbg.get("ms"),
@@ -450,6 +457,10 @@ class Engine(object):
                 "events": [e for e in self.events if e["id"] > ev],
                 "tg": dict(self.tg_state), "setup_busy": self.setup["busy"],
                 "market": {"label": self.mkt["label"], "tone": self.mkt["tone"], "busy": self.mkt["busy"]},
+                "gb": {"label": self.gb["label"], "tone": self.gb["tone"], "busy": self.gb["busy"],
+                       "on": bool(self.cfg.get("gb_enabled")), "buy": self.gb["buy"], "sell": self.gb["sell"],
+                       "server": self.cfg.get("gb_server") or "",
+                       "at": self.gb["at"], "coin": int(self.cfg.get("gb_coin") or 0)},
                 "mini": bool(self.shell and self.ui_alive("mini")),
             }
             if s:
@@ -516,6 +527,9 @@ class Engine(object):
         with self.lock:
             if self.mkt["busy"]:
                 return False
+            if manual and time.time() - self.mkt["t"] < 60:
+                self.mkt.update(label="Az önce soruldu; site istekleri sınırladığı için bir dakika bekle.", tone="amber")
+                return False
             names = self.itemdb.market_names()
             self.mkt["t"] = time.time()
             if not names:
@@ -569,6 +583,63 @@ class Engine(object):
         tr = self._tr()
         if tr:
             tr.update_itemdb(self.itemdb.copy())
+
+    # ================================================================== GB fiyatı (TL)
+    def gb_update(self, manual=False):
+        """GB'nin TL fiyatını resmî API'den (v1) sorar; arka planda. Kendiliğinden yalnızca takip sürerken ve en sık
+        10 dakikada bir; 429 gelirse API'nin söylediği süre kadar beklenir."""
+        with self.lock:
+            now = time.time()
+            if self.gb["busy"]:
+                return manual                    # zaten soruluyor: elle isteyen için bu yeterli
+            if now < self.gb["wait"]:
+                self.gb.update(label="İstek sınırı: %d sn sonra yeniden denenebilir." % max(1, int(self.gb["wait"] - now)), tone="amber")
+                return False
+            if manual and now - self.gb["t"] < 10:
+                return True                      # az önce soruldu; sonuç ekranda
+            self.gb.update(busy=True, t=now, label="GB fiyatı soruluyor…", tone="muted")
+            cfg = dict(self.cfg)
+
+        def job():
+            try:
+                res = market.gb_fetch(cfg)
+            except Exception:
+                kt.log_error("GB fiyatı", traceback.format_exc())
+                res = {"ok": False, "error": "beklenmeyen hata (ayrıntı: hata_kaydi.txt)"}
+            if res.get("raw"):                       # yanıtın kendisi (anahtar içermez): biçim doğrulanabilsin
+                try:
+                    with open(os.path.join(kt.APP_DIR, "gb_yanit.json"), "w", encoding="utf-8") as f:
+                        f.write(res["raw"][:400000])
+                except OSError:
+                    pass
+            hhmm = datetime.datetime.now().strftime("%H:%M")
+            with self.lock:
+                self.gb["busy"] = False
+                if not res.get("ok"):
+                    if res.get("limited"):
+                        self.gb["wait"] = time.time() + int(res.get("retry") or 60)
+                    if res.get("choose"):            # sunucu seçilmemiş: gelenleri fiyatlarıyla göster
+                        self.gb.update(tone="amber", label="Sunucu kodu seçilmemiş. Gelen sunucular: " + " · ".join(
+                            "%s%s (alış %s / satış %s)" % (c, " — " + n if n and n != c else "",
+                                                           core.fmt_tl(b) if b else "–", core.fmt_tl(s) if s else "–")
+                            for c, n, b, s in res["choose"]) + ". Seninkini “Sunucu kodu” alanına yazıp kaydet.")
+                        return
+                    self.gb.update(label="GB fiyatı alınamadı (%s): %s" % (hhmm, res.get("error")), tone="warn")
+                    if manual:
+                        self.event("GB fiyatı alınamadı: %s" % res.get("error"), "warn")
+                    return
+                self.gb.update(buy=res["buy"], sell=res["sell"], at=int(time.time()), tone="good", label="%s · %d fiyat (%s)" % (
+                    " · ".join(x for x in (("alış en yüksek %s TL%s" % (core.fmt_tl(res["buy"]), " (" + res["buy_src"] + ")" if res["buy_src"] else "")) if res["buy"] else "",
+                                           ("satış en düşük %s TL%s" % (core.fmt_tl(res["sell"]), " (" + res["sell_src"] + ")" if res["sell_src"] else "")) if res["sell"] else "") if x),
+                    res["n"], hhmm))
+                self.cfg["_gb"] = {"buy": res["buy"], "sell": res["sell"], "at": self.gb["at"]}
+                if not self.cfg.get("gb_server") and res.get("server"):
+                    self.cfg["gb_server"] = res["server"]       # tek sunucu geldi: sonraki istekler süzülerek gitsin
+                self.save_cfg()
+                if manual:
+                    self.event("GB fiyatı: " + self.gb["label"])
+        threading.Thread(target=job, daemon=True).start()
+        return True
 
     def item_save(self, name, price, kind, old=None, alias_of=None, alias=None, mx=None):
         """Eşya ekle/düzenle. alias_of verilirse 'alias' yazımı o eşyaya bağlanır (yanlış okunmuş ad).
@@ -663,7 +734,8 @@ class Engine(object):
 
     # ================================================================== ayarlar
     INT_KEYS = ("ref_party", "genie_minutes", "hp_threshold", "hp_seconds", "stop_after_h", "fps", "inv_free", "inv_cols",
-                "inv_rows", "self_hp_threshold", "freeze_sec", "inv_warn_min", "autosave_min", "market_minutes")
+                "inv_rows", "self_hp_threshold", "freeze_sec", "inv_warn_min", "autosave_min", "market_minutes",
+                "gb_minutes", "gb_coin")
 
     def config(self):
         with self.lock:
@@ -696,6 +768,10 @@ class Engine(object):
                 c[k] = v.zfill(5) if v else ""
             core.normalize_config(c)
             old_auto = self.cfg.get("autostart")
+            gb_keys = ("gb_enabled", "gb_api_key", "gb_game", "gb_server", "gb_source")
+            gb_changed = any(self.cfg.get(k) != c.get(k) for k in gb_keys)
+            if gb_changed:
+                self.gb["t"] = 0.0               # yeni anahtar/sunucu: "az önce soruldu" beklemesi uygulanmasın
             self.cfg.update(c)
             self.muted = not self.cfg.get("alarm_sound", True)
             self.save_cfg()
@@ -704,6 +780,8 @@ class Engine(object):
             self._setup_tray()
             if self.shell:
                 self.shell.set_topmost("main", bool(self.cfg.get("topmost")))
+            if gb_changed and self.cfg.get("gb_enabled") and self.cfg.get("gb_api_key") and self.cfg.get("gb_server"):
+                self.gb_update()                 # ayar değişti: yeni oyun/sunucu için fiyatı hemen al
             return self.config()
 
     def list_windows(self):

@@ -1,12 +1,12 @@
 {
-  "version": "4.7",
-  "date": "2026-11-22 13:54",
+  "version": "4.8",
+  "date": "2026-11-23 20:40",
   "exe": "KO_Takip.exe",
-  "size": 122788098,
-  "sha256": "adcdcb251e0c8b4aaf3d031caae295a621a8beb2050903ec111d871536787141",
+  "size": 122802066,
+  "sha256": "dc9ffd14d6342e3deb6e1e68d52dd19af27dfaff76f10b2c603add068d673f25",
   "notes": "",
   "prices": {
     "file": "esyalar.varsayilan.json",
-    "sha256": "9d1f421ac99e3ac693f801a40f156db87231a046e0acca574362c78bfcf96a25"
+    "sha256": "aff9487da092beffa1ae331083c2fc66a1827e2caa675f42d8d809ecc62aab63"
   }
 }

@@ -1,7 +1,31 @@
-KO TAKIP v4.7 - kullanim
+KO TAKIP v4.8 - kullanim
 ========================
 
-4.7 YENILIKLER
+4.8 YENILIKLER
+- PIYASA FIYATI ARTIK ELLE: degerli esyalarin pazar fiyati kendiliginden sorulmaz; yalnizca
+  Ayarlar -> Piyasa fiyatlari -> 'Simdi guncelle' dugmesine bastiginda sorulur (takip calismasa da olur).
+  Neden: site istekleri sinirliyor; 15 dakikada bir sormak engele takiliyordu. Yontem ayni (adi birebir ayni
+  ilanlar, en ucuz 5 saticinin ortancasi). Istersen 'Takip surerken kendiliginden de guncelle' anahtariyla
+  eski davranisi acabilirsin (en sik 15 dakikada bir); onerilmez.
+  Site istegi reddederse (403/429) kalan esyalar sorulmaz ve yeniden denenmez; biraz bekleyip yeniden bas.
+  Dugmeye arka arkaya basilirsa bir dakika beklenir.
+- GB FIYATI (TL KARSILIGI): EnUcuzGB Fiyat Gecmisi API v1 ile GB'nin TL fiyati alinir ve Canli sayfasinda
+  kazancin TL karsiligi gosterilir ('TL karsiligi ~ 269 TL - saatte ~ 1.290 TL').
+  Kurulum: Ayarlar -> GB fiyati (TL karsiligi):
+    1. 'Kazancin TL karsiligini goster'i ac, API anahtarini yapistir. Oyun kodu 'knight' olarak gelir.
+    2. Sunucu kodunu biliyorsan yaz (API'deki kod; ornegin server1). Bilmiyorsan bos birakip 'Simdi cek'e bas:
+       anahtarinin gorebildigi sunucular alis/satis fiyatlariyla listelenir; seninkini 'Sunucu kodu' alanina yaz.
+       Tek sunucu gelirse kod kendiliginden yazilir.
+    3. 'Simdi cek' anahtari/sunucuyu kaydeder ve fiyati hemen alir.
+  TL karsiligi, GB ALIS fiyatiyla (GB'yi satsan eline gececek fiyat; birden cok kaynak varsa en yuksegi)
+  hesaplanir. '1 GB kac coin' 100.000.000 gelir; API fiyati baska bir miktar icinse bu alani degistir.
+  Fiyat takip surerken ayarladigin aralikla (varsayilan 60 dk, en az 10 dk) yenilenir; API siniri dakikada
+  60 istektir, uygulama bunun cok altinda kalir. 429 gelirse API'nin soyledigi sure kadar beklenir.
+  Anahtar yalnizca bu bilgisayardaki ko_takip.json dosyasinda durur; depoya, rapora ya da kayit dosyalarina
+  yazilmaz. API'nin son yaniti (anahtar icermez) gb_yanit.json dosyasina yazilir; bir sorun olursa bakilir.
+
+
+4.7 YENILIKLER (4.8'de piyasa fiyati elle guncellenir oldu; yukariya bak)
 - PIYASA FIYATI: 'Degerli' turundeki esyalarin fiyati enucuzgb.com pazar ilanlarindan kendiliginden guncellenir
   (takip surerken 15 dakikada bir; Ayarlar -> Piyasa fiyatlari). Fiyat su sekilde secilir: adi esyanin adiyla
   birebir ayni olan satis ilanlari alinir, her saticinin en ucuz ilani sayilir, en ucuz 5 saticinin ORTANCA
