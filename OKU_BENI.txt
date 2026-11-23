@@ -1,5 +1,13 @@
-KO TAKIP v4.10 - kullanim
-=========================
+KO TAKIP v4.10.1 - kullanim
+===========================
+
+4.10.1 DUZELTME
+- TELEFON ARAMASI MESAJI: deneme aramasinda servis yaniti yerine anlamsiz bir betik metni ('window.dataLayer ...')
+  gorunuyordu; asil mesaj kesiliyordu. Artik yanit dogru okunur ve Turkce aciklanir. En sik neden: CallMeBot'a henuz
+  izin verilmemis olmasi. Izin icin tarayicida api2.callmebot.com/txt/auth.php sayfasini acip Telegram hesabinla
+  izin ver (ya da Telegram'da @CallMeBot_txtbot'a /start yaz), sonra 'Deneme aramasi yap'a yeniden bas.
+  Kullanici adinin basindaki '@' unutulursa uygulama kendisi ekler.
+
 
 4.10 YENILIKLER
 - DUZELTME - MESAJ KUTUSU GENISLETILINCE DROPLAR YANLIS KISIYE YAZILIYORDU: oyundaki mesaj kutusu genisletilince

@@ -1,10 +1,10 @@
 {
-  "version": "4.10",
-  "date": "2026-11-23 23:10",
+  "version": "4.10.1",
+  "date": "2026-11-23 23:45",
   "exe": "KO_Takip.exe",
-  "size": 122783102,
-  "sha256": "7882b54d00fb2ac833b9d3b3c380561c69b90e9281f2e447faf8ed4a0ba6a789",
-  "notes": "Masraf ve net kazanç (Genie, Magic Hammer, iksirler), elle GB fiyatı, Telegram düğmeli menü, isteğe bağlı telefon araması, yeni Ayarlar düzeni, mini pencere satır seçimi; mesaj kutusu genişleyince dropların yanlış kişiye yazılması düzeltildi",
+  "size": 122783970,
+  "sha256": "8492817b7de75952f8641e8c515828b6f85f9fd17c3d37c50c116f908a81228c",
+  "notes": "Telefon araması deneme mesajı düzeltildi: servis yanıtı doğru okunuyor ve Türkçe açıklanıyor (izin verilmemişse nasıl izin verileceğini söyler)",
   "prices": {
     "file": "esyalar.varsayilan.json",
     "sha256": "aff9487da092beffa1ae331083c2fc66a1827e2caa675f42d8d809ecc62aab63"

@@ -808,7 +808,7 @@ const SET_EXTRA = {
   tgmenu: () => btns('<button class="btn sm" data-act="tgmenu">Menüyü Telegram’a gönder</button>') +
     note('Komutları ezberlemen gerekmez: Telegram’da yazı kutusunun yanındaki <b>Menü (/)</b> düğmesi bütün komutları listeler; <b>/menu</b> ise Durum, Görüntü, Değerli droplar, Rapor, Başlat / Duraklat / Durdur düğmelerini gönderir. “Durdur” önce onay ister.'),
   call: () => btns('<button class="btn sm" data-act="calltest">Deneme araması yap</button>') + '<div id="calllbl" class="mut" style="font-size:13px;margin-top:8px"></div>' +
-    note('Telegram botları arama yapamadığı için <b>CallMeBot</b> adlı ücretsiz üçüncü taraf servis kullanılır. Bir kez izin vermen gerekir: Telegram’da <b>@CallMeBot_txtbot</b>’a /start yaz. Servise yalnızca kullanıcı adın ve okunacak uyarı metni gider. ' +
+    note('Telegram botları arama yapamadığı için <b>CallMeBot</b> adlı ücretsiz üçüncü taraf servis kullanılır. <b>Önce bir kez izin vermen gerekir:</b> tarayıcıda <b>api2.callmebot.com/txt/auth.php</b> sayfasını açıp Telegram hesabınla izin ver (ya da Telegram’da <b>@CallMeBot_txtbot</b>’a /start yaz). İzin verilmeden deneme araması “izin verilmemiş” der. Servise yalnızca kullanıcı adın ve okunacak uyarı metni gider. ' +
       'Aramalar arasında en az 2 dakika beklenir. iPhone’da telefon çalar ama servisin bilinen bir sorunu yüzünden ses okunmayabilir. Telegram → Gizlilik → Aramalar’da aramalar kapalıysa çalmaz.'),
   mini: () => btns('<button class="btn sm" data-act="minitoggle">Mini pencereyi aç / kapat</button>') +
     note('Kapatmak için bu düğmeyi, üstteki mini düğmesini ya da tepsi menüsünü kullan. Oyun “pencere” ya da “kenarlıksız pencere” kipinde olmalı. Değişiklikler “Ayarları kaydet”ten sonra geçerli olur.'),

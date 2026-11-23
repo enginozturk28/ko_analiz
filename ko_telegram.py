@@ -14,7 +14,7 @@ Uyarılar (ölüm, DC, parti azaldı, envanter dolu, Genie, değerli drop) mesaj
   Düğmeler yalnızca kayıtlı sohbetten kabul edilir; 'Durdur' önce onay ister.
 Not: Telegram botları arama yapamaz. Telefonu ÇALDIRMAK için ayrı (isteğe bağlı) bir yol vardır: voice_call().
 """
-import json, os, re, queue, threading, time, uuid, urllib.request, urllib.parse
+import json, os, re, html, queue, threading, time, uuid, urllib.request, urllib.parse
 
 API = "https://api.telegram.org"
 COMMANDS = [("durum", "Anlık durum: bağlantı, karakter, parti, kazanç"), ("menu", "Düğmeli menü"),
@@ -287,16 +287,45 @@ def bot_name(token):
 
 # ---------------------------------------------------------------------- telefonu çaldırma (isteğe bağlı)
 CALL_URL = "https://api.callmebot.com/start.php"
+CALL_AUTH = "api2.callmebot.com/txt/auth.php"        # servisin 'izin ver' sayfası (yanıtında kendisi bu adresi verir)
+
+
+def _plain(body):
+    """Servisin HTML yanıtından okunur metin. Sayfanın başında istatistik betiği (gtag) vardır: betik ve stil
+    blokları İÇERİKLERİYLE birlikte atılır. (4.10 yalnızca etiketleri atıyordu: mesaj yerine betik metni görünüyordu.)"""
+    t = re.sub(r"(?is)<(script|style)\b[^>]*>.*?</\1\s*>", " ", body or "")
+    t = re.sub(r"(?s)<!--.*?-->", " ", t)
+    t = html.unescape(re.sub(r"<[^>]+>", " ", t)).replace(chr(160), " ")
+    return re.sub(r"\s+", " ", t).strip()
+
+
+def call_result(body, user=""):
+    """Servis yanıtını yorumlar: (başarılı_mı, Türkçe açıklama)."""
+    plain = _plain(body)
+    low = plain.lower()
+    if "not authorized" in low or "is not received" in low:
+        return False, ("CallMeBot'a izin verilmemiş (%s). Tarayıcıda %s sayfasını açıp Telegram hesabınla izin ver "
+                       "(ya da Telegram'da @CallMeBot_txtbot'a /start yaz), sonra yeniden dene." % (user or "kullanıcı", CALL_AUTH))
+    if "wrong format" in low:
+        return False, "Kullanıcı adı biçimi yanlış. Telegram kullanıcı adını @ad biçiminde ya da numaranı +90… biçiminde yaz."
+    if low.startswith("error") or "error:" in low[:200]:
+        return False, plain[:200]
+    msg = re.sub(r"(?i)checking authorization for \S+\s*|using bot: \S+\s*", "", plain).strip()
+    return True, (msg[:180] or "istek kabul edildi")
 
 
 def voice_call(user, text, lang="tr-TR-Standard-A", rpt=2, timeout=75):
     """Telegram üzerinden SESLİ ARAMA başlatır (telefon, gelen arama gibi çalar) ve metni okur.
 
     Telegram botları arama yapamaz; bu iş için CallMeBot adlı üçüncü taraf servis kullanılır (callmebot.com,
-    'Telegram Call API'). Kullanıcı önce bir kez CallMeBot'a izin vermelidir: Telegram'da @CallMeBot_txtbot'a /start.
+    'Telegram Call API'). Kullanıcı önce bir kez CallMeBot'a izin vermelidir: api2.callmebot.com/txt/auth.php
+    sayfasından (ya da Telegram'da @CallMeBot_txtbot'a /start yazarak).
     user: Telegram kullanıcı adı (@ad) ya da uluslararası biçimde numara (+90...). Metin en çok 256 karakterdir.
     Servise yalnızca kullanıcı adı/numara ve okunacak uyarı metni gider. Dönüş: (başarılı_mı, açıklama)."""
-    q = urllib.parse.urlencode({"user": user.strip(), "text": (text or "")[:250], "lang": lang or "tr-TR-Standard-A",
+    user = (user or "").strip()
+    if user and user[0] not in "@+":
+        user = ("+" if user.isdigit() else "@") + user              # '@' ya da '+' unutulmuşsa tamamla
+    q = urllib.parse.urlencode({"user": user, "text": (text or "")[:250], "lang": lang or "tr-TR-Standard-A",
                                 "rpt": max(1, min(5, int(rpt or 2))), "cc": "missed"})
     try:
         rq = urllib.request.Request(CALL_URL + "?" + q, headers={"User-Agent": "KO-Takip"})
@@ -304,7 +333,4 @@ def voice_call(user, text, lang="tr-TR-Standard-A", rpt=2, timeout=75):
             body = r.read(6000).decode("utf-8", "replace")
     except Exception as e:
         return False, "servise ulaşılamadı (%s)" % str(getattr(e, "reason", e))[:60]
-    plain = re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", body)).strip()
-    low = plain.lower()
-    bad = any(w in low for w in ("error", "not authorized", "not found", "invalid", "missing", "failed", "unknown user"))
-    return (not bad), (plain[:150] or "yanıt boş")
+    return call_result(body, user)
