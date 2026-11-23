@@ -9,6 +9,10 @@ yakalama_teshis.txt
 Raporlar/
 teshis/
 
+# --- İkinci Telegram hesabının oturumu (hesabın tam anahtarı): ASLA depoya girmez
+*.session
+*.session-journal
+
 # --- Güncelleme artıkları
 *.eski.exe
 *.yeni.exe

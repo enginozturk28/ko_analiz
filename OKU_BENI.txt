@@ -1,5 +1,35 @@
-KO TAKIP v4.11 - kullanim
+KO TAKIP v4.12 - kullanim
 =========================
+
+4.12 YENILIKLER (IKINCI TELEGRAM HESABIYLA ARAMA)
+- TELEFONU KENDI IKINCI TELEGRAM HESABIN CALDIRIR: CallMeBot'un ortak hatti yogunken aramayi atliyordu. Artik kritik
+  uyarida IKINCI Telegram hesabin (yedek hattin) ANA hesabini arar; telefon, gelen Telegram aramasi gibi calar.
+  Arada ucuncu taraf servis yoktur. Yalnizca zil calar, ses iletilmez; uyarinin nedeni bot mesajinda yazar.
+  Ayarlar -> Telefon aramasi -> 'Arama yontemi' (varsayilan: Ikinci Telegram hesabim; CallMeBot hala secilebilir).
+- KURULUM (bir kez):
+    1) Ikinci hesabinla my.telegram.org'a gir -> 'API development tools' -> uygulama olustur (App title: KO Takip,
+       Short name: kotakip, Platform: Desktop). 'App api_id' ve 'App api_hash' degerlerini
+       Ayarlar -> Telefon aramasi -> 'Ikinci Telegram hesabi (arayan hesap)' kartina yaz.
+    2) Ayni karta ikinci hattin numarasini yaz (+90 5xx ...) ve 'Giris yap'a bas.
+    3) Telegram'in ikinci hesaba gonderdigi kodu (hesapta iki adimli dogrulama varsa sifresini) acilan pencereye
+       yaz. Durum satirinda 'Bagli: <ad>' yazmali.
+    4) 'Aranacak hesap' alanina ANA hesabini yaz (@kullaniciadi ya da +90... numara) ve 'Deneme aramasi yap'a bas.
+  Iki hesabi birbirinin kisilerine ekle. Ana hesapta Telegram -> Ayarlar -> Gizlilik ve Guvenlik -> Aramalar ikinci
+  hesaba izin vermeli. Telefon sessizde / Rahatsiz Etmeyin'deyse Telegram aramasi da sessiz kalabilir.
+- ACMAZSAN YENIDEN ARAR: telefon 'Telefon kac sn calsin' (varsayilan 35) kadar calar. Yanit vermezsen 60, 120, 180,
+  300 sn arayla yeniden aranirsin ('Acmazsan kac kez yeniden arasin', varsayilan 4). Aramayi ACMAN ya da REDDETMEN
+  uyariyi 'gordum' sayar: uyari onaylanir, yeniden aranmazsin.
+- CALARKEN GORURSEN ZIL SUSAR: telefon calarken 'Tamam, gordum'e / Telegram'da 'Gordum'e basarsan ya da uygulama
+  penceresine tiklarsan arama hemen kapatilir. Bekleme suresindeki iptal kurallari ve istek sinirlari (aralik,
+  saatlik, gunluk) bu yontemde de gecerlidir; boylece ikinci hesap cok sik arama yapip Telegram'in dikkatini cekmez.
+- GUVENLIK: giris yapinca uygulama klasorunde 'ko_arama.session' dosyasi olusur. BU DOSYA IKINCI HESABIN TAM
+  ANAHTARIDIR: kimseyle paylasma, baska yere kopyalama. Giris kodu ve sifre yalnizca Telegram'a iletilir, hicbir
+  yere kaydedilmez. 'Oturumu kapat' dugmesi oturumu Telegram'da sonlandirir ve dosyayi siler (ikinci hesabin
+  Telegram'inda Ayarlar -> Cihazlar'dan da kapatilabilir; orada 'KO Takip' olarak gorunur).
+  Kullanici hesabini otomatiklestirmek Telegram kurallarinda gri alandir; bu yuzden ana hesap degil ikinci hat
+  kullanilir. Ikinci hesap yalnizca giris ve arama sirasinda baglanir, arada cevrimici tutulmaz.
+- Kaynaktan calistiranlar icin: yeni bagimlilik 'telethon' (Kur_ve_Baslat.bat kendisi kurar).
+
 
 4.11 YENILIKLER (TELEFON ARAMASI)
 - ARAMA ARTIK SIRAYA GIRER, HEMEN YAPILMAZ: kritik uyaridan sonra 'Uyaridan kac sn sonra arasin' (varsayilan 45 sn)

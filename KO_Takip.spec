@@ -10,6 +10,7 @@
 #   taşınmaz, iki takım hiç karşılaşmaz. Kökte yalnızca Python'un ve paketlerin kendi DLL'leri kalır.
 # 4.2 — OpenCV'nin video eklentisi (opencv_videoio_ffmpeg*.dll, ~17 MB) alınmaz; uygulama video okumaz.
 import os, zipfile
+from PyInstaller.utils.hooks import collect_submodules
 
 T = "build_tess"                                    # yayinla.py Tesseract'ı buraya kopyalar
 datas = [("webui", "webui"), ("ikon.ico", ".")]     # yeni arayüzün dosyaları + pencere simgesi
@@ -37,7 +38,7 @@ a = Analysis(
     pathex=[],
     binaries=[],
     datas=datas,
-    hiddenimports=["pystray._win32", "windows_capture", "engine", "webserver", "shell", "ko_takip", "autodetect", "market", "overlay"],
+    hiddenimports=["pystray._win32", "windows_capture", "engine", "webserver", "shell", "ko_takip", "autodetect", "market", "overlay", "ko_arama"] + collect_submodules("telethon"),   # ikinci hesapla arama
     hookspath=[],
     hooksconfig={},
     runtime_hooks=[],

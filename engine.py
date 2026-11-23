@@ -12,7 +12,7 @@ import os, sys, time, json, queue, base64, threading, datetime, traceback, colle
 import numpy as np
 import cv2
 
-import core, capture, tracker, itemdb, updater, autodetect, market, overlay
+import core, capture, tracker, itemdb, updater, autodetect, market, overlay, ko_arama
 import ko_telegram as tgmod
 import tray as traymod
 import ko_takip as kt          # Worker, grab_game, dosya yolları (klasik arayüz modülü; içe aktarmak pencere açmaz)
@@ -85,10 +85,11 @@ class Engine(object):
                                  log_fn=lambda t: self._tg_error(t), action_fn=self._tg_action,
                                  state_fn=lambda: (self.worker is not None, bool(self.worker and self.worker.tracker.paused)))
         self._goal_hit = False
-        # telefon araması (CallMeBot): son arama zamanı / durumu; "detail" = servisin yanıtının tamamı;
-        # "pending" = sırada bekleyen arama {"text", "kind", "at", "due", "tries", "sending"}
+        # telefon araması (ikinci Telegram hesabı ya da CallMeBot): son arama zamanı / durumu; "detail" = sonucun ayrıntısı;
+        # "pending" = sırada bekleyen arama {"text", "kind", "at", "due", "tries", "sending", "own"}
         self.call = {"t": 0.0, "label": "", "tone": "muted", "detail": "", "pending": None}
         self._call_log = [float(t) for t in (self.cfg.get("_calls") or []) if isinstance(t, (int, float))]
+        self.ringer = ko_arama.Ringer(self.cfg, kt.APP_DIR, core.VERSION, log_fn=diag)     # ikinci Telegram hesabı (çaldırma)
         self.ui_touch = 0.0             # arayüze en son ne zaman bakıldı (pencereye geçiş / tıklama): 'gördü' sayılır
         self._ov = {}                    # mini pencere için oyun penceresinin konumu (kısa süreli önbellek)
         self.overlay = overlay.Overlay(self.overlay_rows, self.cfg, self._overlay_area, log_fn=diag)
@@ -490,6 +491,7 @@ class Engine(object):
                 "tg": dict(self.tg_state), "setup_busy": self.setup["busy"],
                 "market": {"label": self.mkt["label"], "tone": self.mkt["tone"], "busy": self.mkt["busy"]},
                 "call": {k: v for k, v in self.call.items() if k != "pending"},
+                "ub": self.ringer.status(),
                 "gb": {"label": self.gb["label"], "tone": self.gb["tone"], "busy": self.gb["busy"],
                        "on": bool(self.cfg.get("gb_enabled") or core.gb_price(self.cfg)[0]),
                        "buy": core.gb_price(self.cfg)[0], "src": core.gb_price(self.cfg)[1], "api": self.gb["buy"],
@@ -859,7 +861,7 @@ class Engine(object):
             self.event("GB fiyatı (elle): %s" % (self.cfg["gb_manual"] + " TL" if p else "kaldırıldı"))
             return self.cfg["gb_manual"]
 
-    # ================================================================== telefon araması (CallMeBot)
+    # ================================================================== telefon araması (ikinci Telegram hesabı / CallMeBot)
     def _call_cfg(self, key, default):
         try:
             return int(self.cfg.get(key, default))
@@ -904,7 +906,12 @@ class Engine(object):
     def _call_tick(self, now):
         """Sıradaki aramayı yürütür (saniyede bir; motor kilidi altında çağrılır)."""
         p = self.call.get("pending")
-        if not p or p["sending"]:
+        if not p:
+            return
+        if p["sending"]:
+            # telefon çalarken uyarı görüldüyse zil hemen susturulur (yalnızca ikinci hesap yönteminde mümkün)
+            if p.get("own") and (self.alarm is None or self.alarm.get("acked") or self.ui_touch > p["at"]):
+                self.ringer.hangup()
             return
         a, why = self.alarm, ""
         if a is None:
@@ -944,34 +951,71 @@ class Engine(object):
         self.call.update(t=now, tone="amber", detail="", label="Aranıyor… (%s%s)" % (
             datetime.datetime.now().strftime("%H:%M:%S"), " · deneme %d/%d" % (p["tries"], retries + 1) if p and p["tries"] > 1 else ""))
         lang, rpt = str(self.cfg.get("call_lang") or "tr-TR-Standard-A"), int(self.cfg.get("call_repeat") or 2)
+        own = self.cfg.get("call_method") != "callmebot"       # kendi ikinci hesabıyla (yalnızca zil) / CallMeBot ile
+        ring_sec = self._call_cfg("call_ring_sec", 35)
+        if p:
+            p["own"] = own
 
         def job():
-            state, msg, full = tgmod.voice_call(user, text, lang, rpt)
+            if own:
+                state, msg, full = self.ringer.ring(user, ring_sec)
+            else:
+                state, msg, full = tgmod.voice_call(user, text, lang, rpt)
             hhmm = datetime.datetime.now().strftime("%H:%M:%S")
             with self.lock:
-                if state == "busy" and p and self.call.get("pending") is p and p["tries"] <= retries:
-                    back = (60, 120, 180, 300)[min(p["tries"] - 1, 3)]          # hat dolu: aralığı açarak yeniden dene
+                # 'missed' = çaldı ama yanıt yok; 'busy' = geçici sorun (hat dolu, çevrimdışı): ikisi de yeniden denenir
+                if state in ("busy", "missed") and p and self.call.get("pending") is p and p["tries"] <= retries:
+                    back = (60, 120, 180, 300)[min(p["tries"] - 1, 3)]
                     p["due"], p["sending"] = time.time() + back, False
-                    self.call.update(tone="amber", detail=full, label="Aranamadı (%s): %s %d sn sonra yeniden denenecek "
-                                     "(deneme %d/%d)." % (hhmm, msg, back, p["tries"], retries + 1))
-                    self.event("Telefon araması: %s Yeniden denenecek." % msg, "warn")
+                    self.call.update(tone="amber", detail=full, label="%s (%s): %s %d sn sonra yeniden aranacaksın (deneme %d/%d)." % (
+                        "Açılmadı" if state == "missed" else "Aranamadı", hhmm, msg, back, p["tries"], retries + 1))
+                    self.event("Telefon araması: %s Yeniden aranacak." % msg, "info" if state == "missed" else "warn")
                     return
                 if p and self.call.get("pending") is p:
                     self.call["pending"] = None
-                if state == "ok":
+                if state == "cancel":                    # çalarken uyarıyı gördün: zil susturuldu
+                    self.call.update(tone="muted", detail=full, label="Arama durduruldu (%s): %s" % (hhmm, msg))
+                    self.event("Telefon araması durduruldu: %s" % msg)
+                    return
+                if own and state in ("ok", "missed"):
+                    self.call.update(tone="good" if state == "ok" or not p else "amber", detail=full,
+                                     label="Arandın (%s): %s" % (hhmm, msg))
+                    if state == "ok" and p:
+                        self.ack()                       # aramayı açtın ya da reddettin: uyarıyı gördün
+                elif state == "ok":
                     self.call.update(tone="good", detail=full, label="Arama yapıldı (%s). Telefon yine de çalmadıysa: Telegram → Ayarlar → "
                                      "Gizlilik ve Güvenlik → Aramalar → “Beni kimler arayabilir: Herkes” olmalı." % hhmm)
                 else:
                     self.call.update(tone="warn", detail=full, label="Aranamadı (%s): %s%s" % (
                         hhmm, msg, " Biraz sonra yeniden dene." if state == "busy" else ""))
-                self.event("Telefon araması: %s%s" % (self.call["label"], " — servis yanıtı: " + full[:500] if full else ""),
-                           "info" if state == "ok" else "warn")
+                self.event("Telefon araması: %s%s" % (self.call["label"], " — ayrıntı: " + full[:500] if full else ""),
+                           "info" if state in ("ok", "missed") else "warn")
         threading.Thread(target=job, daemon=True).start()
+
+    def ub(self, what, value=None):
+        """İkinci Telegram hesabı işlemleri (Ayarlar → Telefon araması): giriş kodu iste, kodu / şifreyi gönder,
+        durumu denetle, oturumu kapat. Kod ve şifre yalnızca Telegram'a iletilir; hiçbir kayda yazılmaz."""
+        r = self.ringer
+        if what == "login":
+            st = r.login_start()
+        elif what == "code":
+            st = r.login_code(value)
+        elif what == "pass":
+            st = r.login_password(value)
+        elif what == "check":
+            st = r.check()
+        elif what == "logout":
+            st = r.logout()
+        else:
+            raise ValueError("Bilinmeyen işlem.")
+        if what in ("code", "pass", "logout") and st.get("state") in ("bagli", "yok"):
+            self.event("İkinci Telegram hesabı: %s" % st.get("label"))
+        return st
 
     def call_now(self):
         """'Deneme araması yap' düğmesi: sıraya girmeden bir kez arar (uygulamanın istek sınırlarına uyar)."""
         if not (self.cfg.get("call_user") or "").strip():
-            raise ValueError("Önce Telegram kullanıcı adını (@ad) ya da numaranı (+90...) yaz ve ayarları kaydet.")
+            raise ValueError("Önce aranacak hesabı (ana hesabının @kullanıcı adı ya da +90… numarası) yaz ve ayarları kaydet.")
         with self.lock:
             wait = self._call_wait()
             if wait > 0:
@@ -1497,6 +1541,10 @@ class Engine(object):
             self.tray = None
         self.tg.stop()
         self.overlay.stop()
+        try:
+            self.ringer.close()                          # ikinci hesap: süren arama kesilir, bağlantı kapanır
+        except Exception:
+            pass
         if self.shell:
             self.shell.close_all()                       # eski pencere açık kalıp 'bağlantı yok' göstermesin
         self.quit_ev.set()

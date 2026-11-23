@@ -225,6 +225,8 @@ class Server(object):
             return {"manual": e.set_gb_manual(b.get("v"))}
         elif a == "call_test":
             e.call_now()
+        elif a in ("ub_login", "ub_code", "ub_pass", "ub_check", "ub_logout"):       # ikinci Telegram hesabı
+            return {"ub": e.ub(a[3:], b.get("v"))}
         elif a == "seen":                            # pencereye geçildi / tıklandı: kullanıcı uygulamaya baktı
             e.ui_touch = time.time()
         elif a == "pref":

@@ -4,4 +4,5 @@ mss
 pytesseract
 pillow
 pystray
+telethon
 windows-capture; sys_platform == "win32"

@@ -100,7 +100,7 @@
    "aliases": [],
    "junk": false,
    "name": "Blessed Elemental Scroll",
-   "price": 1035000,
+   "price": 1000000,
    "track": false,
    "valuable": true
   },
@@ -108,7 +108,7 @@
    "aliases": [],
    "junk": false,
    "name": "Blessed Upgrade Scroll",
-   "price": 2349998,
+   "price": 2350000,
    "track": false,
    "valuable": true
   },
@@ -646,6 +646,16 @@
    "name": "Potion of Soul",
    "price": 5000,
    "track": true,
+   "use": "mp",
+   "valuable": false
+  },
+  {
+   "aliases": [],
+   "junk": false,
+   "name": "Potion of Wisdom",
+   "price": 4000,
+   "track": true,
+   "use": "mp",
    "valuable": false
   },
   {
@@ -772,7 +782,7 @@
    "aliases": [],
    "junk": false,
    "name": "Raptor",
-   "price": 7300000,
+   "price": 11300000,
    "track": false,
    "valuable": true
   },
@@ -1014,6 +1024,15 @@
    "name": "Warrior Axe",
    "price": 21000,
    "track": false,
+   "valuable": false
+  },
+  {
+   "aliases": [],
+   "junk": false,
+   "name": "Water of favors",
+   "price": 3500,
+   "track": true,
+   "use": "hp",
    "valuable": false
   },
   {

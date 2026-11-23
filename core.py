@@ -6,7 +6,7 @@ import os, re, sys, json, time, difflib, datetime, html, collections, threading
 import numpy as np
 import cv2
 
-VERSION = "4.11"
+VERSION = "4.12"
 FROZEN = getattr(sys, "frozen", False)
 # Ayarlar, raporlar, geçmiş: exe'nin / betiğin yanında. Gömülü dosyalar (Tesseract): exe'nin içinde.
 APP_DIR = os.path.dirname(os.path.abspath(sys.executable if FROZEN else __file__))
@@ -159,7 +159,11 @@ DEFAULT_CONFIG = {
     "cost_hammer": True, "hammer_cash": 99, "hammer_count": 30,    # 1 paket Magic Hammer: kaç Cash, kaç adet
     "cost_pots": True,
     "gb_manual": "",                # GB fiyatı (TL) elle: API fiyat veremezse kullanılır
-    # kritik uyarıda telefon araması (Telegram üzerinden sesli arama; CallMeBot adlı üçüncü taraf servis)
+    # kritik uyarıda telefon araması (Telegram araması olarak gelir)
+    # call_method: userbot = kullanıcının İKİNCİ Telegram hesabı ana hesabını arar (ko_arama.py; yalnızca zil) |
+    #              callmebot = CallMeBot'un ücretsiz ortak hattı (yoğunken aramayı atlar)
+    "call_method": "userbot", "call_ring_sec": 35,
+    "ub_api_id": "", "ub_api_hash": "", "ub_phone": "",        # ikinci hesap: my.telegram.org bilgileri + numara
     "call_enabled": False, "call_user": "", "call_events": "dead,dc,oyun,donma", "call_lang": "tr-TR-Standard-A",
     "call_repeat": 2,
     "call_delay": 45,               # uyarıdan kaç sn sonra aransın (bu sürede uyarı görülürse arama iptal olur)
@@ -233,7 +237,7 @@ _LIMITS = {"self_hp_threshold": (1, 90), "freeze_sec": (15, 600), "inv_warn_min"
            "gb_coin": (1, 10 ** 12), "overlay_alpha": (30, 100), "goal": (0, 10 ** 13),
            "genie_cash": (0, 100000), "genie_hours": (1, 10000), "hammer_cash": (0, 100000), "hammer_count": (1, 10000),
            "call_repeat": (1, 5), "call_delay": (0, 900), "call_gap": (30, 3600), "call_per_hour": (1, 60),
-           "call_per_day": (1, 500), "call_retries": (0, 10)}
+           "call_per_day": (1, 500), "call_retries": (0, 10), "call_ring_sec": (10, 80)}
 
 # mini pencerede (oyun üstü) gösterilebilen satırlar, gösterim sırasıyla
 OVERLAY_FIELDS = collections.OrderedDict([
@@ -345,6 +349,8 @@ def normalize_config(cfg):
         cfg["overlay_pos"] = "sol-orta"
     if cfg.get("overlay_size") not in ("kucuk", "orta", "buyuk"):
         cfg["overlay_size"] = "orta"
+    if cfg.get("call_method") not in ("userbot", "callmebot"):
+        cfg["call_method"] = "userbot"
     for k in ("sched_start", "sched_stop"):
         if not re.match(r"^([01]?\d|2[0-3]):[0-5]\d$", cfg.get(k) or ""):
             cfg[k] = ""

@@ -26,7 +26,7 @@ if not exist "C:\Program Files\Tesseract-OCR\tesseract.exe" if not exist "%LOCAL
 )
 
 rem --- Paketler: eksik varsa kur (her acilista kontrol edilir)
-%PY% -c "import numpy, cv2, mss, pytesseract, PIL, pystray, windows_capture" >nul 2>nul
+%PY% -c "import numpy, cv2, mss, pytesseract, PIL, pystray, windows_capture, telethon" >nul 2>nul
 if errorlevel 1 (
   echo Gerekli paketler kuruluyor...
   %PY% -m pip install --upgrade pip

@@ -467,6 +467,22 @@ function costDialog() {
   MODAL_UPD();
 }
 
+// İkinci Telegram hesabına giriş: Telegram'ın gönderdiği kod, sonra (varsa) iki adımlı doğrulama şifresi
+function ubStep(u) {
+  if (!u) return;
+  if (u.state === 'bagli') { closeModal(); toast('İkinci hesap bağlandı: ' + (u.me || '')); return; }
+  const pw = u.state === 'sifre';
+  if (u.state !== 'kod' && !pw) { closeModal(); toast(u.label || 'Giriş yapılamadı', true); return; }
+  modal('<h2>' + (pw ? 'İki adımlı doğrulama şifresi' : 'Giriş kodu') + '</h2><p class="mut" style="margin:0 0 12px">' + esc(u.label) +
+    (pw ? '' : ' Kod, ikinci hesabın açık olduğu telefondaki Telegram’a gelir. Kodu başka bir Telegram sohbetine yazma; yalnızca buraya gir.') + '</p>' +
+    '<input class="in" id="ub-in" style="width:100%"' + (pw ? ' type="password" placeholder="Şifre"' : ' inputmode="numeric" placeholder="örn. 12345"') + ' aria-label="' + (pw ? 'Şifre' : 'Giriş kodu') + '">' +
+    '<div style="display:flex;gap:8px;margin-top:16px"><button class="btn gold" id="ub-ok">Gönder</button><button class="btn ghost" data-act="close">Vazgeç</button></div>');
+  const send = async () => { const v = $('#ub-in').value; if (!v) return; $('#ub-ok').disabled = true; const r = await act(pw ? 'ub_pass' : 'ub_code', { v }); if (r) ubStep(r.ub); else if ($('#ub-ok')) $('#ub-ok').disabled = false; };
+  $('#ub-ok').onclick = send;
+  $('#ub-in').onkeydown = e => { if (e.key === 'Enter') send(); };
+  $('#ub-in').focus();
+}
+
 // Oturum hedefi (Canlı sayfasındaki hedef kartı)
 function goalDialog() {
   const cur = S.goal || 0;
@@ -777,18 +793,25 @@ const SET = [
       ['tg_buttons', 'Bildirimlerin altında düğmeler', 'Görüntü · Durum · Gördüm', 'bool'],
       ['tg_commands', 'Komutlara ve düğmelere yanıt ver', 'yazı kutusundaki Menü (/) düğmesi komutları listeler', 'bool']], 'tgmenu']]],
   ['Telefon araması', 'Kritik uyarıda telefonu çaldır', [
-    ['Telegram üzerinden sesli arama', [
-      ['call_enabled', 'Kritik uyarıda ara', 'telefon, gelen Telegram araması gibi çalar ve uyarı okunur', 'bool'],
-      ['call_user', 'Telegram kullanıcı adın', '@ad ya da +90… biçiminde numara', 'text'],
+    ['Kritik uyarıda ara', [
+      ['call_enabled', 'Kritik uyarıda ara', 'telefon, gelen Telegram araması gibi çalar', 'bool'],
+      ['call_method', 'Arama yöntemi', 'ikinci hesap: arada servis yok · CallMeBot: ücretsiz ortak hat, yoğunken aramaz', 'sel', [['userbot', 'İkinci Telegram hesabım (önerilen)'], ['callmebot', 'CallMeBot']]],
+      ['call_user', 'Aranacak hesap (ana hesabın)', '@ad ya da +90… biçiminde numara', 'text'],
       ['call_events', 'Hangi uyarılarda arasın', '', 'multi', CALL_EVENTS],
       ['call_delay', 'Uyarıdan kaç sn sonra arasın', 'bu sürede uyarıyı görürsen arama iptal olur', 'int'],
-      ['call_retries', 'Hat doluysa kaç kez yeniden denesin', 'servis “FLOOD” derse aralığı açarak', 'int'],
+      ['call_ring_sec', 'Telefon kaç sn çalsın', 'ikinci hesap yönteminde; 10–80', 'int'],
+      ['call_retries', 'Açmazsan kaç kez yeniden arasın', 'aralığı açarak: 60, 120, 180, 300 sn', 'int']], 'call'],
+    ['İkinci Telegram hesabı (arayan hesap)', [
+      ['ub_api_id', 'api_id', 'my.telegram.org → API development tools', 'text'],
+      ['ub_api_hash', 'api_hash', 'yalnızca bu bilgisayardaki ayar dosyasında durur', 'pass'],
+      ['ub_phone', 'İkinci hattın numarası', 'arayan hesap; +90 5xx … biçiminde', 'text']], 'ub'],
+    ['CallMeBot ayarları', [
       ['call_repeat', 'Mesaj kaç kez okunsun', '1–5', 'int'],
-      ['call_lang', 'Ses', 'tr-TR-Standard-A … E', 'text']], 'call'],
+      ['call_lang', 'Ses', 'tr-TR-Standard-A … E', 'text']], 'cmb'],
     ['İstek sınırları', [
-      ['call_gap', 'İki istek arası en az (sn)', 'en az 30', 'int'],
-      ['call_per_hour', 'Saatte en çok istek', '', 'int'],
-      ['call_per_day', 'Günde en çok istek', '', 'int']], 'calllim']]],
+      ['call_gap', 'İki arama arası en az (sn)', 'en az 30', 'int'],
+      ['call_per_hour', 'Saatte en çok arama', '', 'int'],
+      ['call_per_day', 'Günde en çok arama', '', 'int']], 'calllim']]],
   ['Pencereler', 'Küçük pencere ve oyun üstü mini pencere', [
     ['Mini pencere (oyun üstü, saydam)', [
       ['mini_start', 'Açılışta mini pencereyi aç', 'oyunun üstünde durur; tıklamaları oyuna geçirir', 'bool'],
@@ -828,10 +851,14 @@ const SET_EXTRA = {
     note('Komutları ezberlemen gerekmez: Telegram’da yazı kutusunun yanındaki <b>Menü (/)</b> düğmesi bütün komutları listeler; <b>/menu</b> ise Durum, Görüntü, Değerli droplar, Rapor, Başlat / Duraklat / Durdur düğmelerini gönderir. “Durdur” önce onay ister.'),
   call: () => btns('<button class="btn sm" data-act="calltest">Deneme araması yap</button>') + '<div id="calllbl" class="mut" style="font-size:13px;margin-top:8px"></div>' +
     '<div id="calldet" class="mut" style="font-size:12px;margin-top:6px;white-space:pre-wrap"></div>' +
-    note('Telegram botları arama yapamadığı için <b>CallMeBot</b> adlı ücretsiz üçüncü taraf servis kullanılır. <b>Önce bir kez izin vermen gerekir:</b> tarayıcıda <b>api2.callmebot.com/txt/auth.php</b> sayfasını açıp Telegram hesabınla izin ver (ya da Telegram’da <b>@CallMeBot_txtbot</b>’a /start yaz). İzin verilmeden deneme araması “izin verilmemiş” der. <b>Telefon çalmıyorsa</b> Telegram → Ayarlar → Gizlilik ve Güvenlik → Aramalar’da “Beni kimler arayabilir” <b>Herkes</b> olmalı (CallMeBot kişilerinde olmadığı için “Kişilerim” seçiliyse arama ulaşmaz). Ücretsiz ortak hat meşgulse arama gecikebilir. Servise yalnızca kullanıcı adın ve okunacak uyarı metni gider. ' +
-      'Aramalar arasında en az 2 dakika beklenir. iPhone’da telefon çalar ama servisin bilinen bir sorunu yüzünden ses okunmayabilir. Telegram → Gizlilik → Aramalar’da aramalar kapalıysa çalmaz.'),
-  calllim: () => note('Sınır dolduğunda uygulama istek <b>göndermez</b>; arama sırada bekler ve sıra gelince (uyarı hâlâ sürüyorsa ve görmediysen) yapılır. CallMeBot ücretsiz hat için bir sayı yayınlamıyor; hat bütün kullanıcılarla ortak olduğu için yoğunken “FLOOD: çok fazla kullanıcı arıyor” deyip aramayı atlıyor. Bu durumda uygulama 60, 120, 180, 300 sn arayla yeniden dener.') +
-    note('<b>Arama şu durumlarda iptal olur:</b> uyarı şeridinde “Tamam, gördüm”e basarsan, Telegram bildirimindeki “Gördüm” düğmesine basarsan, uygulama penceresine geçip bir yere tıklarsan ya da uyarı kendiliğinden sona ererse.'),
+    note('<b>Arama şu durumlarda iptal olur:</b> uyarı şeridinde “Tamam, gördüm”e basarsan, Telegram bildirimindeki “Gördüm” düğmesine basarsan, uygulama penceresine geçip bir yere tıklarsan ya da uyarı kendiliğinden sona ererse. İkinci hesap yönteminde aramayı açman ya da reddetmen de “gördüm” sayılır.'),
+  ub: () => btns('<button class="btn sm gold" data-act="ublogin">Giriş yap</button><button class="btn sm" data-act="ubcheck">Durumu denetle</button><button class="btn sm ghost" data-act="ublogout">Oturumu kapat</button>') +
+    '<div id="ublbl" class="mut" style="font-size:13px;margin-top:8px"></div>' +
+    note('<b>Kurulum:</b> 1) İkinci hesabınla <b>my.telegram.org</b>’a gir → “API development tools” → uygulama oluştur; <b>api_id</b> ve <b>api_hash</b> değerlerini buraya yaz. 2) İkinci hattın numarasını yaz ve “Giriş yap”a bas. 3) Telegram’ın ikinci hesaba gönderdiği kodu (varsa iki adımlı şifreyi) açılan pencereye yaz. 4) Üstteki “Aranacak hesap” alanına <b>ana</b> hesabını yaz ve “Deneme araması yap”.') +
+    note('İki hesabı birbirinin kişilerine ekle; ana hesapta Telegram → Gizlilik ve Güvenlik → Aramalar ikinci hesaba izin vermeli. Telefon yalnızca çalar, ses iletilmez; uyarının nedeni bot mesajında yazar.') +
+    note('<b>Güvenlik:</b> giriş yapınca uygulama klasöründe oluşan <b>ko_arama.session</b> dosyası ikinci hesabın tam anahtarıdır; kimseyle paylaşma. Kullanıcı hesabını otomatikleştirmek Telegram kurallarında gri alandır: bu yüzden ana hesap değil ikinci hat kullanılır ve arama sayısı sınırlı tutulur.'),
+  cmb: () => note('Yalnızca “Arama yöntemi: CallMeBot” seçiliyken kullanılır. Ücretsiz üçüncü taraf servis; telefon çalar ve uyarı okunur, ama hat bütün kullanıcılarla ortaktır ve yoğunken aramayı atlar (FLOOD). <b>Önce bir kez izin vermen gerekir:</b> tarayıcıda <b>api2.callmebot.com/txt/auth.php</b> sayfasını açıp Telegram hesabınla izin ver. Telegram → Gizlilik → Aramalar’da “Beni kimler arayabilir” <b>Herkes</b> olmalı. Servise yalnızca kullanıcı adın ve okunacak uyarı metni gider.'),
+  calllim: () => note('Sınır dolduğunda uygulama arama isteği <b>göndermez</b>; arama sırada bekler ve sıra gelince (uyarı hâlâ sürüyorsa ve görmediysen) yapılır. Sınırlar iki yöntemde de geçerlidir: ikinci hesabın çok sık arama yapıp Telegram’ın dikkatini çekmesini de önler.'),
   mini: () => btns('<button class="btn sm" data-act="minitoggle">Mini pencereyi aç / kapat</button>') +
     note('Kapatmak için bu düğmeyi, üstteki mini düğmesini ya da tepsi menüsünü kullan. Oyun “pencere” ya da “kenarlıksız pencere” kipinde olmalı. Değişiklikler “Ayarları kaydet”ten sonra geçerli olur.'),
   kucuk: () => btns('<button class="btn sm" data-act="kucuktoggle">Küçük pencereyi aç / kapat</button>'),
@@ -918,10 +945,12 @@ PAGES.ayarlar = {
     }
     if (m && S.market) { m.textContent = S.market.label || ''; m.style.color = tone[S.market.tone] || tone.muted; }
     if (t) { t.textContent = S.tg.label || ''; t.style.color = tone[S.tg.tone] || tone.muted; }
+    const ub = $('#ublbl');
+    if (ub && S.ub) { ub.textContent = 'Durum: ' + (S.ub.label || ''); ub.style.color = S.ub.state === 'bagli' ? tone.good : (S.ub.state === 'kod' || S.ub.state === 'sifre') ? tone.amber : S.ub.state === 'eksik' ? tone.warn : tone.muted; }
     if (c && S.call) {
       c.textContent = S.call.label || ''; c.style.color = tone[S.call.tone] || tone.muted;
       const cd = $('#calldet');                              // servisin yanıtının tamamı (aramanın sonucu en sonda yazar)
-      if (cd) cd.textContent = S.call.detail ? 'Servisin yanıtı: ' + S.call.detail : '';
+      if (cd) cd.textContent = S.call.detail ? 'Ayrıntı: ' + S.call.detail : '';
     }
     if (u) { u.textContent = 'Kurulu sürüm v' + S.v + ' · ' + S.upd.label + (S.upd.notes ? ' — ' + S.upd.notes : ''); u.style.color = tone[S.upd.tone] || tone.muted; }
   }
@@ -1049,7 +1078,11 @@ const ACT = {
   detail() { detail = !detail; dLock = Date.now() + 2500; act('pref', { k: 'live_detail', v: detail }); render(); },   // Canlı: durum şeridinin ayrıntı kartları
   setgo(v) { setTab = +v; const q = $('#setq'); if (q) q.value = ''; PAGES.ayarlar.show(); $('#page').scrollTop = 0; },      // Ayarlar: bölüm seç
   costdlg: () => costDialog(), tgmenu: async () => { if (await act('tg_menu')) toast('Menü Telegram’a gönderildi'); },
-  async calltest() { const c = await act('cfg_save', { cfg: PAGES.ayarlar.collect() }); if (!c) return; CFG = c.cfg; if (await act('call_test')) toast('Deneme araması isteniyor… sonuç aşağıdaki satırda.'); },
+  async calltest() { const c = await act('cfg_save', { cfg: PAGES.ayarlar.collect() }); if (!c) return; CFG = c.cfg; if (await act('call_test')) toast('Deneme araması başlatıldı… sonuç aşağıdaki satırda.'); },
+  // İkinci Telegram hesabı: önce ayarlar kaydedilir, sonra giriş kodu istenir; kod / şifre açılan pencereye yazılır
+  async ublogin() { const c = await act('cfg_save', { cfg: PAGES.ayarlar.collect() }); if (!c) return; CFG = c.cfg; toast('Telegram’a bağlanılıyor…'); const r = await act('ub_login'); if (r) ubStep(r.ub); },
+  async ubcheck() { const c = await act('cfg_save', { cfg: PAGES.ayarlar.collect() }); if (!c) return; CFG = c.cfg; const r = await act('ub_check'); if (r) toast(r.ub.label); },
+  async ublogout() { if (confirm('İkinci hesabın bu bilgisayardaki oturumu kapatılsın ve oturum dosyası silinsin mi?')) { const r = await act('ub_logout'); if (r) toast(r.ub.label); } },
   minitoggle: () => act('mini'), kucuktoggle: () => act('kucuk'),
   item: v => itemDialog(v), person: v => personDialog(v), newitem: () => itemDialog(''),
   shot: v => modal('<img alt="Olay anı" src="/api/shot?f=' + encodeURIComponent(v) + '&k=' + encodeURIComponent(KEY) + '" style="max-width:100%;display:block"><div style="margin-top:12px"><button class="btn gold" data-act="close">Kapat</button></div>', true),

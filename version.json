@@ -1,12 +1,12 @@
 {
-  "version": "4.11",
-  "date": "2026-11-24 00:09",
+  "version": "4.12",
+  "date": "2026-11-24 00:52",
   "exe": "KO_Takip.exe",
-  "size": 122788095,
-  "sha256": "df73f6252918a8465a810ade9b13bddb1067216c0ed71cb7f30df80ba14001b0",
-  "notes": "Telefon araması: uyarıdan sonra bekler ve görürsen iptal olur, hat doluysa yeniden dener, istek sınırlarına uyar; servis yanıtının tamamı gösterilir",
+  "size": 126155992,
+  "sha256": "c2cf2f6d7e766716cae63c3184750558c7c0224231553a0bc4ee951b171af9b3",
+  "notes": "İkinci Telegram hesabıyla telefon araması (yalnızca zil): açmazsan yeniden arar, görünce zil susar; CallMeBot seçenek olarak kaldı",
   "prices": {
     "file": "esyalar.varsayilan.json",
-    "sha256": "aff9487da092beffa1ae331083c2fc66a1827e2caa675f42d8d809ecc62aab63"
+    "sha256": "575949b06ff0df082d236289b92387dd8b8a7727d23a9fd32f9dfa44b861a65b"
   }
 }
