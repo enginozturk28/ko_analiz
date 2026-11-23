@@ -31,6 +31,7 @@ class Tracker(object):
         self.names = core.NameBook()
         self.itemdb = itemdb if itemdb is not None else default_itemdb()
         self.itemsb = core.ItemBook(self.itemdb.vocab())
+        self.useb = core.ItemBook(self.itemdb.use_vocab())      # 'Using <iksir>' satırları yalnızca bunlarla eşlenir
         self.log_reader = detectors.LineReader(crop_right=38)
         self.chat_reader = detectors.LineReader(crop_right=0)
         self.hp = detectors.PartyHP()
@@ -119,6 +120,8 @@ class Tracker(object):
             self.drop_log = collections.deque(maxlen=30000)     # (zaman, kim, eşya)
             self.hourly_coin = collections.Counter()           # saat dilimi -> coin
             self.hourly_mobs = collections.Counter()           # saat dilimi -> kesilen mob (coin satırı)
+            self.uses = collections.Counter()                  # kullanılan iksirler: eşya adı -> adet (masraf)
+            self.hammers = 0                                   # 'Using Magic Hammer' sayısı (masraf)
             self.coin_b = collections.Counter()                # 10 dakikalık dilim -> coin (kazanç eğilimi çizgisi)
             self.est_b = collections.Counter()                 # 10 dakikalık dilim -> diğer üyelerin tahmini coin'i
             self._snap_key = None                              # snapshot() önbelleği (bkz. snapshot)
@@ -284,7 +287,8 @@ class Tracker(object):
 
     # ---------------------------------------------------- mesaj kutusu
     def process_log(self, frame):
-        want_all = self.on("inv_enabled") or self.on("save_lines", False)
+        # masraf takibi sarı 'Using ...' satırlarını da okur: açıkken mavi olmayan satırlar da okunur
+        want_all = self.on("inv_enabled") or self.on("save_lines", False) or self.on("cost_enabled", False)
         only_blue = self.on("only_blue")
         lines = self.log_reader.read(frame, lambda blue: blue or want_all or not only_blue)
         st = self.log_reader.stats
@@ -296,10 +300,30 @@ class Tracker(object):
                 if blue or not only_blue:
                     self.handle_line(text)
                 self._check_inventory(text, now)
+                if not blue:
+                    self._check_use(text)
                 g = detectors.parse_genie(text)
                 if g:
                     self._genie(g[0], g[1], now)
             self._flush_pending(now)
+
+    def _check_use(self, text):
+        """'Using Magic Hammer' ve 'Using <iksir>' satırları: masraf sayaçları (kilit altında çağrılır).
+        Beceriler de 'Using ...' diye yazılır; yalnızca Magic Hammer ve Eşyalar'da 'can potu / mana potu' işaretli
+        eşyalar sayılır."""
+        if not self.on("cost_enabled", False):
+            return
+        rest = detectors.parse_use(text)
+        if not rest:
+            return
+        if core._ratio(core._ds(rest), "magichammer") >= 0.8:
+            self.hammers += 1
+            self._dirty()
+            return
+        c = self.useb.match_vocab(rest)
+        if c:
+            self.uses[c] += 1
+            self._dirty()
 
     def _add_item(self, nk, ik):
         self.items[nk][ik] += 1
@@ -349,7 +373,8 @@ class Tracker(object):
                             return
                     self.pending.append((now, ik))
             elif kind == "item":
-                nk = self.names.resolve(p[1], party_only=self.party_known())
+                nk = self.names.resolve(p[1], party_only=self.party_known(),
+                                        strict=any(not m.get("known") for m in self.party_hp))
                 ik = self.itemsb.resolve(p[2])
                 if nk is None or ik is None:
                     return
@@ -836,6 +861,7 @@ class Tracker(object):
         with self.lock:
             self.itemdb = db
             self.itemsb.set_vocab(db.vocab())
+            self.useb.set_vocab(db.use_vocab())
             renamed = {}
             for ctr in self.items.values():
                 for ik in [k for k in ctr if k[0] == "u"]:
@@ -898,6 +924,9 @@ class Tracker(object):
             me = self.genie.get(s["main"])
             s.update({
                 "version": self.version,
+                "cost": core.costs(self.cfg, self.active_seconds(), self.hammers, self.uses, s["prices"],
+                                   self.itemdb.use_kinds()),
+                "gb_coin": int(self.cfg.get("gb_coin") or 0),
                 "state": dict(self.state), "active": self.active_alarms(), "dbg": dict(self.dbg),
                 "gaps": self.log_reader.gaps, "ended": self.ended, "spot": self.cfg.get("spot", ""),
                 "paused": self.paused, "active_sec": self.active_seconds(), "drops_30": d30,
@@ -952,6 +981,7 @@ class Tracker(object):
             return {
                 "main": main, "coins": self.coins,
                 "coin_lines": self.coin_lines, "coin_bad": self.coin_bad, "mobs": self.mobs,
+                "uses": dict(self.uses), "hammers": self.hammers,
                 "items": items, "unknown": unknown, "prices": prices,
                 "track": sorted(track & seen_labels), "track_value": track_value,
                 "coin_est": dict(coin_est), "coins_party": self.coins + sum(coin_est.values()),

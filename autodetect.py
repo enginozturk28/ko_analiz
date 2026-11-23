@@ -186,12 +186,62 @@ def find_docked(frame):
     # değil OCR oynamasıdır: bilinen konuma oturt. (Alt kenar birkaç piksel yukarı kayarsa en yeni satır kırpılır.)
     if abs(y1 - (H - 73)) <= 8:
         y1 = H - 73
-    out["log"] = (_clip([W - 491, y1 - 272, W - 2, y1], W, H), FOUND if ry else DEFAULT)
+    box = _clip([W - 491, y1 - 272, W - 2, y1], W, H)
+    fit = fit_log_box(frame, box)                 # kutu oyunda genişletilmiş / daraltılmış olabilir
+    out["log"] = (fit or box, FOUND if (ry or fit) else DEFAULT)
     dx = sorted(ldx)[len(ldx) // 2] if ldx else 0
     if abs(dx) <= 8:
         dx = 0
     out["chat"] = (_clip([193 + dx, y1 - 163, 570 + dx, y1], W, H), FOUND if ly else DEFAULT)
     return out
+
+
+def log_text_left(frame, box, min_rows=5):
+    """Mesaj kutusundaki satırların GERÇEK başlangıç x'i (oyun görüntüsünde), bulunamazsa None.
+
+    Kutudaki satırlar sola yaslıdır: hepsi aynı x'ten başlar. Her satırda, bölgenin içindeki ilk yazıdan sola doğru
+    (harf/kelime aralığı 14 pikseli aşmadıkça) ilerlenir; satırların çoğu aynı x'te buluşuyorsa orası satır başıdır.
+    Neden gerekli: oyundaki mesaj kutusu genişletilebilir. Bölge eski genişlikte kalırsa her satırın başı kesilir:
+    'SilentArcher got Raptor' -> 'wcher got Raptor' (ad bozulur, drop sahte bir kişiye yazılır) ve
+    'Picked up 1,420 Coins' hiç tanınmaz (coin ve mob sayımı durur)."""
+    H, W = frame.shape[:2]
+    x0, y0, x1, y1 = [int(v) for v in box]
+    xs, xe = max(0, x1 - 900), min(W, max(x0 + 40, x1 - 38))
+    y0, y1 = max(0, y0), min(H, y1)
+    if y1 - y0 < 30 or xe - xs < 80 or x0 >= xe:
+        return None
+    mask = core.text_mask(frame[y0:y1, xs:xe])
+    cur = max(0, x0 - xs)
+    starts = []
+    for a, b in core.segment_rows(mask[:, cur:]):
+        cols = np.flatnonzero(mask[a:b].any(axis=0))
+        ins = cols[cols >= cur]
+        if not len(ins):
+            continue
+        left = int(ins[0])
+        for c in cols[cols < left][::-1]:
+            if left - c > 14:
+                break
+            left = int(c)
+        starts.append(left + xs)
+    if len(starts) < min_rows:
+        return None
+    med = sorted(starts)[len(starts) // 2]
+    if sum(1 for v in starts if abs(v - med) <= 2) < max(min_rows, int(0.7 * len(starts))):
+        return None                              # satırlar aynı hizada değil: güvenilmez (kutu boş / başka pencere)
+    return med
+
+
+def fit_log_box(frame, box, pad=8):
+    """Mesaj kutusu bölgesinin sol kenarını satırların gerçek başlangıcına oturtur. Dönüş: yeni kutu ya da None
+    (değişiklik gerekmiyor / ölçülemedi)."""
+    x = log_text_left(frame, box)
+    if x is None:
+        return None
+    nx = max(0, x - pad)
+    if abs(nx - int(box[0])) < 4 or int(box[2]) - nx < 200:
+        return None
+    return [nx, int(box[1]), int(box[2]), int(box[3])]
 
 
 def _log_rows(frame, box):
@@ -245,12 +295,14 @@ def detect(frame, cols=7, rows=4):
 # ------------------------------------------------------------------ takip sırasında izleme
 class Follower(object):
     """Takip sürerken taşınan pencereleri yeniden bulur (parti paneli ve envanter oyunda sürüklenebilir).
-    Yalnızca mevcut bölge bir süredir bir şey göstermiyorsa ve seyrek aralıklarla arar."""
-    PARTY_EVERY, INV_EVERY = 10.0, 30.0
+    Yalnızca mevcut bölge bir süredir bir şey göstermiyorsa ve seyrek aralıklarla arar.
+    4.10: mesaj kutusunun genişliği de izlenir (kutu genişletilince satır başları kesiliyordu)."""
+    PARTY_EVERY, INV_EVERY, LOG_EVERY = 10.0, 30.0, 12.0
 
     def __init__(self):
-        self._party_t = self._inv_t = 0.0
+        self._party_t = self._inv_t = self._log_t = 0.0
         self._party_empty = self._inv_hidden = None
+        self._log_new = None
         self._n = 0
 
     def step(self, frame, cfg, party_slots, inv_visible, now=None):
@@ -273,4 +325,11 @@ class Follower(object):
                 inv = find_inventory(frame, int(cfg.get("inv_cols", 7)), int(cfg.get("inv_rows", 4)))
                 if inv and inv[0] != list(cfg["regions"].get("inventory") or []):
                     out["inventory"], out["gold"] = inv[0], inv[1]
+        if now - self._log_t >= self.LOG_EVERY and cfg["regions"].get("log"):
+            self._log_t = now
+            fit = fit_log_box(frame, cfg["regions"]["log"])
+            if fit and fit == self._log_new:              # iki denetim üst üste aynı sonucu verdi: gerçekten değişmiş
+                out["log"], self._log_new = fit, None
+            else:
+                self._log_new = fit
         return out

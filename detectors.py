@@ -225,6 +225,16 @@ GENIE_STOP = re.compile(r"ha?s?st[o0]p+[e3]d?us[i1l]n[gq][gq][e3]n[i1l][e3]", re
 GENIE_START = re.compile(r"us[e3]d[gq][e3]n[i1l][e3]", re.I)
 
 
+USE_RE = re.compile(r"^[^A-Za-z]{0,3}[Uu][s5][il1|][nm][gq]\s*(.{3,})$")
+
+
+def parse_use(text):
+    """'Using Magic Hammer' / 'Using Water of favors' -> 'Magic Hammer' / 'Water of favors' ; değilse None.
+    (Beceriler de 'Using Stab2' diye yazılır; hangisinin masraf olduğuna çağıran, eşya listesine bakarak karar verir.)"""
+    m = USE_RE.match((text or "").strip())
+    return m.group(1).strip(" .,:;") if m else None
+
+
 def parse_genie(text):
     """'X has stopped using Genie.' -> ('stop', X) ; 'X used Genie.' -> ('start', X) ; değilse None"""
     ds = re.sub(r"\s+", "", text or "")

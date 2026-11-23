@@ -315,7 +315,8 @@ class Worker(threading.Thread):
                     self.stop_ev.wait(wait)
 
     def _follow(self, frame):
-        """Parti paneli / envanter oyunda taşındıysa bölgesini yeniden bulur ve ayara yazar."""
+        """Parti paneli / envanter oyunda taşındıysa ya da mesaj kutusunun genişliği değiştiyse bölgeyi yeniden bulur
+        ve ayara yazar."""
         tr = self.tracker
         panel = self.cfg.get("party_source", "panel") == "panel"
         try:
@@ -329,6 +330,8 @@ class Worker(threading.Thread):
             regions.update(ch)
             self.cfg["regions"] = regions
             save_cfg_file(self.cfg)
+            if "log" in ch:
+                tr.log_reader.reset()            # kutunun genişliği değişti: satır hafızası eski kesite göreydi
             names = ", ".join(core.REGION_NAMES.get(k, k) for k in ch if k != "gold")
             tr.log("bilgi", "Yeni konumda bulundu, bölge güncellendi: %s" % names)
 

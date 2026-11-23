@@ -173,7 +173,7 @@ class Server(object):
             e.save_cfg()
         elif a == "item_save":
             return {"name": e.item_save(b.get("name"), b.get("price", ""), b.get("kind"), b.get("old"), b.get("alias_of"),
-                                        b.get("alias"), b.get("mx"))}
+                                        b.get("alias"), b.get("mx"), b.get("use"))}
         elif a == "market_now":
             return {"ok": e.market_update(manual=True)}
         elif a == "gb_now":
@@ -206,6 +206,10 @@ class Server(object):
             e.tg_connect(b.get("token"))
         elif a == "tg_test":
             e.tg_test()
+        elif a == "tg_menu":
+            if not e.tg.ready():
+                raise ValueError("Önce Telegram'ı bağla (Ayarlar → Telegram → Bağlan).")
+            e.tg.send_menu()
         elif a == "upd_check":
             e.upd_check(manual=True)
         elif a == "upd_install":
@@ -217,6 +221,10 @@ class Server(object):
             return {"mini": e.overlay_toggle()}
         elif a == "goal":
             return {"goal": e.set_goal(b.get("v"))}
+        elif a == "gb_manual":
+            return {"manual": e.set_gb_manual(b.get("v"))}
+        elif a == "call_test":
+            e.call_now("KO Takip deneme araması. Bu bir denemedir.", test=True)
         elif a == "pref":
             return {"value": e.set_pref(b.get("k"), b.get("v"))}
         elif a == "topmost":

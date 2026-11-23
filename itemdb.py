@@ -66,7 +66,7 @@ class ItemDB(object):
                     u = it.get("u", 1 if old and (it.get("price") or it.get("valuable") or it.get("junk")) else 0)
                     nm = db.set(it["name"], it.get("price", 0), it.get("valuable", False), it.get("aliases", []),
                                 junk=it.get("junk", False), track=it.get("track", False), user=bool(u))
-                    for k in ("m", "mx"):                  # piyasa bilgisi / 'piyasadan güncelleme' işareti
+                    for k in ("m", "mx", "use"):           # piyasa bilgisi / 'piyasadan güncelleme' / kullanım (iksir)
                         if k in it:
                             db.items[nm][k] = it[k]
         else:                                   # ilk açılış: yerleşik liste (core.ITEM_VOCAB)
@@ -104,7 +104,7 @@ class ItemDB(object):
         u = (prev or {}).get("u", 0) if user is None else int(bool(user))
         self.items[name] = {"price": max(0, price), "valuable": bool(valuable) and not junk and not track, "junk": junk,
                             "track": track, "aliases": [a for a in al if a and a != name], "u": u}
-        for k in ("m", "mx"):                              # piyasa alanları düzenlemede kaybolmasın
+        for k in ("m", "mx", "use"):                       # piyasa alanları ve kullanım türü düzenlemede kaybolmasın
             if prev and k in prev:
                 self.items[name][k] = prev[k]
         return name
@@ -157,6 +157,29 @@ class ItemDB(object):
     def track(self, name):
         return self.items.get(name, {}).get("track", False)
 
+    # ---------------------------------------------------- kullanılan (masraf) eşyalar: iksirler
+    USES = ("hp", "mp")                                   # can potu / mana potu
+
+    def set_use(self, name, use):
+        v = self.items.get(name)
+        if v is not None:
+            if use in self.USES:
+                v["use"] = use
+            else:
+                v.pop("use", None)
+
+    def use_kinds(self):
+        return {n: v["use"] for n, v in self.items.items() if v.get("use") in self.USES}
+
+    def use_vocab(self):
+        """[(eşleşecek_yazım, asıl_ad)] — yalnızca 'kullanım' işaretli eşyalar ('Using <ad>' satırları bunlarla eşlenir)"""
+        out = []
+        for n, v in self.items.items():
+            if v.get("use") in self.USES:
+                out.append((n, n))
+                out += [(a, n) for a in v.get("aliases", [])]
+        return out
+
     def vocab(self):
         """[(eşleşecek_yazım, asıl_ad)] — ad ve takma adları"""
         out = []
@@ -169,8 +192,9 @@ class ItemDB(object):
     def export_defaults(self):
         """Yazarın listesinden dağıtılacak varsayılan liste (kişisel 'u' işareti olmadan)."""
         return {"v": self.SCHEMA, "items": [
-            {"name": n, "price": v["price"], "valuable": v["valuable"], "junk": v["junk"], "track": v.get("track", False),
-             "aliases": list(v.get("aliases", []))} for n, v in self.items.items()]}
+            dict({"name": n, "price": v["price"], "valuable": v["valuable"], "junk": v["junk"], "track": v.get("track", False),
+                  "aliases": list(v.get("aliases", []))}, **({"use": v["use"]} if v.get("use") in self.USES else {}))
+            for n, v in self.items.items()]}
 
     def merge_defaults(self, data):
         """Varsayılan listeyi kişisel listeye katar. Dönüş: (eklenen, güncellenen).
@@ -188,8 +212,9 @@ class ItemDB(object):
             al = [a for a in it.get("aliases", []) if isinstance(a, str) and a]
             cur = known.get(name.lower())
             if cur is None:
-                self.set(name, it.get("price", 0), it.get("valuable", False), al, junk=it.get("junk", False),
-                         track=it.get("track", False), user=False)
+                nm = self.set(name, it.get("price", 0), it.get("valuable", False), al, junk=it.get("junk", False),
+                              track=it.get("track", False), user=False)
+                self.set_use(nm, it.get("use"))
                 known[name.lower()] = name
                 added += 1
                 continue
@@ -290,6 +315,8 @@ def session_from_snapshot(s, spot, report_base):
         "start": s["started"], "end": s["ended"] or time.time(), "duration": dur,
         "main": s["main"], "coins": s["coins"], "gold_net": s.get("gold_net"),
         "mobs": int(s.get("mobs", 0) or 0),
+        "cost_tl": round(float((s.get("cost") or {}).get("tl") or 0), 2), "cost_coin": (s.get("cost") or {}).get("coin"),
+        "hammers": int(s.get("hammers", 0) or 0),
         "value_total": s["value_total"], "value_main": s["value"].get(s["main"], s["coins"]),
         "items": {n: dict(c) for n, c in s["items"].items()},
         "counts": dict(counts), "report": report_base or "",

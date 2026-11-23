@@ -1,5 +1,48 @@
-KO TAKIP v4.9 - kullanim
-========================
+KO TAKIP v4.10 - kullanim
+=========================
+
+4.10 YENILIKLER
+- DUZELTME - MESAJ KUTUSU GENISLETILINCE DROPLAR YANLIS KISIYE YAZILIYORDU: oyundaki mesaj kutusu genisletilince
+  okuma bolgesi eski genislikte kaliyor, her satirin basi (6-8 harf) kesiliyordu. Sonuc: 'SilentArcher got Raptor'
+  satiri 'wcher got Raptor' diye okunuyor (drop sahte bir kisiye yaziliyor), 'Picked up ... Coins' satirlari hic
+  taninmadigi icin coin ve mob sayimi duruyordu. Artik:
+    * Takip surerken mesaj kutusunun sol kenari izlenir; satir baslari kesiliyorsa (ya da kutu daraldiysa) bolge
+      ~25 sn icinde kendiliginden duzeltilir ('Yeni konumda bulundu, bolge guncellendi: mesaj kutusu').
+    * Kurulum -> 'Otomatik bul' kutunun gercek genisligini olcer (onceden sabit genislik varsayiyordu).
+    * Basi kesik okunan ad ('herif', 'toss', 'wcher') tek bir parti uyesinin adinin sonuna uyuyorsa o uyeye yazilir.
+- DUZELTME - BENZER ADLAR: parti panelinde adi bilinmeyen bir uye varken ('Uye 6'), listede olmayan duzgun bir ad
+  (NaughtyHunter) artik benzer adli uyeye (NaughtyThief) baglanmaz; ayri kisi olur. Yine de yeni uyeleri
+  Ayarlar -> Karakter ve parti -> 'Parti uyeleri'ne eklemek en saglamidir.
+- MASRAF VE NET KAZANC (Ayarlar -> Masraf): Canli sayfasinda 'Masraf' karosu; tiklayinca dokum ve net kazanc.
+    * Genie: sureden hesaplanir (1 paket = 149 Cash = 20 saat; 1 Cash = 0,5875 TL -> ~4,38 TL/saat).
+    * Magic Hammer: mesaj kutusundaki 'Using Magic Hammer' satirlarindan sayilir (99 Cash = 30 adet -> ~1,94 TL/adet).
+    * Iksirler: 'Using <iksir>' satirlarindan sayilir. Bir iksirin sayilmasi icin Esyalar'da o esyayi ac (yoksa
+      'Yeni esya' ile adini oyundaki gibi ekle), birim fiyatini yaz ve 'Kullanim: Can potu / Mana potu' sec.
+    * Cash fiyatlari ve paket buyuklukleri ayarlardan degisir. GB fiyati biliniyorsa hepsi tek toplamda birlesir.
+  Masraf raporda, Gecmis'te (Masraf sutunu), Telegram /durum yanitinda ve istenirse mini pencerede de gorunur.
+  Not: masraf takibi acikken mesaj kutusundaki mavi olmayan satirlar da okunur (envanter takibi aciksa zaten okunuyordu).
+- GB FIYATI ELLE: API fiyat veremezse (site istegi guvenlik dogrulamasina takiyorsa) TL hesaplari elle girdigin
+  fiyatla yapilir. Canli -> TL karosu -> 'GB fiyati elle' ya da Ayarlar -> Fiyatlar. API'den 12 saatten yeni bir
+  fiyat varsa o kullanilir; yoksa elle girilen. Uygulama dogrulamayi asmaya calismaz.
+- PIYASA KUYRUGU: 'Simdi guncelle' istekleri siraya alir; dakikada en cok 10 istek gider (onceden ~24).
+- MINI PENCERE SATIRLARI SECILEBILIR: Ayarlar -> Pencereler -> 'Gosterilecek satirlar': sure, kazanc, TL, saatlik,
+  saatlik TL, coin, mob, masraf, net kazanc, hedef, envanter, parti, can, son drop.
+- AYARLAR SAYFASI DERLENDI: solda bolum listesi, sagda yalnizca secili bolum (Karakter ve parti, Uyarilar, Envanter,
+  Masraf, Fiyatlar, Telegram, Telefon aramasi, Pencereler, Zamanlayici, Guncelleme, Sistem). Arama butun
+  bolumlerde arar. Az kullanilan okuma ayarlari Sistem -> 'Okuma (gelismis)' altinda.
+- TELEGRAM MENUSU: komutlari ezberlemek gerekmez.
+    * Telegram'da yazi kutusunun yanindaki Menu (/) dugmesi butun komutlari aciklamalariyla listeler.
+    * /menu dugmeli bir menu gonderir: Durum, Goruntu, Degerli droplar, Rapor, Baslat / Duraklat / Durdur.
+      'Durdur' once onay ister. Yeni komut: /degerli (bu oturumun degerli droplari).
+    * Uyari ve degerli drop bildirimlerinin altinda hazir dugmeler: Goruntu, Durum, Gordum (uyariyi onaylar).
+  Ayarlar -> Telegram -> 'Menuyu Telegram'a gonder'.
+- TELEFON ARAMASI (istege bagli, varsayilan KAPALI; Ayarlar -> Telefon aramasi): secili kritik uyarilarda (olum,
+  DC, oyun kapandi/dondu ...) telefon, gelen Telegram aramasi gibi calar ve uyari Turkce okunur.
+  Telegram botlari arama yapamadigi icin CallMeBot adli ucretsiz ucuncu taraf servis kullanilir: bir kez
+  Telegram'da @CallMeBot_txtbot'a /start yaz, kullanici adini (@ad) ayara gir, 'Deneme aramasi yap'.
+  Servise yalnizca kullanici adin ve okunacak uyari metni gider. Aramalar arasinda en az 2 dakika beklenir.
+  iPhone'da telefon calar ama servisin bilinen bir sorunu yuzunden ses okunmayabilir.
+
 
 4.9 YENILIKLER
 - YENI TASARIM (butun sayfalar): her sayfa ayni duzende. En ustte gosterge karolari (kucuk etiket, buyuk sayi, altinda

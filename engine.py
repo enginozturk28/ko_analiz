@@ -82,8 +82,10 @@ class Engine(object):
         self._ui_errors = set()
         self._tick_logged = False
         self.tg = tgmod.Telegram(self.cfg, status_fn=self._tg_status, shot_fn=self._tg_shot,
-                                 log_fn=lambda t: self._tg_error(t), action_fn=self._tg_action)
+                                 log_fn=lambda t: self._tg_error(t), action_fn=self._tg_action,
+                                 state_fn=lambda: (self.worker is not None, bool(self.worker and self.worker.tracker.paused)))
         self._goal_hit = False
+        self.call = {"t": 0.0, "label": "", "tone": "muted"}       # telefon araması (CallMeBot): son arama zamanı / durumu
         self._ov = {}                    # mini pencere için oyun penceresinin konumu (kısa süreli önbellek)
         self.overlay = overlay.Overlay(self.overlay_rows, self.cfg, self._overlay_area, log_fn=diag)
         self._setup_tray()
@@ -324,6 +326,8 @@ class Engine(object):
                     if level in ("alarm", "valuable"):
                         self._raise_alarm(text, level)
                         self.tg.notify(text, level, photo_fn=lambda t=text: self._shot_path_for(t))
+                        if level == "alarm":
+                            self._maybe_call(kind, text)
                     elif level == "notice":
                         self.tg.notify(text, "notice")
 
@@ -477,8 +481,12 @@ class Engine(object):
                 "events": [e for e in self.events if e["id"] > ev],
                 "tg": dict(self.tg_state), "setup_busy": self.setup["busy"],
                 "market": {"label": self.mkt["label"], "tone": self.mkt["tone"], "busy": self.mkt["busy"]},
+                "call": dict(self.call),
                 "gb": {"label": self.gb["label"], "tone": self.gb["tone"], "busy": self.gb["busy"],
-                       "on": bool(self.cfg.get("gb_enabled")), "buy": self.gb["buy"], "sell": self.gb["sell"],
+                       "on": bool(self.cfg.get("gb_enabled") or core.gb_price(self.cfg)[0]),
+                       "buy": core.gb_price(self.cfg)[0], "src": core.gb_price(self.cfg)[1], "api": self.gb["buy"],
+                       "manual": str(self.cfg.get("gb_manual") or ""), "api_on": bool(self.cfg.get("gb_enabled")),
+                       "sell": self.gb["sell"],
                        "server": self.cfg.get("gb_server") or "", "servers": self.gb["servers"],
                        "server_code": (self._gb_hit(self.cfg.get("gb_server")) or {}).get("code", ""),
                        "server_name": (self._gb_hit(self.cfg.get("gb_server")) or {}).get("name", ""),
@@ -507,6 +515,7 @@ class Engine(object):
                     "hourly": s.get("hourly_split"), "bench": self.bench(s), "drops30": s.get("drops_30", 0),
                     "est_on": bool(s.get("coin_est")), "mobs": core.mob_stats(s),
                     "started": s["started"], "ended": s.get("ended"), "now": time.time(), "trend": s.get("trend"),
+                    "cost": s.get("cost") or {"on": False},
                 }
                 if iv != s["version"]:
                     out["items"] = self._items(s)
@@ -552,7 +561,7 @@ class Engine(object):
     def items_list(self):
         with self.lock:
             return [dict(name=n, kind=self.itemdb.kind(n), price=v["price"], aliases=v.get("aliases", []),
-                         m=v.get("m"), mx=bool(v.get("mx")))
+                         m=v.get("m"), mx=bool(v.get("mx")), use=v.get("use") or "")
                     for n, v in sorted(self.itemdb.items.items(), key=lambda x: x[0].lower())]
 
     # ================================================================== piyasa fiyatları
@@ -748,17 +757,44 @@ class Engine(object):
             if not s:
                 return rows + [("", "KO Takip · takip kapalı", "mut")]
             r = core.rates(s)["party" if self.cfg.get("scope") == "party" else "me"]
-            rows.append(("süre", core._hms(s["active_sec"]) + ("  duraklatıldı" if s["paused"] else ""),
-                         "amber" if s["paused"] else "fg"))
-            rows.append(("kazanç", core.fmt_short(r["total"]), "gold"))
-            coin, buy = int(self.cfg.get("gb_coin") or 0), self.gb.get("buy")
-            if self.cfg.get("gb_enabled") and coin and buy:
-                rows.append(("TL", "≈ %s ₺" % core.fmt_tl(round(r["total"] / float(coin) * buy, 2 if r["total"] / float(coin) * buy < 100 else 0)),
-                             "cyan"))
-            if r["total_h"]:
-                rows.append(("saatte", "~" + core.fmt_short(r["total_h"]), "green"))
-            mb = core.mob_stats(s)
-            rows.append(("mob", core.fmt_int(mb["n"]) + (" · %s/sa" % core.fmt_int(round(mb["per_h"])) if mb["per_h"] else ""), "fg"))
+            per_gb, buy = int(self.cfg.get("gb_coin") or 0), core.gb_price(self.cfg)[0]
+            tl = (lambda c: core.fmt_tl(round(c / float(per_gb) * buy, 2 if abs(c / float(per_gb) * buy) < 100 else 0))) if per_gb and buy else None
+            co, mb, inv, me, st = s.get("cost") or {}, core.mob_stats(s), s.get("inv") or {}, s.get("me") or {}, s["state"]
+            want = [f.strip() for f in str(self.cfg.get("overlay_fields") or "").split(",")]
+            for f in core.OVERLAY_FIELDS:
+                if f not in want:
+                    continue
+                if f == "sure":
+                    rows.append(("süre", core._hms(s["active_sec"]) + ("  duraklatıldı" if s["paused"] else ""),
+                                 "amber" if s["paused"] else "fg"))
+                elif f == "kazanc":
+                    rows.append(("kazanç", core.fmt_short(r["total"]), "gold"))
+                elif f == "tl" and tl:
+                    rows.append(("TL", "≈ %s ₺" % tl(r["total"]), "cyan"))
+                elif f == "saatte" and r["total_h"]:
+                    rows.append(("saatte", "~" + core.fmt_short(r["total_h"]), "green"))
+                elif f == "saatte_tl" and tl and r["total_h"]:
+                    rows.append(("TL/sa", "≈ %s ₺" % tl(r["total_h"]), "cyan"))
+                elif f == "coin":
+                    rows.append(("coin", core.fmt_short(r["coin"]), "fg"))
+                elif f == "mob":
+                    rows.append(("mob", core.fmt_int(mb["n"]) + (" · %s/sa" % core.fmt_int(round(mb["per_h"])) if mb["per_h"] else ""), "fg"))
+                elif f == "masraf" and co.get("on"):
+                    rows.append(("masraf", "≈ %s ₺" % core.fmt_tl(round(co["tl"], 2)), "amber"))
+                elif f == "net" and co.get("on") and co.get("coin") is not None:
+                    rows.append(("net", core.fmt_short(r["total"] - co["coin"]) + (" · ≈ %s ₺" % tl(r["total"] - co["coin"]) if tl else ""), "green"))
+                elif f == "hedef" and int(self.cfg.get("goal") or 0) > 0:
+                    g = int(self.cfg["goal"])
+                    rows.append(("hedef", "%%%d · %s" % (min(100, r["total"] * 100 // g), core.fmt_short(g)), "gold" if r["total"] < g else "green"))
+                elif f == "envanter" and inv.get("seen") and inv.get("visible"):
+                    rows.append(("envanter", "%d/%d" % (inv["used"], inv["total"]), "red" if st.get("inv") else "fg"))
+                elif f == "parti" and not s.get("solo") and s.get("party_now") is not None:
+                    rows.append(("parti", "%d%s" % (s["party_now"], "/%d" % s["ref"] if s.get("ref") else ""), "red" if st.get("party_low") else "fg"))
+                elif f == "can" and me.get("seen") and me.get("hp") is not None:
+                    rows.append(("can", "%%%d" % me["hp"], "red" if st.get("dead") or st.get("selfhp") else "fg"))
+                elif f == "son" and s.get("drops"):
+                    d = s["drops"][-1]
+                    rows.append(("son", ("%s → %s" % (d[1], d[2]))[:34], "mut"))
             return rows
 
     def _overlay_area(self):
@@ -803,7 +839,45 @@ class Engine(object):
             self.save_cfg()
             return self.cfg["feed_filter"]
 
-    def item_save(self, name, price, kind, old=None, alias_of=None, alias=None, mx=None):
+    def set_gb_manual(self, v):
+        """Elle GB fiyatı (TL): API fiyat veremediğinde (ör. site doğrulamaya takılıyorsa) TL hesapları bununla yapılır."""
+        with self.lock:
+            s = str(v or "").strip()
+            p = core.parse_dec(s, -1.0) if s else 0.0
+            if p < 0 or p >= 1e7:
+                raise ValueError("Fiyatı sayı olarak yaz (ör. 380 ya da 380,50); boş = elle fiyat yok.")
+            self.cfg["gb_manual"] = core.fmt_tl(round(p, 2)) if p else ""
+            self.save_cfg()
+            self.event("GB fiyatı (elle): %s" % (self.cfg["gb_manual"] + " TL" if p else "kaldırıldı"))
+            return self.cfg["gb_manual"]
+
+    # ================================================================== telefon araması (CallMeBot)
+    def _maybe_call(self, kind, text):
+        """Seçili kritik uyarılarda Telegram üzerinden sesli arama başlatır (en sık 2 dakikada bir)."""
+        if not (self.cfg.get("call_enabled") and (self.cfg.get("call_user") or "").strip()):
+            return
+        if kind not in [k.strip() for k in str(self.cfg.get("call_events") or "").split(",")]:
+            return
+        if time.time() - self.call["t"] < 120:
+            return
+        self.call_now("KO Takip uyarısı. " + text)
+
+    def call_now(self, text, test=False):
+        user = (self.cfg.get("call_user") or "").strip()
+        if not user:
+            raise ValueError("Önce Telegram kullanıcı adını (@ad) ya da numaranı (+90...) yaz ve ayarları kaydet.")
+        self.call.update(t=time.time(), label="Aranıyor… (%s)" % datetime.datetime.now().strftime("%H:%M:%S"), tone="amber")
+        lang, rpt = str(self.cfg.get("call_lang") or "tr-TR-Standard-A"), int(self.cfg.get("call_repeat") or 2)
+
+        def job():
+            ok, msg = tgmod.voice_call(user, text, lang, rpt)
+            self.call.update(tone="good" if ok else "warn", label="%s (%s): %s" % (
+                "Arama isteği gönderildi" if ok else "Arama başlatılamadı", datetime.datetime.now().strftime("%H:%M:%S"), msg))
+            if not ok or test:
+                self.event("Telefon araması: %s" % self.call["label"], "info" if ok else "warn")
+        threading.Thread(target=job, daemon=True).start()
+
+    def item_save(self, name, price, kind, old=None, alias_of=None, alias=None, mx=None, use=None):
         """Eşya ekle/düzenle. alias_of verilirse 'alias' yazımı o eşyaya bağlanır (yanlış okunmuş ad).
         mx: True ise bu eşyanın fiyatı piyasadan güncellenmez (elle girilen fiyat kalır)."""
         with self.lock:
@@ -830,6 +904,8 @@ class Engine(object):
                     self.itemdb.items[name]["mx"] = 1
                 else:
                     self.itemdb.items[name].pop("mx", None)
+            if use is not None:
+                self.itemdb.set_use(name, use)           # "hp" / "mp" = can / mana potu (masraf); başka değer = yok
             self._items_changed()
             return name
 
@@ -870,6 +946,7 @@ class Engine(object):
                             "rate": int(val * 3600.0 / dur), "coin_rate": int(s.get("coins", 0) * 3600.0 / dur),
                             "gold_net": s.get("gold_net"), "people": len(s.get("items") or {}),
                             "mobs": s.get("mobs") or 0, "mob_rate": int((s.get("mobs") or 0) * 3600.0 / dur),
+                            "cost_tl": s.get("cost_tl") or 0,
                             "dead": c.get("dead", 0), "dc": c.get("dc", 0), "valuable": c.get("degerli", 0),
                             "has_report": bool(s.get("report") and os.path.exists(s["report"] + ".html"))})
             spots = [{"spot": k, "n": a["n"], "sec": a["sec"], "rate": int(a["value"] * 3600.0 / max(1, a["sec"])),
@@ -1103,6 +1180,16 @@ class Engine(object):
         mb = core.mob_stats(s)
         if mb["n"]:
             L.append("Kesilen mob: %s%s" % (core.fmt_int(mb["n"]), " (saatte ~%s)" % core.fmt_int(round(mb["per_h"])) if mb["per_h"] else ""))
+        gbp, _src = core.gb_price(self.cfg)
+        per_gb = int(self.cfg.get("gb_coin") or 0)
+        co = s.get("cost") or {}
+        if gbp and per_gb:
+            L.append("TL karşılığı: ≈ %s ₺" % core.fmt_tl(round(r["me"]["total"] / float(per_gb) * gbp, 2)))
+        if co.get("on") and co.get("rows"):
+            net = ""
+            if co.get("coin") is not None and gbp and per_gb:
+                net = " · net ≈ %s ₺" % core.fmt_tl(round((r["me"]["total"] - co["coin"]) / float(per_gb) * gbp, 2))
+            L.append("Masraf: ≈ %s ₺%s" % (core.fmt_tl(round(co["tl"], 2)), net))
         L.append("Kazancın: %s" % core.fmt_coin(r["me"]["total"]))
         if r["me"]["total_h"]:
             L.append("Saatlik: ~%s (sadece coin ~%s)" % (core.fmt_coin(r["me"]["total_h"]), core.fmt_coin(r["me"]["coin_h"])))
@@ -1131,6 +1218,22 @@ class Engine(object):
         if act == "rapor":
             tr = self._tr()
             return core.build_report(tr)[:3500] if tr else "Takip çalışmıyor."
+        if act == "degerli":                             # bu oturumun değerli dropları
+            tr = self._tr()
+            s = tr.snapshot() if tr else self.last_snap
+            if not s:
+                return "Takip çalışmıyor."
+            dv = s.get("drops_valuable") or []
+            if not dv:
+                return "Bu oturumda henüz değerli drop yok."
+            tot = sum(s["prices"].get(l, 0) for _t, _w, l in dv)
+            return "💎 Değerli droplar (%d adet · %s)\n" % (len(dv), core.fmt_coin(tot)) + "\n".join(
+                "%s  %s → %s%s" % (datetime.datetime.fromtimestamp(t).strftime("%H:%M"), w, l,
+                                   "  (%s)" % core.fmt_coin(s["prices"][l]) if s["prices"].get(l) else "")
+                for t, w, l in dv[-25:])
+        if act == "sustur":                              # 'Gördüm' düğmesi: süren uyarıyı onayla (ses kesilir)
+            self.ack()
+            return "Tamam, uyarı onaylandı."
         if act == "guncelle":
             if not updater.can_self_update():
                 return "Güncelleme yalnızca KO_Takip.exe ile çalışırken yapılabilir."
@@ -1163,7 +1266,7 @@ class Engine(object):
                 self.cfg.update(tg_token=token, tg_chat=chat, tg_enabled=True)
                 self.save_cfg()
             self.tg_state.update(label="✓ Bağlandı: %s (sohbet %s). Test mesajı gönderildi." % (who, chat), tone="good")
-            self.tg.send_text("✅ KO Takip bağlandı. Uyarılar buraya gelecek.\n\n" + tgmod.HELP)
+            self.tg.send_menu("✅ KO Takip bağlandı. Uyarılar buraya gelecek.\n\n" + tgmod.HELP)
         threading.Thread(target=job, daemon=True).start()
 
     def tg_test(self):

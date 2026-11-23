@@ -24,7 +24,7 @@ GB fiyatı (TL) ayrı ve resmî bir servisten gelir: EnUcuzGB Fiyat Geçmişi AP
 import re, json, time, urllib.request, urllib.parse, urllib.error
 
 DEFAULT_URL = "https://www.enucuzgb.com/api/market/ares"
-GAP = 2.5                  # iki istek arası bekleme (sn)
+GAP = 6.5                  # iki istek arası bekleme (sn): kuyruk dakikada en çok ~9 istek yollar (sınır: 10)
 GB_URL = "https://www.enucuzgb.com/api/v1/prices/current"
 TOP_SELLERS = 5
 

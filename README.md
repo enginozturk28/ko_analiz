@@ -9,6 +9,7 @@ oyuna dokunmaz, oyun belleğini okumaz.
 - Ölüm, bağlantı kopması, oyun donması, parti, envanter, Genie ve can uyarıları (ses, şerit, Telegram)
 - Bölgelerin otomatik bulunması; oyunun üstünde saydam mini pencere (kritik sayılar) ve üstte duran küçük pencere
 - Oturum hedefi, kazanç eğilimi çizgisi, değerli dropların zaman çizgisi
+- Masraf ve net kazanç (Genie, Magic Hammer, iksirler); Telegram'da düğmeli menü; isteğe bağlı telefon araması
 - Eşya türleri: normal, değerli, kazanç dışı (sayılır ama kazanca katılmaz), değersiz
 - Oturum raporları, geçmiş, spot karşılaştırması
 - Uygulama içinden güncelleme; fiyat listesi güncellemeyle birlikte gelir

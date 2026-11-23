@@ -309,7 +309,7 @@ PAGES.canli = {
       '<p class="mut" style="margin:8px 0 16px">İlk kullanımda Kurulum sayfasında “Otomatik bul” ile bölgeleri buldur, sonra başlat. Oyun açık olmalı; önüne pencere gelebilir ama oyunu simge durumuna küçültme.</p>' +
       '<button class="btn big green" data-act="start">Takibi başlat</button> <a class="btn big ghost" href="#/kurulum">Kurulum</a></div></div>' +
       '<div id="lv-main" hidden><div class="tbar"><span class="stat" id="lv-live"></span><span id="lv-btns" style="display:flex;flex-wrap:wrap;gap:8px"></span><div class="grow"></div><span id="lv-scope"></span></div>' +
-      '<div class="tiles">' + tw('lv-k1') + tw('lv-k2') + tw('lv-k3') + tw('lv-k4') + tw('lv-k5') + '</div>' +
+      '<div class="tiles">' + tw('lv-k1') + tw('lv-k2') + tw('lv-k3') + tw('lv-k4') + tw('lv-k5') + tw('lv-k6') + '</div>' +
       '<div class="pills" id="lv-meta"></div><div class="card" id="lv-goal" style="margin-bottom:12px;padding:11px 16px"></div>' +
       '<div class="g2"><div class="card flush"><div id="lv-fhead"></div><div id="lv-fsum"></div><div id="lv-fcols"></div><div class="feed" id="lv-feed" style="overflow:auto;max-height:440px"></div><div id="lv-fempty"></div></div>' +
       '<div class="col"><div class="card" id="lv-val"></div><div class="card" id="lv-trend"></div></div></div>' +
@@ -333,11 +333,18 @@ PAGES.canli = {
     put($('#lv-k1'), tile('Süre', hms(s.clock), 'başlangıç ' + hm));
     put($('#lv-k2'), tile(mine() ? 'Tahmini kazancın' : 'Partinin kazancı', fCoin(r.total), 'coin ' + fCoin(r.coin) + ' · drop ' + fCoin(r.items), 'main', ' title="' + fInt(r.total) + ' coin"'));
     put($('#lv-k3'), g.on ? '<button type="button" class="tile" data-act="gbdlg" title="GB fiyatı ve sunucu seçimi (EnUcuzGB)"><div class="k">TL karşılığı</div><div class="v">' + (tlOn && r.total > 0 ? '≈ ' + fTL(tlOf(r.total)) + ' ₺' : '—') + '</div><div class="s">' +
-      (g.buy ? 'GB ' + fPrice(g.buy) + ' ₺' : '<span class="warn">fiyat yok</span>') + ' · ' + esc(g.server_name || g.server || 'sunucu seç') + ' ▾</div></button>'
+      (g.buy ? 'GB ' + fPrice(g.buy) + ' ₺' + (g.src === 'elle' ? ' (elle)' : '') : '<span class="warn">fiyat yok</span>') + ' · ' + esc(g.server_name || g.server || 'sunucu seç') + ' ▾</div></button>'
       : tile('Coin', fCoin(r.coin), r.coin_h ? 'saatte ~' + fCoin(r.coin_h) : (!mine() && x.est_on ? 'diğerleri tahmini' : 'yerden toplanan')));
     put($('#lv-k4'), tile('Saatte', r.total_h ? '~' + fCoin(r.total_h) : '—', r.total_h ? 'sadece coin ~' + fCoin(r.coin_h) + (tlOn ? ' · ≈ ' + fTL(tlOf(r.total_h)) + ' ₺' : '') : 'ilk 2 dakikadan sonra'));
     const mb = x.mobs || { n: 0, per_h: 0, coin_per: 0 };
     put($('#lv-k5'), tile('Kesilen mob', fInt(mb.n), (mb.per_h ? fInt(mb.per_h) + '/sa' : '') + (mb.coin_per ? (mb.per_h ? ' · ' : '') + 'mob başı ' + fInt(mb.coin_per) : '') || 'coin satırlarından sayılır', '', ' title="Her mobun kutusundan bir coin satırı düşer; mob sayısı bu satırlardan sayılır."'));
+    const co = x.cost || {}, k6 = $('#lv-k6');                // masraf (Genie, Magic Hammer, iksirler) ve net kazanç
+    k6.style.display = co.on ? '' : 'none';
+    if (co.on) {
+      const net = co.coin != null ? r.total - co.coin : null;
+      put(k6, '<button type="button" class="tile" data-act="costdlg" title="Masraf dökümü ve net kazanç"><div class="k">Masraf</div><div class="v">≈ ' + fTL(co.tl) + ' ₺' + (co.partial ? '<small> + iksir</small>' : '') + '</div><div class="s">' +
+        (net != null && tlOn ? 'net ≈ <b class="' + (net >= 0 ? 'good' : 'bad') + '" style="font-weight:600">' + (net < 0 ? '−' : '') + fTL(Math.abs(tlOf(net))) + ' ₺</b>' : co.rows.map(q => q.label).join(' · ')) + ' ▾</div></button>');
+    }
     // ---- ek bilgiler
     let h = '';
     if (mine() && x.gold_net != null) h += '<span class="pill"><span class="mut">Altın net</span><b class="' + (x.gold_net >= 0 ? 'good' : 'bad') + '">' + (x.gold_net >= 0 ? '+' : '−') + fCoin(Math.abs(x.gold_net)) + '</b></span>';
@@ -425,6 +432,28 @@ PAGES.canli = {
   }
 };
 
+// Masraf dökümü ve net kazanç (Canlı sayfasındaki Masraf karosu)
+function costDialog() {
+  modal('<h2>Masraf ve net kazanç</h2><div id="co-body"></div><div style="display:flex;flex-wrap:wrap;gap:8px;margin-top:16px"><button class="btn gold" data-act="close">Tamam</button><div class="grow"></div><button class="btn ghost" data-act="goto" data-v="ayarlar">Masraf ayarları</button></div>', true);
+  MODAL_UPD = () => {
+    const el = $('#co-body'), x = S.s, co = x && x.cost;
+    if (!el) return;
+    if (!co || !co.on) return put(el, '<p class="mut">Masraf hesabı kapalı (Ayarlar → Masraf).</p>');
+    const r = x.rates[mine() ? 'me' : 'party'], tlOn = tlOf(1) != null;
+    let h = '<table class="t"><thead><tr><th>Kalem</th><th class="r">Miktar</th><th class="r">Birim</th><th class="r">Coin</th><th class="r">TL</th></tr></thead><tbody>';
+    for (const q of co.rows) h += '<tr><td>' + q.label + (q.items ? '<div class="mut" style="font-size:12px">' + Object.entries(q.items).map(([n, c]) => esc(n) + ' ×' + c).join(', ') + '</div>' : '') + '</td><td class="r num">' + (q.k === 'genie' ? hms(q.n) : fInt(q.n) + ' adet') +
+      '</td><td class="r num mut">' + (q.unit != null ? fTL(q.unit) + ' ₺' + (q.k === 'genie' ? '/sa' : '') : '') + '</td><td class="r num mut">' + (q.coin != null ? fCoin(q.coin) : '') + '</td><td class="r num">' + (q.tl != null ? fTL(q.tl) + ' ₺' : '—') + '</td></tr>';
+    h += '<tr class="who"><td>Toplam masraf</td><td></td><td></td><td class="r num">' + (co.coin != null ? fCoin(co.coin) : '') + '</td><td class="r num">≈ ' + fTL(co.tl) + ' ₺' + (co.partial ? ' + iksir' : '') + '</td></tr>';
+    h += '<tr><td>' + (mine() ? 'Tahmini kazancın' : 'Partinin kazancı') + '</td><td></td><td></td><td class="r num">' + fCoin(r.total) + '</td><td class="r num">' + (tlOn ? '≈ ' + fTL(tlOf(r.total)) + ' ₺' : '—') + '</td></tr>';
+    if (co.coin != null) { const net = r.total - co.coin; h += '<tr class="who"><td>Net kazanç</td><td></td><td></td><td class="r num ' + (net >= 0 ? 'good' : 'bad') + '">' + (net < 0 ? '−' : '') + fCoin(Math.abs(net)) + '</td><td class="r num ' + (net >= 0 ? 'good' : 'bad') + '">' + (tlOn ? (net < 0 ? '−' : '') + '≈ ' + fTL(Math.abs(tlOf(net))) + ' ₺' : '—') + '</td></tr>'; }
+    h += '</tbody></table><p class="mut" style="font-size:12.5px;margin:12px 0 0">Genie masrafı takip süresinden hesaplanır. Magic Hammer ve iksirler mesaj kutusundaki “Using …” satırlarından sayılır. Bir iksirin sayılması için Eşyalar’da o eşyaya fiyat ver ve <b>Kullanım</b>: “Can potu / Mana potu” seç.' +
+      (mine() ? '' : ' Parti görünümünde yalnızca senin masrafın düşülür.') + (tlOn ? '' : ' <span class="warn">GB fiyatı olmadığı için coin ↔ TL çevrilemiyor; TL karosundan elle fiyat girebilirsin.</span>') + '</p>';
+    put(el, h);
+  };
+  delete html['co-body'];
+  MODAL_UPD();
+}
+
 // Oturum hedefi (Canlı sayfasındaki hedef kartı)
 function goalDialog() {
   const cur = S.goal || 0;
@@ -443,9 +472,14 @@ function goalDialog() {
 function gbDialog() {
   modal('<h2>GB fiyatı · sunucu</h2><div id="gb-st" style="font-size:13px;margin-bottom:12px"></div><div id="gb-list"></div>' +
     '<label class="lbl" for="gb-code" style="display:block;margin-top:14px">Listede yoksa: sunucu adı ya da kodu</label><div style="display:flex;gap:8px;margin-top:4px"><input class="in" id="gb-code" style="flex:1" placeholder="örn. CARNAC"><button class="btn" id="gb-set">Seç</button></div>' +
+    '<label class="lbl" for="gb-man" style="display:block;margin-top:14px">GB fiyatı elle (TL) — API fiyat veremediğinde bu kullanılır</label><div style="display:flex;gap:8px;margin-top:4px"><input class="in" id="gb-man" style="flex:1" placeholder="örn. 380 (boş = yok)" inputmode="decimal"><button class="btn" id="gb-manset">Kaydet</button></div>' +
     '<p class="mut" style="font-size:12px;margin:10px 0 0">TL karşılığı, sitelerin GB <b>alış</b> fiyatlarının en yükseğiyle hesaplanır (GB’yi satsan eline geçecek en iyi fiyat). Anahtar, aralık ve “1 GB kaç coin” Ayarlar → GB fiyatı bölümünde.</p>' +
     '<div style="display:flex;flex-wrap:wrap;gap:8px;margin-top:16px"><button class="btn gold" id="gb-now">Şimdi çek</button><button class="btn ghost" data-act="close">Kapat</button><div class="grow"></div><button class="btn ghost" data-act="goto" data-v="ayarlar">Ayarlar</button></div>');
   $('#gb-code').value = S.gb.server || '';
+  $('#gb-man').value = S.gb.manual || '';
+  const setMan = async () => { const r = await act('gb_manual', { v: $('#gb-man').value.trim() }); if (r) toast(r.manual ? 'Elle GB fiyatı: ' + r.manual + ' ₺' : 'Elle fiyat kaldırıldı'); };
+  $('#gb-manset').onclick = setMan;
+  $('#gb-man').onkeydown = e => { if (e.key === 'Enter') setMan(); };
   const setSrv = async v => { const r = await act('gb_server', { server: v }); if (r) toast(r.server ? 'Sunucu seçildi: ' + r.server : 'Sunucu seçimi kaldırıldı'); };
   $('#gb-set').onclick = () => setSrv($('#gb-code').value.trim());
   $('#gb-code').onkeydown = e => { if (e.key === 'Enter') setSrv($('#gb-code').value.trim()); };
@@ -455,8 +489,9 @@ function gbDialog() {
   MODAL_UPD = () => {
     const g = S.gb, stEl = $('#gb-st'), ls = $('#gb-list');
     if (!stEl) return;
-    const st = !g.key ? ['Önce Ayarlar → GB fiyatı bölümünden API anahtarını gir.', 'amber'] : [(g.busy ? 'Soruluyor… ' : '') + (g.label || ''), g.tone];
-    put(stEl, '<span style="color:' + (tone[st[1]] || tone.muted) + '">' + esc(st[0]) + '</span>');
+    const st = !g.key ? ['API anahtarı girilmemiş (Ayarlar → Fiyatlar). İstersen yalnızca elle fiyatla da çalışır.', 'amber'] : [(g.busy ? 'Soruluyor… ' : '') + (g.label || ''), g.tone];
+    put(stEl, '<span style="color:' + (tone[st[1]] || tone.muted) + '">' + esc(st[0]) + '</span>' +
+      (g.buy ? '<div class="mut" style="margin-top:6px">Kullanılan fiyat: <b style="color:var(--fg)">' + fPrice(g.buy) + ' ₺</b> (' + (g.src === 'elle' ? 'elle girilen' : 'API’den') + ')</div>' : ''));
     const sv = g.servers || [];
     put(ls, sv.length ? '<div class="srvhd"><span class="nm">Sunucu</span><span>Alış</span><span>Satış</span></div><div class="srvs">' + sv.map(o =>
       '<div class="srv' + (o.code === g.server_code ? ' on' : '') + '" role="button" tabindex="0" data-srv="' + esc(o.code) + '"><span class="nm">' + esc(o.name || o.code) + (o.name ? ' <span class="mut">' + esc(o.code) + '</span>' : '') + '</span><span class="num">' + (o.buy ? fPrice(o.buy) + ' ₺' : '—') + '</span><span class="num mut">' + (o.sell ? fPrice(o.sell) + ' ₺' : '—') + '</span></div>').join('') + '</div>'
@@ -533,17 +568,19 @@ function itemDialog(label, fromUnknown) {
       '<label class="lbl" for="i-name">Ad</label><input class="in" id="i-name" style="width:100%;margin:4px 0 10px" value="' + esc(label) + '">' +
       '<label class="lbl" for="i-price">Birim fiyat</label><input class="in" id="i-price" style="width:100%;margin:4px 0 2px" placeholder="50000 · 50k · 1.5m" value="' + (it && it.price ? it.price : '') + '">' +
       '<div class="lbl" style="margin-top:10px">Tür</div><div class="seg gold" id="i-kind" style="margin-top:4px">' + ['normal', 'valuable', 'track', 'junk'].map(k => '<button type="button" data-k="' + k + '" class="' + (k === kind ? 'on' : '') + '">' + KIND[k] + '</button>').join('') + '</div>' +
+      '<div class="lbl" style="margin-top:10px">Kullanım (masraf)</div><div class="seg" id="i-use" style="margin-top:4px">' + [['', 'Yok'], ['hp', 'Can potu'], ['mp', 'Mana potu']].map(([u, t]) => '<button type="button" data-k="' + u + '" class="' + (u === (it && it.use || '') ? 'on' : '') + '">' + t + '</button>').join('') + '</div>' +
       '<label style="display:flex;align-items:center;gap:8px;margin-top:12px;font-size:13px"><input type="checkbox" id="i-mkt"' + (it && it.mx ? '' : ' checked') + '> Değerliyse fiyatını piyasadan güncelle' +
       (it && it.m && it.m.p ? ' <span class="mut">(son: ' + fInt(it.m.p) + ')</span>' : '') + '</label>' +
-      '<p class="mut" style="font-size:13px;margin:8px 0 0">Değerli: düşünce ses + ekran görüntüsü + Telegram. <b>Kazanç dışı</b>: sayılır, adedi ve değeri listede görünür ama kazanca ve saatlik hıza katılmaz. Değersiz: listede hiç görünmez.</p>' +
+      '<p class="mut" style="font-size:13px;margin:8px 0 0">Değerli: düşünce ses + ekran görüntüsü + Telegram. <b>Kazanç dışı</b>: sayılır, adedi ve değeri listede görünür ama kazanca ve saatlik hıza katılmaz. Değersiz: listede hiç görünmez. <b>Kullanım</b>: içtiğin iksirse “Can potu / Mana potu” seç; her “Using …” satırı birim fiyatıyla masrafa yazılır.</p>' +
       (known ? '' : '<div class="lbl" style="margin-top:14px">Ya da: listedeki bir eşyanın yanlış okunuşu</div><div class="combo" id="i-aliasbox" style="margin-top:4px"><input class="in" id="i-alias" style="width:100%" placeholder="Doğru eşyayı seç (boş bırak: yeni eşya)"><div class="menu" role="listbox" hidden></div></div>') +
       '<div style="display:flex;gap:8px;margin-top:16px"><button class="btn gold" id="i-save">Kaydet</button><button class="btn ghost" data-act="close">Vazgeç</button>' + (known ? '<div class="grow"></div><button class="btn ghost" id="i-del">Listeden sil</button>' : '') + '</div>');
     if ($('#i-aliasbox')) combo($('#i-aliasbox'), { items: () => list.map(i => i.name), right: n => { const i = list.find(x => x.name === n); return i && i.price ? fCoin(i.price) : ''; }, pick: () => {}, emptyText: 'Eşleşen eşya yok.' });
-    let k = kind;
+    let k = kind, use = it && it.use || '';
     $$('#i-kind button').forEach(b => b.onclick = () => { k = b.dataset.k; $$('#i-kind button').forEach(o => o.classList.toggle('on', o === b)); });
+    $$('#i-use button').forEach(b => b.onclick = () => { use = b.dataset.k; $$('#i-use button').forEach(o => o.classList.toggle('on', o === b)); });
     $('#i-save').onclick = async () => {
       const al = $('#i-alias') && $('#i-alias').value.trim();
-      const r = al ? await act('item_save', { alias_of: al, alias: label }) : await act('item_save', { name: $('#i-name').value, price: $('#i-price').value, kind: k, old: known ? label : null, alias: known ? null : label, mx: !$('#i-mkt').checked });
+      const r = al ? await act('item_save', { alias_of: al, alias: label }) : await act('item_save', { name: $('#i-name').value, price: $('#i-price').value, kind: k, old: known ? label : null, alias: known ? null : label, mx: !$('#i-mkt').checked, use });
       if (r) { closeModal(); toast('Kaydedildi: ' + r.name); iv = null; if (route === 'esyalar') PAGES.esyalar.load(); }
     };
     if ($('#i-del')) $('#i-del').onclick = async () => { if (await act('item_delete', { name: label })) { closeModal(); iv = null; if (route === 'esyalar') PAGES.esyalar.load(); } };
@@ -621,7 +658,7 @@ PAGES.esyalar = {
       '<button class="chip' + (iFilter === k ? ' on' : '') + '" data-act="ifilter" data-v="' + k + '">' + t + ' <b>' + (cnt[k] || 0) + '</b></button>').join(''));
     const rows = iList.filter(i => (iFilter === 'all' || i.kind === iFilter) && (!q || i.name.toLowerCase().includes(q)));
     put($('#itable'), rows.length ? '<table class="t"><thead><tr><th>Eşya</th><th>Tür</th><th class="r">Birim fiyat</th></tr></thead><tbody>' + rows.map(i =>
-      '<tr class="clk" data-act="item" data-v="' + esc(i.name) + '"><td style="white-space:nowrap">' + esc(i.name) + (i.aliases.length ? ' <span class="mut" style="font-size:12px">+' + i.aliases.length + ' yazım</span>' : '') + '</td><td><span class="tag ' + i.kind + '">' + KIND[i.kind] + '</span></td><td class="r num">' + (i.price ? fInt(i.price) : '<span class="mut">—</span>') + mktLine(i) + '</td></tr>').join('') + '</tbody></table>' : '<div class="empty">Eşya yok.</div>');
+      '<tr class="clk" data-act="item" data-v="' + esc(i.name) + '"><td style="white-space:nowrap">' + esc(i.name) + (i.aliases.length ? ' <span class="mut" style="font-size:12px">+' + i.aliases.length + ' yazım</span>' : '') + '</td><td><span class="tag ' + i.kind + '">' + KIND[i.kind] + '</span>' + (i.use ? ' <span class="tag track">' + (i.use === 'hp' ? 'can potu' : 'mana potu') + '</span>' : '') + '</td><td class="r num">' + (i.price ? fInt(i.price) : '<span class="mut">—</span>') + mktLine(i) + '</td></tr>').join('') + '</tbody></table>' : '<div class="empty">Eşya yok.</div>');
   },
   update() {
     const tone = { good: 'var(--green)', warn: 'var(--amber)', amber: 'var(--amber)', muted: 'var(--mut)' };
@@ -647,9 +684,9 @@ PAGES.gecmis = {
       tile('En iyi spot', best ? esc(best.spot) : '—', best ? '~' + fCoin(best.rate) + '/sa · ' + best.n + ' oturum' : '') + '</div>';
     h += '<div class="card flush"><div class="ch"><div class="ct">Oturumlar</div><div class="grow"></div>' +
       '<button class="btn sm red" data-act="hdel"' + (hSel.size ? '' : ' disabled') + '>Seçilenleri sil' + (hSel.size ? ' (' + hSel.size + ')' : '') + '</button><button class="btn sm ghost" data-act="open" data-v="reports">Raporlar klasörü</button></div>';
-    h += ss.length ? '<div style="overflow-x:auto"><table class="t"><thead><tr><th></th><th>Tarih</th><th>Spot</th><th class="r">Süre</th><th class="r">Kazanç</th><th class="r">Saatte</th><th class="r">Saatte · coin</th><th class="r" title="Kesilen mob (coin satırı sayısı) · saatte">Mob</th><th class="r">Parti</th><th>Olaylar</th><th></th></tr></thead><tbody>' +
+    h += ss.length ? '<div style="overflow-x:auto"><table class="t"><thead><tr><th></th><th>Tarih</th><th>Spot</th><th class="r">Süre</th><th class="r">Kazanç</th><th class="r">Saatte</th><th class="r">Saatte · coin</th><th class="r" title="Kesilen mob (coin satırı sayısı) · saatte">Mob</th><th class="r" title="Genie, Magic Hammer ve iksir masrafı">Masraf</th><th class="r">Parti</th><th>Olaylar</th><th></th></tr></thead><tbody>' +
       ss.map(s => '<tr class="' + (hSel.has(s.id) ? 'sel' : '') + '"><td><input type="checkbox" data-act="hsel" data-v="' + s.id + '"' + (hSel.has(s.id) ? ' checked' : '') + ' aria-label="Seç"></td><td class="num">' + dt(s.start) + '</td><td>' + esc(s.spot || '—') +
-        '</td><td class="r num">' + dur(s.duration) + '</td><td class="r num gold" style="font-weight:600">' + fCoin(s.value) + '</td><td class="r num">' + fCoin(s.rate) + '</td><td class="r num mut">' + fCoin(s.coin_rate) + '</td><td class="r num">' + (s.mobs ? fInt(s.mobs) + ' <span class="mut">· ' + fInt(s.mob_rate) + '/sa</span>' : '<span class="mut">—</span>') + '</td><td class="r num mut">' + (s.people > 1 ? fCoin(s.value_party) : '—') + '</td><td class="mut">' +
+        '</td><td class="r num">' + dur(s.duration) + '</td><td class="r num gold" style="font-weight:600">' + fCoin(s.value) + '</td><td class="r num">' + fCoin(s.rate) + '</td><td class="r num mut">' + fCoin(s.coin_rate) + '</td><td class="r num">' + (s.mobs ? fInt(s.mobs) + ' <span class="mut">· ' + fInt(s.mob_rate) + '/sa</span>' : '<span class="mut">—</span>') + '</td><td class="r num mut">' + (s.cost_tl ? fTL(s.cost_tl) + ' ₺' : '—') + '</td><td class="r num mut">' + (s.people > 1 ? fCoin(s.value_party) : '—') + '</td><td class="mut">' +
         [s.dead ? s.dead + ' ölüm' : '', s.dc ? s.dc + ' DC' : '', s.valuable ? s.valuable + ' değerli' : ''].filter(Boolean).join(', ') + '</td><td class="r" style="white-space:nowrap">' + (s.has_report ? '<button class="btn sm ghost" data-act="hrep" data-v="' + s.id + '">Rapor</button>' : '') +
         ' <button class="btn sm ghost" data-act="hren" data-v="' + s.id + '">Spot adı</button></td></tr>').join('') + '</tbody></table></div>' : '<div class="empty">Henüz kayıtlı oturum yok. Takibi durdurunca oturum buraya eklenir.</div>';
     h += '</div><div class="card flush" style="margin-top:12px"><div class="ch"><div class="ct">Spot karşılaştırması</div></div>';
@@ -662,94 +699,184 @@ PAGES.gecmis = {
 };
 
 // ------------------------------------------------------------------ Ayarlar
+// Solda bölüm listesi, sağda yalnızca seçili bölüm. Her bölüm bir ya da birkaç karttan oluşur.
+// Alan: [anahtar, etiket, açıklama, tür, seçenekler]. Türler: bool · int · text · pass · sel · srv (GB sunucusu) ·
+// multi (çoklu seçim; değer virgülle ayrılmış anahtarlar).
+const MINI_FIELDS = [['sure', 'Süre'], ['kazanc', 'Kazanç'], ['tl', 'TL karşılığı'], ['saatte', 'Saatlik ortalama'], ['saatte_tl', 'Saatlik TL'], ['coin', 'Coin'], ['mob', 'Kesilen mob'],
+  ['masraf', 'Masraf'], ['net', 'Net kazanç'], ['hedef', 'Hedef'], ['envanter', 'Envanter'], ['parti', 'Parti'], ['can', 'Can'], ['son', 'Son drop']];
+const CALL_EVENTS = [['dead', 'Karakter öldü'], ['dc', 'Bağlantı koptu'], ['oyun', 'Oyun kapandı'], ['donma', 'Oyun dondu'], ['envanter', 'Envanter dolu'], ['parti', 'Parti azaldı'], ['can', 'Can düşük'], ['genie', 'Genie kapalı']];
 const SET = [
-  ['Karakter ve parti', [
-    ['main_name', 'Karakter adı', 'boş = sol üstten okunur', 'text'], ['party_source', 'Parti kişi sayısı nereden okunsun', 'Parti paneli önerilir; War Board gerekmez', 'sel', [['panel', 'Parti paneli'], ['board', 'Party War Board (eski)']]],
-    ['party_members', 'Parti üyeleri', 'virgülle ayır; bozuk okunan adlar bunlara bağlanır', 'text'], ['party_coin_est', 'Diğer üyelere tahmini coin yaz', 'parti kazancı = herkesin dropu + kişi başı senin kadar coin', 'bool'],
-    ['ref_party', 'Normal parti sayısı', '0 = otomatik', 'int'], ['spots', 'Spot listesi', 'virgülle ayır', 'text']]],
-  ['Uyarılar', [
-    ['alarm_dead', 'Karakter ölünce', 'can 0 görülür görülmez', 'bool'], ['alarm_dc', 'Bağlantı kopunca (DC)', '', 'bool'], ['alarm_game', 'Oyun penceresi kapanınca', '', 'bool'],
-    ['alarm_freeze', 'Oyun donunca / yanıt vermeyince', '', 'bool'], ['freeze_sec', 'Donma süresi (sn)', 'bu kadar süre yeni görüntü gelmezse', 'int'], ['alarm_party', 'Parti kişi sayısı azalınca', '', 'bool'],
-    ['self_hp_enabled', 'Canın düşünce', '', 'bool'], ['self_hp_threshold', 'Kendi can eşiğin (%)', '', 'int'],
-    ['hp_enabled', 'Parti üyesinin canı düşünce', '', 'bool'], ['hp_threshold', 'Parti can eşiği (%)', '', 'int'], ['hp_seconds', 'En az süre (sn)', 'can bu kadar süre düşük kalırsa', 'int'], ['hp_members', 'Sadece şu üyeler', 'virgülle, boş = herkes', 'text'],
-    ['valuable_enabled', 'Değerli drop düşünce', '', 'bool'], ['valuable_scope', 'Değerli drop kimin için', '', 'sel', [['all', 'Partide herkes'], ['me', 'Sadece ben']]]]],
-  ['Envanter ve altın', [
-    ['inv_enabled', 'Envanteri izle', 'envanter penceresi oyunda açık kalmalı', 'bool'], ['inv_free', 'Kaç boş slot kalınca uyarsın', '0 = tamamen dolunca', 'int'],
-    ['inv_warn_min', 'Dolmadan kaç dk önce haber versin', '0 = kapalı; Telegram\'a bilgi olarak gider', 'int'], ['gold_enabled', 'Envanterdeki altını oku', 'net bakiye değişimi', 'bool']]],
-  ['Genie', [['genie_enabled', 'Genie durunca uyar', '', 'bool'], ['genie_minutes', 'Bekleme süresi (dk)', '', 'int'], ['genie_party', 'Parti üyelerinin Genie\'sini de izle', '', 'bool']]],
-  ['Telegram', [
-    ['tg_enabled', 'Telegram bildirimi', '@BotFather → /newbot → token\'ı yapıştır → Bağlan', 'bool'], ['tg_token', 'Bot token', '', 'text'], ['tg_chat', 'Sohbet no', 'Bağlan kendisi doldurur', 'text'],
-    ['tg_alarm', 'Uyarıları gönder', '', 'bool'], ['tg_valuable', 'Değerli dropları gönder', '', 'bool'], ['tg_photo', 'Ekran görüntüsüyle gönder', '', 'bool'],
-    ['tg_hourly', 'Saatlik özet (sessiz)', '', 'bool'], ['tg_commands', 'Komutlara yanıt ver', '/durum /goruntu /rapor /baslat /duraklat /durdur /guncelle', 'bool']]],
-  ['Zamanlayıcı', [['sched_start', 'Otomatik başlat', 'SS:DD, boş = kapalı', 'text'], ['sched_stop', 'Otomatik durdur', 'SS:DD, boş = kapalı', 'text'], ['stop_after_h', 'Şu kadar saat sonra durdur', '0 = kapalı', 'int']]],
-  ['Piyasa fiyatları', [
-    ['market_server', 'Sunucu', 'ilanların arandığı sunucu grubu', 'text'],
-    ['market_auto', 'Takip sürerken kendiliğinden de güncelle', 'kapalı önerilir: site istekleri sınırlıyor', 'bool'],
-    ['market_minutes', 'Kendiliğinden güncelleme aralığı (dk)', 'en az 15', 'int']]],
-  ['GB fiyatı (TL karşılığı)', [
-    ['gb_enabled', 'Kazancın TL karşılığını göster', 'EnUcuzGB Fiyat Geçmişi API v1 ile; takip sürerken aralıkla sorulur', 'bool'],
-    ['gb_api_key', 'API anahtarı', 'yalnızca bu bilgisayardaki ayar dosyasında durur', 'pass'],
-    ['gb_game', 'Oyun kodu', 'knight · rise · risemobile', 'text'],
-    ['gb_server', 'Sunucu', 'listeden seç ya da adını/kodunu yaz (örn. CARNAC); liste API yanıt verince dolar', 'srv'],
-    ['gb_source', 'Kaynak', 'boş = gelen kaynakların en iyisi', 'text'],
-    ['gb_minutes', 'Kaç dakikada bir', 'en az 10; API sınırının çok altında', 'int'],
-    ['gb_coin', '1 GB kaç coin', 'API fiyatı 1 GB içindir', 'int']]],
-  ['Küçük ve mini pencere', [
-    ['kucuk_start', 'Açılışta küçük pencereyi aç', 'üstte duran özet pencere (eski adı: mini)', 'bool'],
-    ['mini_start', 'Açılışta mini pencereyi aç', 'oyunun üstünde, arka planı saydam; yalnızca kritik sayılar', 'bool'],
-    ['overlay_pos', 'Mini pencerenin yeri', 'oyun penceresine göre', 'sel', [['sol-ust', 'Sol üst'], ['sol-orta', 'Sol orta'], ['sol-alt', 'Sol alt'], ['sag-ust', 'Sağ üst'], ['sag-orta', 'Sağ orta'], ['sag-alt', 'Sağ alt']]],
-    ['overlay_size', 'Mini pencere yazı boyutu', '', 'sel', [['kucuk', 'Küçük'], ['orta', 'Orta'], ['buyuk', 'Büyük']]],
-    ['overlay_alpha', 'Mini pencere opaklığı (%)', '30–100', 'int'],
-    ['overlay_game_only', 'Mini pencereyi yalnızca oyun öndeyken göster', 'başka pencereye geçince gizlenir', 'bool']]],
-  ['Güncelleme', [['update_check', 'Yeni sürümü denetle', 'açılışta ve 6 saatte bir', 'bool'], ['update_auto', 'Otomatik indir ve kur', 'takip çalışmıyorken', 'bool'], ['prices_auto', 'Fiyat listesini güncelle', 'kendi düzenlediklerin korunur', 'bool'], ['update_repo', 'Depo adresi', '', 'text']]],
-  ['Sistem', [
-    ['ui', 'Arayüz', 'klasik seçilirse bir sonraki açılışta eski pencere gelir', 'sel', [['yeni', 'Yeni arayüz'], ['klasik', 'Klasik arayüz']]],
-    ['tray_enabled', 'Tepsi simgesi', 'pencere kapanınca uygulama tepside sürer', 'bool'], ['autostart', 'Windows açılınca başlat (tepside)', '', 'bool'], ['auto_follow', 'Taşınan pencereyi izle', 'parti paneli / envanter oyunda taşınırsa bölgeyi yeniden bul', 'bool'],
-    ['shots_enabled', 'Uyarı anında ekran görüntüsü', '', 'bool'], ['shots_valuable', 'Değerli dropta ekran görüntüsü', '', 'bool'], ['status_file', 'Canlı durum dosyası (durum.json)', '', 'bool'],
-    ['capture', 'Görüntü kaynağı', '', 'sel', [['auto', 'Otomatik (önce oyun penceresi)'], ['window', 'Sadece oyun penceresi'], ['screen', 'Sadece ekran']]], ['fps', 'Okuma hızı (kare/sn)', 'yüksek = daha çok işlemci', 'int'],
-    ['game_title', 'Oyun penceresi başlığı', 'boş = otomatik (KnightOnline.exe)', 'text'], ['save_lines', 'Okunan satırları dosyaya yaz', 'teşhis', 'bool'], ['debug_record', 'Teşhis kaydı', 'ilk 5 dk mesaj kutusu kareleri (~80 MB)', 'bool']]]
+  ['Karakter ve parti', 'Kim olduğun ve partin', [
+    ['Karakter ve parti', [
+      ['main_name', 'Karakter adı', 'boş = sol üstten okunur', 'text'],
+      ['party_members', 'Parti üyeleri', 'virgülle ayır; bozuk okunan adlar bunlara bağlanır', 'text'],
+      ['party_coin_est', 'Diğer üyelere tahmini coin yaz', 'parti kazancı = herkesin dropu + kişi başı senin kadar coin', 'bool'],
+      ['ref_party', 'Normal parti sayısı', '0 = otomatik', 'int'],
+      ['party_source', 'Parti kişi sayısı nereden okunsun', 'Parti paneli önerilir; War Board gerekmez', 'sel', [['panel', 'Parti paneli'], ['board', 'Party War Board (eski)']]],
+      ['spots', 'Spot listesi', 'virgülle ayır', 'text']]]]],
+  ['Uyarılar', 'Ne olunca ses, şerit ve bildirim gelsin', [
+    ['Karakter ve oyun', [
+      ['alarm_dead', 'Karakter ölünce', 'can 0 görülür görülmez', 'bool'], ['self_hp_enabled', 'Canın düşünce', '', 'bool'], ['self_hp_threshold', 'Kendi can eşiğin (%)', '', 'int'],
+      ['alarm_dc', 'Bağlantı kopunca (DC)', '', 'bool'], ['alarm_game', 'Oyun penceresi kapanınca', '', 'bool'],
+      ['alarm_freeze', 'Oyun donunca / yanıt vermeyince', '', 'bool'], ['freeze_sec', 'Donma süresi (sn)', 'bu kadar süre yeni görüntü gelmezse', 'int']]],
+    ['Parti', [
+      ['alarm_party', 'Parti kişi sayısı azalınca', '', 'bool'], ['hp_enabled', 'Parti üyesinin canı düşünce', '', 'bool'], ['hp_threshold', 'Parti can eşiği (%)', '', 'int'],
+      ['hp_seconds', 'En az süre (sn)', 'can bu kadar süre düşük kalırsa', 'int'], ['hp_members', 'Sadece şu üyeler', 'virgülle, boş = herkes', 'text']]],
+    ['Değerli drop ve Genie', [
+      ['valuable_enabled', 'Değerli drop düşünce', '', 'bool'], ['valuable_scope', 'Değerli drop kimin için', '', 'sel', [['all', 'Partide herkes'], ['me', 'Sadece ben']]],
+      ['genie_enabled', 'Genie durunca uyar', '', 'bool'], ['genie_minutes', 'Bekleme süresi (dk)', '', 'int'], ['genie_party', 'Parti üyelerinin Genie\'sini de izle', '', 'bool']]]]],
+  ['Envanter', 'Doluluk ve altın', [
+    ['Envanter ve altın', [
+      ['inv_enabled', 'Envanteri izle', 'envanter penceresi oyunda açık kalmalı', 'bool'], ['inv_free', 'Kaç boş slot kalınca uyarsın', '0 = tamamen dolunca', 'int'],
+      ['inv_warn_min', 'Dolmadan kaç dk önce haber versin', '0 = kapalı; Telegram\'a bilgi olarak gider', 'int'], ['gold_enabled', 'Envanterdeki altını oku', 'net bakiye değişimi', 'bool']]]]],
+  ['Masraf', 'Genie, Magic Hammer ve iksirler', [
+    ['Masraf hesabı', [
+      ['cost_enabled', 'Masrafı hesapla', 'Canlı sayfasında masraf ve net kazanç görünür', 'bool'],
+      ['cash_tl', '1 Cash kaç TL', 'örn. 0,5875', 'text']], 'cost'],
+    ['Genie', [
+      ['cost_genie', 'Genie masrafını say', 'süreden: takip süresi boyunca çalıştığı varsayılır', 'bool'],
+      ['genie_cash', '1 paket Genie kaç Cash', '', 'int'], ['genie_hours', '1 paket kaç saat çalışır', '', 'int']]],
+    ['Magic Hammer', [
+      ['cost_hammer', 'Magic Hammer masrafını say', 'mesaj kutusundaki “Using Magic Hammer” satırlarından', 'bool'],
+      ['hammer_cash', '1 paket kaç Cash', '', 'int'], ['hammer_count', '1 pakette kaç adet', '', 'int']]],
+    ['İksirler', [
+      ['cost_pots', 'Can ve mana potlarını say', '“Using <iksir>” satırlarından; fiyatı Eşyalar’daki birim fiyat', 'bool']], 'pots']]],
+  ['Fiyatlar', 'GB / TL ve piyasa fiyatları', [
+    ['GB fiyatı (TL karşılığı)', [
+      ['gb_enabled', 'GB fiyatını API’den al', 'EnUcuzGB Fiyat Geçmişi API v1; 60 dakikada bir', 'bool'],
+      ['gb_api_key', 'API anahtarı', 'yalnızca bu bilgisayardaki ayar dosyasında durur', 'pass'],
+      ['gb_server', 'Sunucu', 'listeden seç ya da adını/kodunu yaz (örn. CARNAC)', 'srv'],
+      ['gb_manual', 'GB fiyatı elle (TL)', 'API fiyat veremezse bu kullanılır; boş = yok', 'text'],
+      ['gb_minutes', 'Kaç dakikada bir', 'en az 10', 'int'],
+      ['gb_coin', '1 GB kaç coin', 'API fiyatı 1 GB içindir', 'int'],
+      ['gb_game', 'Oyun kodu', 'knight · rise · risemobile', 'text'],
+      ['gb_source', 'Kaynak', 'boş = gelen kaynakların en iyisi', 'text']], 'gb'],
+    ['Piyasa fiyatları (değerli eşyalar)', [
+      ['market_server', 'Sunucu', 'ilanların arandığı sunucu grubu', 'text'],
+      ['market_auto', 'Takip sürerken kendiliğinden de güncelle', 'kapalı önerilir: site istekleri sınırlıyor', 'bool'],
+      ['market_minutes', 'Kendiliğinden güncelleme aralığı (dk)', 'en az 15', 'int']], 'market']]],
+  ['Telegram', 'Bildirimler, menü ve komutlar', [
+    ['Bağlantı', [
+      ['tg_enabled', 'Telegram bildirimi', '@BotFather → /newbot → token\'ı yapıştır → Bağlan', 'bool'], ['tg_token', 'Bot token', '', 'text'], ['tg_chat', 'Sohbet no', 'Bağlan kendisi doldurur', 'text']], 'tg'],
+    ['Neler gelsin', [
+      ['tg_alarm', 'Uyarıları gönder', '', 'bool'], ['tg_valuable', 'Değerli dropları gönder', '', 'bool'], ['tg_photo', 'Ekran görüntüsüyle gönder', '', 'bool'],
+      ['tg_hourly', 'Saatlik özet (sessiz)', '', 'bool'],
+      ['tg_buttons', 'Bildirimlerin altında düğmeler', 'Görüntü · Durum · Gördüm', 'bool'],
+      ['tg_commands', 'Komutlara ve düğmelere yanıt ver', 'yazı kutusundaki Menü (/) düğmesi komutları listeler', 'bool']], 'tgmenu']]],
+  ['Telefon araması', 'Kritik uyarıda telefonu çaldır', [
+    ['Telegram üzerinden sesli arama', [
+      ['call_enabled', 'Kritik uyarıda ara', 'telefon, gelen Telegram araması gibi çalar ve uyarı okunur', 'bool'],
+      ['call_user', 'Telegram kullanıcı adın', '@ad ya da +90… biçiminde numara', 'text'],
+      ['call_events', 'Hangi uyarılarda arasın', '', 'multi', CALL_EVENTS],
+      ['call_repeat', 'Mesaj kaç kez okunsun', '1–5', 'int'],
+      ['call_lang', 'Ses', 'tr-TR-Standard-A … E', 'text']], 'call']]],
+  ['Pencereler', 'Küçük pencere ve oyun üstü mini pencere', [
+    ['Mini pencere (oyun üstü, saydam)', [
+      ['mini_start', 'Açılışta mini pencereyi aç', 'oyunun üstünde durur; tıklamaları oyuna geçirir', 'bool'],
+      ['overlay_fields', 'Gösterilecek satırlar', '', 'multi', MINI_FIELDS],
+      ['overlay_pos', 'Yeri', 'oyun penceresine göre', 'sel', [['sol-ust', 'Sol üst'], ['sol-orta', 'Sol orta'], ['sol-alt', 'Sol alt'], ['sag-ust', 'Sağ üst'], ['sag-orta', 'Sağ orta'], ['sag-alt', 'Sağ alt']]],
+      ['overlay_size', 'Yazı boyutu', '', 'sel', [['kucuk', 'Küçük'], ['orta', 'Orta'], ['buyuk', 'Büyük']]],
+      ['overlay_alpha', 'Opaklık (%)', '30–100', 'int'],
+      ['overlay_game_only', 'Yalnızca oyun öndeyken göster', 'başka pencereye geçince gizlenir', 'bool']], 'mini'],
+    ['Küçük pencere (üstte duran özet)', [
+      ['kucuk_start', 'Açılışta küçük pencereyi aç', 'eski adı: mini', 'bool']], 'kucuk']]],
+  ['Zamanlayıcı', 'Belirli saatte başlat / durdur', [
+    ['Zamanlayıcı', [['sched_start', 'Otomatik başlat', 'SS:DD, boş = kapalı', 'text'], ['sched_stop', 'Otomatik durdur', 'SS:DD, boş = kapalı', 'text'], ['stop_after_h', 'Şu kadar saat sonra durdur', '0 = kapalı', 'int']]]]],
+  ['Güncelleme', 'Yeni sürüm ve fiyat listesi', [
+    ['Güncelleme', [['update_check', 'Yeni sürümü denetle', 'açılışta ve 6 saatte bir', 'bool'], ['update_auto', 'Otomatik indir ve kur', 'takip çalışmıyorken', 'bool'], ['prices_auto', 'Fiyat listesini güncelle', 'kendi düzenlediklerin korunur', 'bool'], ['update_repo', 'Depo adresi', '', 'text']], 'upd']]],
+  ['Sistem', 'Tepsi, görüntüler ve okuma ayarları', [
+    ['Genel', [
+      ['tray_enabled', 'Tepsi simgesi', 'pencere kapanınca uygulama tepside sürer', 'bool'], ['autostart', 'Windows açılınca başlat (tepside)', '', 'bool'],
+      ['shots_enabled', 'Uyarı anında ekran görüntüsü', '', 'bool'], ['shots_valuable', 'Değerli dropta ekran görüntüsü', '', 'bool'], ['status_file', 'Canlı durum dosyası (durum.json)', '', 'bool'],
+      ['ui', 'Arayüz', 'klasik seçilirse bir sonraki açılışta eski pencere gelir', 'sel', [['yeni', 'Yeni arayüz'], ['klasik', 'Klasik arayüz']]]], 'sys'],
+    ['Okuma (gelişmiş)', [
+      ['auto_follow', 'Taşınan / boyutu değişen kutuları izle', 'parti paneli, envanter ve mesaj kutusu', 'bool'],
+      ['capture', 'Görüntü kaynağı', '', 'sel', [['auto', 'Otomatik (önce oyun penceresi)'], ['window', 'Sadece oyun penceresi'], ['screen', 'Sadece ekran']]], ['fps', 'Okuma hızı (kare/sn)', 'yüksek = daha çok işlemci', 'int'],
+      ['game_title', 'Oyun penceresi başlığı', 'boş = otomatik (KnightOnline.exe)', 'text'], ['save_lines', 'Okunan satırları dosyaya yaz', 'teşhis', 'bool'], ['debug_record', 'Teşhis kaydı', 'ilk 5 dk mesaj kutusu kareleri (~80 MB)', 'bool']]]]]
 ];
-let CFG = null;
+// Kartların altındaki düğmeler ve açıklamalar
+const note = t => '<p class="mut" style="font-size:12.5px;margin:10px 0 0">' + t + '</p>';
+const btns = h => '<div style="display:flex;flex-wrap:wrap;gap:8px;margin-top:10px">' + h + '</div>';
+const SET_EXTRA = {
+  cost: () => note('Genie ve Magic Hammer Cash ile alınır (TL’ye bu kurdan çevrilir); iksirler coin iledir. GB fiyatı biliniyorsa hepsi tek toplamda birleşir ve <b>net kazanç</b> hesaplanır.'),
+  pots: () => note('Bir iksirin sayılması için Eşyalar’da o eşyayı aç (yoksa “Yeni eşya” ile adını oyundaki gibi ekle), birim fiyatını yaz ve <b>Kullanım</b>: “Can potu” ya da “Mana potu” seç.'),
+  gb: () => btns('<button class="btn sm" data-act="gbnow">Şimdi çek</button>') + '<div id="gblbl" class="mut" style="font-size:13px;margin-top:8px"></div>' +
+    note('TL karşılığı, sitelerin GB <b>alış</b> fiyatlarının en yükseğiyle hesaplanır. API yanıt veremezse (örn. site güvenlik doğrulamasına takıyorsa) “GB fiyatı elle” alanındaki değer kullanılır. Sunucu ve elle fiyat, Canlı sayfasındaki TL karosundan da değişir.'),
+  market: () => btns('<button class="btn sm gold" data-act="mktnow">Şimdi güncelle</button>') + '<div id="mktlbl" class="mut" style="font-size:13px;margin-top:8px"></div>' +
+    note('Fiyatlar yalnızca bu düğmeye bastığında sorulur; istekler kuyruğa alınır ve dakikada en çok 10 istek gider. Fiyat: adı birebir aynı ilanlardan, en ucuz 5 satıcının ortancası.'),
+  tg: () => btns('<button class="btn sm" data-act="tgconnect">Bağlan</button><button class="btn sm ghost" data-act="tgtest">Test mesajı</button>') + '<div id="tglbl" class="mut" style="font-size:13px;margin-top:8px"></div>',
+  tgmenu: () => btns('<button class="btn sm" data-act="tgmenu">Menüyü Telegram’a gönder</button>') +
+    note('Komutları ezberlemen gerekmez: Telegram’da yazı kutusunun yanındaki <b>Menü (/)</b> düğmesi bütün komutları listeler; <b>/menu</b> ise Durum, Görüntü, Değerli droplar, Rapor, Başlat / Duraklat / Durdur düğmelerini gönderir. “Durdur” önce onay ister.'),
+  call: () => btns('<button class="btn sm" data-act="calltest">Deneme araması yap</button>') + '<div id="calllbl" class="mut" style="font-size:13px;margin-top:8px"></div>' +
+    note('Telegram botları arama yapamadığı için <b>CallMeBot</b> adlı ücretsiz üçüncü taraf servis kullanılır. Bir kez izin vermen gerekir: Telegram’da <b>@CallMeBot_txtbot</b>’a /start yaz. Servise yalnızca kullanıcı adın ve okunacak uyarı metni gider. ' +
+      'Aramalar arasında en az 2 dakika beklenir. iPhone’da telefon çalar ama servisin bilinen bir sorunu yüzünden ses okunmayabilir. Telegram → Gizlilik → Aramalar’da aramalar kapalıysa çalmaz.'),
+  mini: () => btns('<button class="btn sm" data-act="minitoggle">Mini pencereyi aç / kapat</button>') +
+    note('Kapatmak için bu düğmeyi, üstteki mini düğmesini ya da tepsi menüsünü kullan. Oyun “pencere” ya da “kenarlıksız pencere” kipinde olmalı. Değişiklikler “Ayarları kaydet”ten sonra geçerli olur.'),
+  kucuk: () => btns('<button class="btn sm" data-act="kucuktoggle">Küçük pencereyi aç / kapat</button>'),
+  upd: () => btns('<button class="btn sm" data-act="updcheck">Şimdi denetle</button><button class="btn sm gold" data-act="updinstall">Güncelle</button>') + '<div id="updlbl" class="mut" style="font-size:13px;margin-top:8px"></div>',
+  sys: () => btns('<button class="btn sm ghost" data-act="open" data-v="app">Uygulama klasörü</button><button class="btn sm ghost" data-act="quit">Uygulamayı kapat</button>')
+};
+let CFG = null, setTab = 0;
 PAGES.ayarlar = {
   enter(el) { el.innerHTML = '<div id="set"><div class="empty">Yükleniyor…</div></div>'; delete html.set; this.load(); },
   async load() {
     try { CFG = await get('/api/config'); } catch (e) { return; }
-    let h = '<div class="setnav"><input class="in" id="setq" placeholder="Ayarlarda ara" style="width:200px" aria-label="Ayarlarda ara">' +
-      SET.map(([t], i) => '<button type="button" class="chip" data-act="setgo" data-v="' + i + '">' + t + '</button>').join('') + '</div><div class="form">', si = 0;
-    for (const [title, fields] of SET) {
-      h += '<div class="card" data-sec="' + (si++) + '"><div class="ct">' + title + '</div>';
-      for (const [k, label, note, type, opts] of fields) {
-        const v = CFG[k];
-        let w;
-        if (type === 'bool') w = '<button type="button" class="sw' + (v ? ' on' : '') + '" data-k="' + k + '" role="switch" aria-checked="' + !!v + '" aria-label="' + esc(label) + '"></button>';
-        else if (type === 'sel') w = '<select class="in" data-k="' + k + '" aria-label="' + esc(label) + '">' + opts.map(([ov, ot]) => '<option value="' + ov + '"' + (ov === v ? ' selected' : '') + '>' + ot + '</option>').join('') + '</select>';
-        else if (type === 'srv') w = '<div class="combo" id="gbsrvbox" style="width:230px"><input class="in" data-k="' + k + '" value="' + esc(v == null ? '' : v) + '" style="width:100%" aria-label="' + esc(label) + '"><div class="menu" role="listbox" hidden></div></div>';
-        else w = '<input class="in" data-k="' + k + '" value="' + esc(v == null ? '' : v) + '" style="width:' + (type === 'int' ? '110px;text-align:center' : '230px') + '"' + (type === 'int' ? ' inputmode="numeric"' : '') + (type === 'pass' ? ' data-secret="1"' : '') + ' aria-label="' + esc(label) + '">';
-        h += '<div class="fld" data-s="' + esc((label + ' ' + note + ' ' + title).toLocaleLowerCase('tr')) + '"><div class="tx"><b>' + label + '</b>' + (note ? '<small>' + note + '</small>' : '') + '</div>' + w + '</div>';
+    let side = '', main = '';
+    SET.forEach(([nav, sub, cards], gi) => {
+      side += '<button type="button" data-act="setgo" data-v="' + gi + '"><b>' + nav + '</b><small>' + sub + '</small></button>';
+      main += '<section class="setgrp" data-g="' + gi + '"><div class="ct" style="font-size:18px;margin-bottom:10px">' + nav + '</div>';
+      for (const [title, fields, extra] of cards) {
+        main += '<div class="card" style="margin-bottom:12px"><div class="ct">' + title + '</div>';
+        for (const [k, label, noteTxt, type, opts] of fields) {
+          const v = CFG[k];
+          let w, col = false;
+          if (type === 'bool') w = '<button type="button" class="sw' + (v ? ' on' : '') + '" data-k="' + k + '" role="switch" aria-checked="' + !!v + '" aria-label="' + esc(label) + '"></button>';
+          else if (type === 'sel') w = '<select class="in" data-k="' + k + '" aria-label="' + esc(label) + '">' + opts.map(([ov, ot]) => '<option value="' + ov + '"' + (ov === v ? ' selected' : '') + '>' + ot + '</option>').join('') + '</select>';
+          else if (type === 'srv') w = '<div class="combo" id="gbsrvbox" style="width:230px"><input class="in" data-k="' + k + '" value="' + esc(v == null ? '' : v) + '" style="width:100%" aria-label="' + esc(label) + '"><div class="menu" role="listbox" hidden></div></div>';
+          else if (type === 'multi') {
+            const on = String(v || '').split(',').map(x => x.trim());
+            col = true;
+            w = '<div class="multi" data-multi="' + k + '">' + opts.map(([ov, ot]) => '<button type="button" class="chip' + (on.includes(ov) ? ' on' : '') + '" data-m="' + ov + '" aria-pressed="' + on.includes(ov) + '">' + ot + '</button>').join('') +
+              '<input type="hidden" data-k="' + k + '" value="' + esc(v == null ? '' : v) + '"></div>';
+          } else w = '<input class="in" data-k="' + k + '" value="' + esc(v == null ? '' : v) + '" style="width:' + (type === 'int' ? '110px;text-align:center' : '230px') + '"' + (type === 'int' ? ' inputmode="numeric"' : '') + (type === 'pass' ? ' data-secret="1"' : '') + ' aria-label="' + esc(label) + '">';
+          main += '<div class="fld' + (col ? ' col' : '') + '" data-s="' + esc((label + ' ' + noteTxt + ' ' + title + ' ' + nav).toLocaleLowerCase('tr')) + '"><div class="tx"><b>' + label + '</b>' + (noteTxt ? '<small>' + noteTxt + '</small>' : '') + '</div>' + w + '</div>';
+        }
+        if (extra && SET_EXTRA[extra]) main += SET_EXTRA[extra]();
+        main += '</div>';
       }
-      if (title === 'Telegram') h += '<div style="display:flex;gap:8px;margin-top:10px"><button class="btn sm" data-act="tgconnect">Bağlan</button><button class="btn sm ghost" data-act="tgtest">Test mesajı</button></div><div id="tglbl" class="mut" style="font-size:13px;margin-top:8px"></div>';
-      if (title.startsWith('GB fiyatı')) h += '<div style="display:flex;gap:8px;margin-top:10px"><button class="btn sm" data-act="gbnow">Şimdi çek</button></div><div id="gblbl" class="mut" style="font-size:13px;margin-top:8px"></div>' +
-        '<p class="mut" style="font-size:12px;margin:8px 0 0">TL karşılığı, sitelerin GB <b>alış</b> fiyatlarının en yükseğiyle hesaplanır (GB’yi satsan eline geçecek en iyi fiyat). “Şimdi çek” anahtarı ve sunucuyu kaydeder, fiyatı ve sunucu listesini alır. Sunucu, Canlı sayfasındaki “GB … ▾” düğmesinden de değişir.</p>';
-      if (title === 'Piyasa fiyatları') h += '<div style="display:flex;gap:8px;margin-top:10px"><button class="btn sm gold" data-act="mktnow">Şimdi güncelle</button></div><div id="mktlbl" class="mut" style="font-size:13px;margin-top:8px"></div>' +
-        '<p class="mut" style="font-size:12px;margin:8px 0 0">Fiyatlar yalnızca bu düğmeye bastığında sorulur. Fiyat: adı birebir aynı ilanlardan, en ucuz 5 satıcının ortancası. Bir eşyayı dışarıda tutmak için Eşyalar’da eşyayı aç ve “piyasadan güncelle”yi kapat.</p>';
-      if (title === 'Güncelleme') h += '<div style="display:flex;gap:8px;margin-top:10px"><button class="btn sm" data-act="updcheck">Şimdi denetle</button><button class="btn sm gold" data-act="updinstall">Güncelle</button></div><div id="updlbl" class="mut" style="font-size:13px;margin-top:8px"></div>';
-      if (title.startsWith('Küçük ve mini')) h += '<div style="display:flex;flex-wrap:wrap;gap:8px;margin-top:10px"><button class="btn sm" data-act="minitoggle">Mini pencereyi aç / kapat</button><button class="btn sm ghost" data-act="kucuktoggle">Küçük pencereyi aç / kapat</button></div>' +
-        '<p class="mut" style="font-size:12px;margin:8px 0 0">Mini pencere tıklamaları oyuna geçirir; kapatmak için bu düğmeyi, üstteki mini düğmesini ya da tepsi menüsünü kullan. Oyun “pencere” ya da “kenarlıksız pencere” kipinde olmalı. Yer, boyut ve opaklık “Ayarları kaydet”ten sonra geçerli olur.</p>';
-      if (title === 'Sistem') h += '<div style="display:flex;gap:8px;margin-top:10px"><button class="btn sm ghost" data-act="open" data-v="app">Uygulama klasörü</button><button class="btn sm ghost" data-act="quit">Uygulamayı kapat</button></div>';
-      h += '</div>';
-    }
-    h += '</div><div class="savebar"><span class="mut" id="setmsg">Uyarı ayarları takip sürerken hemen geçerli olur; görüntü kaynağı ve hız bir sonraki Başlat\'ta.</span><div class="grow"></div><button class="btn gold big" data-act="cfgsave">Ayarları kaydet</button></div>';
-    put($('#set'), h);
+      main += '</section>';
+    });
+    put($('#set'), '<div class="setwrap"><aside class="setside"><input class="in" id="setq" placeholder="Ayarlarda ara" aria-label="Ayarlarda ara">' + side + '</aside><div class="setmain">' + main + '<div class="empty" id="setnone" hidden>Bu aramayla eşleşen ayar yok.</div></div></div>' +
+      '<div class="savebar"><span class="mut" id="setmsg">Uyarı ayarları takip sürerken hemen geçerli olur; görüntü kaynağı ve hız bir sonraki Başlat\'ta.</span><div class="grow"></div><button class="btn gold big" data-act="cfgsave">Ayarları kaydet</button></div>');
     $$('#set .sw').forEach(b => b.onclick = () => { b.classList.toggle('on'); b.setAttribute('aria-checked', b.classList.contains('on')); });
-    $('#setq').oninput = e => {                              // arama: eşleşmeyen satırlar ve boş kalan kartlar gizlenir
-      const q = e.target.value.trim().toLocaleLowerCase('tr');
-      $$('#set .fld').forEach(f => { f.style.display = !q || f.dataset.s.includes(q) ? '' : 'none'; });
-      $$('#set .form>.card').forEach(c => { c.style.display = !q || $$('.fld', c).some(f => f.style.display !== 'none') ? '' : 'none'; });
-    };
+    $$('#set .multi').forEach(m => m.onclick = e => {           // çoklu seçim: seçili anahtarlar gizli alana yazılır
+      const c = e.target.closest('.chip');
+      if (!c) return;
+      c.classList.toggle('on'); c.setAttribute('aria-pressed', c.classList.contains('on'));
+      $('input', m).value = $$('.chip.on', m).map(x => x.dataset.m).join(',');
+    });
+    $('#setq').oninput = () => this.show();
     const srvOf = n => (S && S.gb.servers || []).find(x => (x.name || x.code) === n);      // listede ad varsa ad gösterilir; ad da kod da kabul edilir
     if ($('#gbsrvbox')) combo($('#gbsrvbox'), { items: () => (S && S.gb.servers || []).map(x => x.name || x.code), cur: () => S && (S.gb.server_name || S.gb.server) || '', allowNew: true, newText: 'bu adı/kodu kullan ↵', pick: () => {},
       right: n => { const o = srvOf(n); return o ? (o.buy ? 'alış ' + fPrice(o.buy) + ' ₺' : '') + (o.name ? ' · ' + o.code : '') : ''; },
       emptyText: 'Sunucu listesi, API ilk kez yanıt verdiğinde dolar. Sunucunun adını ya da kodunu yazabilirsin.' });
+    this.show();
+  },
+  // Seçili bölümü gösterir; arama kutusu doluysa bütün bölümlerdeki eşleşen satırları
+  show() {
+    const qe = $('#setq');
+    if (!qe) return;
+    const q = qe.value.trim().toLocaleLowerCase('tr');
+    let any = false;
+    $$('#set .fld').forEach(f => { f.style.display = !q || f.dataset.s.includes(q) ? '' : 'none'; });
+    $$('#set .setgrp').forEach(g => {
+      $$('.card', g).forEach(c => { c.style.display = !q || $$('.fld', c).some(f => f.style.display !== 'none') ? '' : 'none'; });
+      const vis = q ? $$('.card', g).some(c => c.style.display !== 'none') : +g.dataset.g === setTab;
+      g.style.display = vis ? '' : 'none';
+      any = any || vis;
+    });
+    $$('#set .setside button').forEach(b => b.classList.toggle('on', !q && +b.dataset.v === setTab));
+    $('#setnone').hidden = any;
   },
   collect() {
     const c = {};
@@ -758,15 +885,18 @@ PAGES.ayarlar = {
   },
   update() {
     const tone = { good: 'var(--green)', warn: 'var(--amber)', amber: 'var(--amber)', gold: 'var(--gold)', muted: 'var(--mut)' };
-    const t = $('#tglbl'), u = $('#updlbl'), m = $('#mktlbl'), g = $('#gblbl');
+    const t = $('#tglbl'), u = $('#updlbl'), m = $('#mktlbl'), g = $('#gblbl'), c = $('#calllbl');
     if (g && S.gb) {
       g.textContent = S.gb.label || ''; g.style.color = tone[S.gb.tone] || tone.muted;
       const sv = $('#set [data-k="gb_server"]');             // tek sunucu geldiyse / başka yerden seçildiyse alana yazılır
       if (sv && S.gb.server && document.activeElement !== sv && (!sv.value || this.srv !== S.gb.server)) sv.value = S.gb.server;
       this.srv = S.gb.server;
+      const mv = $('#set [data-k="gb_manual"]');             // Canlı'daki pencereden değiştiyse alan da güncellensin
+      if (mv && document.activeElement !== mv && this.man !== S.gb.manual) { if (this.man !== undefined) mv.value = S.gb.manual; this.man = S.gb.manual; }
     }
     if (m && S.market) { m.textContent = S.market.label || ''; m.style.color = tone[S.market.tone] || tone.muted; }
     if (t) { t.textContent = S.tg.label || ''; t.style.color = tone[S.tg.tone] || tone.muted; }
+    if (c && S.call) { c.textContent = S.call.label || ''; c.style.color = tone[S.call.tone] || tone.muted; }
     if (u) { u.textContent = 'Kurulu sürüm v' + S.v + ' · ' + S.upd.label + (S.upd.notes ? ' — ' + S.upd.notes : ''); u.style.color = tone[S.upd.tone] || tone.muted; }
   }
 };
@@ -891,7 +1021,9 @@ const ACT = {
   gbdlg: () => gbDialog(), goto(v) { closeModal(); location.hash = '#/' + v; },
   goal: () => goalDialog(), efilter(v) { eFilter = v; PAGES.olaylar.update(); },
   detail() { detail = !detail; dLock = Date.now() + 2500; act('pref', { k: 'live_detail', v: detail }); render(); },   // Canlı: durum şeridinin ayrıntı kartları
-  setgo(v) { const c = $('#set [data-sec="' + v + '"]'); if (c) c.scrollIntoView({ behavior: 'smooth', block: 'start' }); },
+  setgo(v) { setTab = +v; const q = $('#setq'); if (q) q.value = ''; PAGES.ayarlar.show(); $('#page').scrollTop = 0; },      // Ayarlar: bölüm seç
+  costdlg: () => costDialog(), tgmenu: async () => { if (await act('tg_menu')) toast('Menü Telegram’a gönderildi'); },
+  async calltest() { const c = await act('cfg_save', { cfg: PAGES.ayarlar.collect() }); if (!c) return; CFG = c.cfg; if (await act('call_test')) toast('Deneme araması isteniyor… sonuç aşağıdaki satırda.'); },
   minitoggle: () => act('mini'), kucuktoggle: () => act('kucuk'),
   item: v => itemDialog(v), person: v => personDialog(v), newitem: () => itemDialog(''),
   shot: v => modal('<img alt="Olay anı" src="/api/shot?f=' + encodeURIComponent(v) + '&k=' + encodeURIComponent(KEY) + '" style="max-width:100%;display:block"><div style="margin-top:12px"><button class="btn gold" data-act="close">Kapat</button></div>', true),

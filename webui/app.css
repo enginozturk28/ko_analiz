@@ -197,7 +197,19 @@ td.r,table.t th.r{text-align:right}
 .sw::after{content:"";position:absolute;top:3px;left:3px;width:18px;height:18px;border-radius:50%;background:#fff;transition:left .12s}
 .sw.on{background:var(--green)}.sw.on::after{left:21px}
 .savebar{position:sticky;bottom:-18px;display:flex;align-items:center;gap:12px;margin:12px -18px -18px;padding:10px 18px;background:var(--bar);border-top:1px solid var(--line)}
-.setnav{position:sticky;top:-16px;z-index:5;display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:-16px -18px 12px;padding:12px 18px;background:var(--bg);border-bottom:1px solid var(--line)}
+/* solda bölüm listesi, sağda seçili bölüm */
+.setwrap{display:grid;grid-template-columns:230px minmax(0,1fr);gap:18px;align-items:start}
+.setside{position:sticky;top:0;display:flex;flex-direction:column;gap:2px}
+.setside .in{width:100%;margin-bottom:8px}
+.setside button{display:block;text-align:left;padding:7px 12px;border:0;border-radius:var(--rs);background:none;color:var(--mut)}
+.setside button b{display:block;font-weight:500;color:var(--fg)}
+.setside button small{display:block;font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.setside button:hover{background:var(--tile)}
+.setside button.on{background:var(--goldbg)}.setside button.on b{color:var(--gold2);font-weight:600}
+.setmain{max-width:780px;min-width:0}
+.fld.col{flex-direction:column;align-items:stretch;gap:8px}
+.multi{display:flex;flex-wrap:wrap;gap:6px}
+@media (max-width:860px){.setwrap{grid-template-columns:minmax(0,1fr)}.setside{position:static}}
 
 /* ---- pencereler */
 #modal{position:fixed;inset:0;background:rgba(4,6,10,.7);display:grid;place-items:center;z-index:20;padding:20px}

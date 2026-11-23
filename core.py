@@ -6,7 +6,7 @@ import os, re, sys, json, time, difflib, datetime, html, collections, threading
 import numpy as np
 import cv2
 
-VERSION = "4.9"
+VERSION = "4.10"
 FROZEN = getattr(sys, "frozen", False)
 # Ayarlar, raporlar, geçmiş: exe'nin / betiğin yanında. Gömülü dosyalar (Tesseract): exe'nin içinde.
 APP_DIR = os.path.dirname(os.path.abspath(sys.executable if FROZEN else __file__))
@@ -151,6 +151,18 @@ DEFAULT_CONFIG = {
     "overlay_alpha": 95,            # opaklık (%)
     "overlay_game_only": True,      # yalnızca oyun (ya da KO Takip) öndeyken göster
     "goal": 0,                      # oturum hedefi (coin); 0 = yok
+    "overlay_fields": "sure,kazanc,tl,saatte,mob",     # mini pencerede gösterilen satırlar (bkz. OVERLAY_FIELDS)
+    # masraf: Genie ve Magic Hammer 'cash' ile alınır (TL); iksirler coin ile. Genie süreden, Hammer ve iksirler
+    # mesaj kutusundaki 'Using ...' satırlarından sayılır.
+    "cost_enabled": True, "cash_tl": "0,5875",          # 1 Cash kaç TL
+    "cost_genie": True, "genie_cash": 149, "genie_hours": 20,      # 1 paket Genie: kaç Cash, kaç saat çalışır
+    "cost_hammer": True, "hammer_cash": 99, "hammer_count": 30,    # 1 paket Magic Hammer: kaç Cash, kaç adet
+    "cost_pots": True,
+    "gb_manual": "",                # GB fiyatı (TL) elle: API fiyat veremezse kullanılır
+    # kritik uyarıda telefon araması (Telegram üzerinden sesli arama; CallMeBot adlı üçüncü taraf servis)
+    "call_enabled": False, "call_user": "", "call_events": "dead,dc,oyun,donma", "call_lang": "tr-TR-Standard-A",
+    "call_repeat": 2,
+    "tg_buttons": True,             # Telegram bildirimlerinin altında hazır düğmeler
     "live_detail": False,           # Canlı sayfasında durum şeridinin altındaki ayrıntı kartları açık mı
     "scope": "me",
     "feed_filter": "all",       # Canlı sayfasındaki 'Son droplar': all = hepsi | items = yalnızca eşyalar | valuable = yalnızca değerli
@@ -214,7 +226,82 @@ def load_config(path):
 _LIMITS = {"self_hp_threshold": (1, 90), "freeze_sec": (15, 600), "inv_warn_min": (0, 120), "fps": (1, 6), "genie_minutes": (1, 120), "inv_free": (0, 20), "inv_cols": (1, 12), "inv_rows": (1, 10),
            "hp_threshold": (1, 99), "hp_seconds": (0, 120), "stop_after_h": (0, 48), "ref_party": (0, 8),
            "autosave_min": (1, 120), "market_minutes": (15, 240), "gb_minutes": (10, 1440),
-           "gb_coin": (1, 10 ** 12), "overlay_alpha": (30, 100), "goal": (0, 10 ** 13)}
+           "gb_coin": (1, 10 ** 12), "overlay_alpha": (30, 100), "goal": (0, 10 ** 13),
+           "genie_cash": (0, 100000), "genie_hours": (1, 10000), "hammer_cash": (0, 100000), "hammer_count": (1, 10000),
+           "call_repeat": (1, 5)}
+
+# mini pencerede (oyun üstü) gösterilebilen satırlar, gösterim sırasıyla
+OVERLAY_FIELDS = collections.OrderedDict([
+    ("sure", "Süre"), ("kazanc", "Kazanç"), ("tl", "TL karşılığı"), ("saatte", "Saatlik ortalama"),
+    ("saatte_tl", "Saatlik TL"), ("coin", "Coin"), ("mob", "Kesilen mob"), ("masraf", "Masraf"), ("net", "Net kazanç"),
+    ("hedef", "Hedef"), ("envanter", "Envanter"), ("parti", "Parti"), ("can", "Can"), ("son", "Son drop")])
+CALL_EVENTS = collections.OrderedDict([
+    ("dead", "Karakter öldü"), ("dc", "Bağlantı koptu"), ("oyun", "Oyun kapandı"), ("donma", "Oyun dondu"),
+    ("envanter", "Envanter dolu"), ("parti", "Parti azaldı"), ("can", "Can düşük"), ("genie", "Genie kapalı")])
+
+
+def parse_dec(v, default=0.0):
+    """Ondalıklı sayı: '0,5875' / '0.5875' / 380 -> float (anlaşılamazsa default)."""
+    if isinstance(v, (int, float)) and not isinstance(v, bool):
+        return float(v)
+    s = str(v or "").strip().replace("₺", "").replace("TL", "").replace(" ", "")
+    if "," in s:
+        s = s.replace(".", "").replace(",", ".")
+    try:
+        return float(s)
+    except ValueError:
+        return default
+
+
+def gb_price(cfg):
+    """Kullanılacak GB fiyatı (TL): (fiyat ya da None, kaynak 'api' | 'elle' | '').
+    API'den alınan fiyat 12 saatten yeniyse o; değilse elle girilen; o da yoksa eski API fiyatı."""
+    g = cfg.get("_gb") if isinstance(cfg.get("_gb"), dict) else {}
+    api = g.get("buy") if cfg.get("gb_enabled") else None
+    man = parse_dec(cfg.get("gb_manual"), 0.0)
+    man = man if 0 < man < 1e7 else None
+    if api and (not man or time.time() - (g.get("at") or 0) < 12 * 3600):
+        return float(api), "api"
+    if man:
+        return man, "elle"
+    return None, ""
+
+
+def costs(cfg, active_sec, hammers, uses, prices, use_kinds):
+    """Oturumun masrafı. Genie süreden (aktif süre boyunca çalıştığı varsayılır), Magic Hammer ve iksirler sayıdan.
+    Genie ve Hammer 'cash' ile alınır (TL); iksirler coin ile. GB fiyatı biliniyorsa ikisi birbirine çevrilir.
+    Dönüş: {"on", "rows": [{"k", "label", "n", "unit", "tl", "coin"}], "cash_tl", "pot_coin",
+            "tl" (toplam TL; GB fiyatı yoksa yalnızca cash kısmı), "coin" (toplam coin karşılığı ya da None),
+            "partial" (GB fiyatı olmadığı için toplam eksik mi)}"""
+    if not cfg.get("cost_enabled"):
+        return {"on": False}
+    rate = parse_dec(cfg.get("cash_tl"), 0.0)
+    gbp, _src = gb_price(cfg)
+    per_gb = int(cfg.get("gb_coin") or 0)
+    conv = bool(gbp and per_gb)
+    rows, cash, pot = [], 0.0, 0
+    if cfg.get("cost_genie") and rate > 0:
+        per_h = int(cfg.get("genie_cash") or 0) * rate / max(1, int(cfg.get("genie_hours") or 1))
+        tl = max(0, active_sec) / 3600.0 * per_h
+        rows.append({"k": "genie", "label": "Genie", "n": int(active_sec), "unit": per_h, "tl": tl, "coin": None})
+        cash += tl
+    if cfg.get("cost_hammer") and rate > 0:
+        per = int(cfg.get("hammer_cash") or 0) * rate / max(1, int(cfg.get("hammer_count") or 1))
+        rows.append({"k": "hammer", "label": "Magic Hammer", "n": int(hammers), "unit": per, "tl": hammers * per, "coin": None})
+        cash += hammers * per
+    if cfg.get("cost_pots"):
+        for kind, label in (("hp", "Can potu"), ("mp", "Mana potu")):
+            its = {l: c for l, c in (uses or {}).items() if use_kinds.get(l) == kind}
+            if its:
+                coin = sum(c * prices.get(l, 0) for l, c in its.items())
+                rows.append({"k": kind, "label": label, "n": sum(its.values()), "unit": None, "coin": coin,
+                             "tl": coin / float(per_gb) * gbp if conv else None, "items": its})
+                pot += coin
+    return {"on": True, "rows": rows, "cash_tl": cash, "pot_coin": pot,
+            "tl": cash + (pot / float(per_gb) * gbp if conv else 0.0),
+            "coin": int(pot + cash / gbp * per_gb) if conv else (pot if not cash else None),
+            "partial": bool(pot and not conv),          # iksirlerin TL karşılığı bilinmiyor (GB fiyatı yok)
+            "gb": gbp}
 
 
 def fmt_tl(v):
@@ -527,6 +614,8 @@ def fuzzy_find(text, key, thr=0.78):
 
 def fmt_coin(n):
     n = int(n)
+    if n < 0:                                   # (divmod eksi sayıda aşağı yuvarlar: -2,3M "-3M 657K" çıkıyordu)
+        return "-" + fmt_coin(-n)
     m, r = divmod(n, 1000000)
     k = r // 1000
     if m:
@@ -680,8 +769,11 @@ class NameBook(object):
             return ("p", sc[0][1]), b1
         return None, b1
 
-    def resolve(self, raw, party_only=False):
-        """party_only: partideyken drop satırları sadece parti üyelerinden gelir; en yakın üye seçilir."""
+    def resolve(self, raw, party_only=False, strict=False):
+        """party_only: partideyken drop satırları sadece parti üyelerinden gelir; en yakın üye seçilir.
+        strict: parti panelinde adı bilinmeyen bir üye var ('Üye 6'). Bu durumda bilinen bir üyeye yalnızca gerçekten
+        benzeyen (>= 0,8) ad bağlanır; orta benzerlikteki düzgün bir ad büyük olasılıkla O yeni üyedir.
+        (4.9: listede olmayan NaughtyHunter'ın dropları, adı benzediği için NaughtyThief'e yazılabiliyordu.)"""
         nm = _clean_name(raw)
         if len(nm) < 3:
             return None
@@ -689,9 +781,9 @@ class NameBook(object):
         if sc:
             b1 = sc[0][0]
             b2 = sc[1][0] if len(sc) > 1 else 0.0
-            if b1 >= 0.8 or (b1 >= 0.6 and b1 - b2 >= 0.15):
+            if b1 >= 0.8 or (not strict and b1 >= 0.6 and b1 - b2 >= 0.15):
                 return ("p", sc[0][1])
-            if b1 >= 0.75 and b1 - b2 >= 0.1:
+            if not strict and b1 >= 0.75 and b1 - b2 >= 0.1:
                 return ("p", sc[0][1])
             # 4.0.1: yalnızca rakam içeren (OCR'ın bozduğu: 54mGG, 2aMGsS) adlar en yakın üyeye bağlanır.
             # 'SilentBoss' gibi düzgün okunmuş ama listede olmayan bir ad ayrı kişidir; SilentArcher'a yazılmaz.
@@ -699,11 +791,31 @@ class NameBook(object):
                 self.party.add(nm, sc[0][1])
                 return ("p", sc[0][1])
             if party_only:
+                k = self._clipped(nm)
+                if k is not None:
+                    return ("p", k)             # başı kesik okunmuş ad: yeni (sahte) kişi açma, yazımı da öğrenme
                 return ("p", self.party.add(nm))
         so = self.other.scores(nm)
         if so and so[0][0] >= 0.8:
             return ("o", self.other.add(nm, so[0][1]))
         return ("o", self.other.add(nm))
+
+    def _clipped(self, nm):
+        """Satırın başı kesik okunmuşsa ad, bir parti üyesinin adının SONU olur: 'herif' <- Degisikherif.
+        Kesilen yer bir harfin ortasına denk gelebilir ('wcher' <- SilentArcher): ilk harf atılarak da denenir.
+        Yalnızca TEK bir üyeye uyuyorsa o üyenin anahtarı döner. (Mesaj kutusu bölgesi yazıyı keserse — 4.9'da
+        böyle bir oturumda değerli drop 'wcher' adlı sahte bir kişiye yazılmıştı — dropların sahibi şaşmasın.)"""
+        d = _nk(nm)
+        for tail, need in ((d, 4), (d[1:], 3)):
+            if len(tail) < need:
+                continue
+            hits = [k for k in self.party.spell
+                    if len(_nk(self.party.display(k))) >= len(tail) + 2 and _nk(self.party.display(k)).endswith(tail)]
+            if len(hits) == 1:
+                return hits[0]
+            if hits:
+                return None
+        return None
 
     def display(self, key):
         ns, k = key
@@ -1002,6 +1114,24 @@ def build_report(t):
         tv = sum((s.get("track_value") or {}).values())
         if tv:
             lines.append("Kazanç dışı     : %s (kazanca katılmadı)" % fmt_coin(tv))
+    co = s.get("cost") or {}
+    if co.get("on") and co.get("rows"):
+        parts = []
+        for r in co["rows"]:
+            if r["k"] == "genie":
+                parts.append("Genie %s × %s TL/sa = %s TL" % (_hms(r["n"]), fmt_tl(round(r["unit"], 2)), fmt_tl(round(r["tl"], 2))))
+            elif r["k"] == "hammer":
+                parts.append("Magic Hammer %d × %s TL = %s TL" % (r["n"], fmt_tl(round(r["unit"], 2)), fmt_tl(round(r["tl"], 2))))
+            else:
+                parts.append("%s %d adet = %s coin%s" % (r["label"], r["n"], fmt_coin(r["coin"]),
+                                                       " (%s TL)" % fmt_tl(round(r["tl"], 2)) if r.get("tl") is not None else ""))
+        lines.append("Masraf          : ~%s TL%s" % (fmt_tl(round(co["tl"], 2)), " + iksirler (GB fiyatı yok)" if co.get("partial") else ""))
+        lines += ["   " + p for p in parts]
+        if co.get("coin") is not None and co.get("gb"):
+            me = s.get("value_me", 0)
+            per_gb_tl = co["gb"]
+            lines.append("Net kazancın    : %s coin%s" % (
+                fmt_coin(me - co["coin"]), "  (~%s TL)" % fmt_tl(round((me - co["coin"]) * per_gb_tl / float(max(1, s.get("gb_coin") or 100000000)), 2))))
     mb = mob_stats(dict(s, active_sec=dur))
     if mb["n"]:
         v = "Kesilen mob     : %s" % fmt_int(mb["n"])
