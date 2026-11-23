@@ -300,18 +300,26 @@ def _plain(body):
 
 
 def call_result(body, user=""):
-    """Servis yanıtını yorumlar: (başarılı_mı, Türkçe açıklama)."""
+    """Servis yanıtını yorumlar: (durum, Türkçe açıklama, servisin yanıtının tamamı).
+    durum: "ok" (arama yapıldı) | "busy" (hat dolu / geçici: sonra yeniden denenebilir) | "fail" (yeniden denemek boşuna).
+
+    Ücretsiz hat bütün kullanıcılarla ortaktır; doluyken servis isteği kabul eder ama aramayı YAPMAZ ve yanıtın sonunda
+    'Error: FLOOD - Too many users making calls at this time. This call was skipped.' yazar (4.10.1 bunu 'gönderildi'
+    sanıyordu). Bu durum "busy" sayılır."""
     plain = _plain(body)
     low = plain.lower()
+    full = re.sub(r"(?i)checking authorization for \S+\s*|using bot: \S+\s*", "", plain).strip()[:900]
     if "not authorized" in low or "is not received" in low:
-        return False, ("CallMeBot'a izin verilmemiş (%s). Tarayıcıda %s sayfasını açıp Telegram hesabınla izin ver "
-                       "(ya da Telegram'da @CallMeBot_txtbot'a /start yaz), sonra yeniden dene." % (user or "kullanıcı", CALL_AUTH))
+        return "fail", ("CallMeBot'a izin verilmemiş (%s). Tarayıcıda %s sayfasını açıp Telegram hesabınla izin ver "
+                        "(ya da Telegram'da @CallMeBot_txtbot'a /start yaz), sonra yeniden dene." % (user or "kullanıcı", CALL_AUTH)), full
     if "wrong format" in low:
-        return False, "Kullanıcı adı biçimi yanlış. Telegram kullanıcı adını @ad biçiminde ya da numaranı +90… biçiminde yaz."
-    if low.startswith("error") or "error:" in low[:200]:
-        return False, plain[:200]
-    msg = re.sub(r"(?i)checking authorization for \S+\s*|using bot: \S+\s*", "", plain).strip()
-    return True, (msg[:180] or "istek kabul edildi")
+        return "fail", "Kullanıcı adı biçimi yanlış. Telegram kullanıcı adını @ad biçiminde ya da numaranı +90… biçiminde yaz.", full
+    if "flood" in low or "too many users" in low or "call was skipped" in low or re.search(r"line is busy(?!\.\.\.)", low):
+        return "busy", "servisin ortak hattı şu an dolu (çok fazla kullanıcı arıyor); arama atlandı.", full
+    m = re.search(r"(?i)error\s*:?\s*(.{0,160})", plain)
+    if m:
+        return "fail", "servis hata verdi: %s" % (m.group(1).strip() or plain[:160]), full
+    return "ok", "arama yapıldı.", full
 
 
 def voice_call(user, text, lang="tr-TR-Standard-A", rpt=2, timeout=75):
@@ -321,7 +329,7 @@ def voice_call(user, text, lang="tr-TR-Standard-A", rpt=2, timeout=75):
     'Telegram Call API'). Kullanıcı önce bir kez CallMeBot'a izin vermelidir: api2.callmebot.com/txt/auth.php
     sayfasından (ya da Telegram'da @CallMeBot_txtbot'a /start yazarak).
     user: Telegram kullanıcı adı (@ad) ya da uluslararası biçimde numara (+90...). Metin en çok 256 karakterdir.
-    Servise yalnızca kullanıcı adı/numara ve okunacak uyarı metni gider. Dönüş: (başarılı_mı, açıklama)."""
+    Servise yalnızca kullanıcı adı/numara ve okunacak uyarı metni gider. Dönüş: call_result() üçlüsü."""
     user = (user or "").strip()
     if user and user[0] not in "@+":
         user = ("+" if user.isdigit() else "@") + user              # '@' ya da '+' unutulmuşsa tamamla
@@ -331,6 +339,6 @@ def voice_call(user, text, lang="tr-TR-Standard-A", rpt=2, timeout=75):
         rq = urllib.request.Request(CALL_URL + "?" + q, headers={"User-Agent": "KO-Takip"})
         with urllib.request.urlopen(rq, timeout=timeout) as r:      # servis yanıtı arama bitince döner
             body = r.read(6000).decode("utf-8", "replace")
-    except Exception as e:
-        return False, "servise ulaşılamadı (%s)" % str(getattr(e, "reason", e))[:60]
+    except Exception as e:                                           # ağ sorunu geçici olabilir: yeniden denenir
+        return "busy", "servise ulaşılamadı (%s)." % str(getattr(e, "reason", e))[:60], ""
     return call_result(body, user)

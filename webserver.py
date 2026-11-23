@@ -224,7 +224,9 @@ class Server(object):
         elif a == "gb_manual":
             return {"manual": e.set_gb_manual(b.get("v"))}
         elif a == "call_test":
-            e.call_now("KO Takip deneme araması. Bu bir denemedir.", test=True)
+            e.call_now()
+        elif a == "seen":                            # pencereye geçildi / tıklandı: kullanıcı uygulamaya baktı
+            e.ui_touch = time.time()
         elif a == "pref":
             return {"value": e.set_pref(b.get("k"), b.get("v"))}
         elif a == "topmost":

@@ -1,5 +1,27 @@
-KO TAKIP v4.10.1 - kullanim
-===========================
+KO TAKIP v4.11 - kullanim
+=========================
+
+4.11 YENILIKLER (TELEFON ARAMASI)
+- ARAMA ARTIK SIRAYA GIRER, HEMEN YAPILMAZ: kritik uyaridan sonra 'Uyaridan kac sn sonra arasin' (varsayilan 45 sn)
+  kadar beklenir. Bu surede asagidakilerden biri olursa arama IPTAL edilir (bosuna aranmazsin):
+    * uyari seridinde 'Tamam, gordum'e basarsan,
+    * Telegram bildirimindeki 'Gordum' dugmesine basarsan,
+    * uygulama penceresine gecip bir yere tiklarsan (arka planda acik durmasi sayilmaz),
+    * uyari kendiliginden sona ererse.
+  Uyari seridinde ve Telegram bildiriminde 'N sn sonra aranacaksin' yazar.
+- HAT DOLUYSA YENIDEN DENER: CallMeBot'un ucretsiz hatti butun kullanicilarla ortaktir; yogunken istegi kabul edip
+  aramayi YAPMIYOR ('Error: FLOOD - Too many users making calls at this time. This call was skipped'). Onceki surum
+  bunu 'gonderildi' saniyordu. Artik bu durum taninir ve arama 60, 120, 180, 300 sn arayla yeniden denenir
+  ('Hat doluysa kac kez yeniden denesin', varsayilan 4); bu sirada uyariyi gorursen denemeler de iptal olur.
+- ISTEK SINIRLARI: servis ucretsiz hat icin bir sayi yayinlamiyor. Uygulama kendi sinirlarini uygular:
+  iki istek arasi en az 60 sn, saatte en cok 6, gunde en cok 30 istek (Ayarlar -> Telefon aramasi -> Istek sinirlari).
+  Sinir doluysa istek GONDERILMEZ; arama sirada bekler ve sira gelince (uyari hala suruyorsa ve gormediysen) yapilir.
+  'Deneme aramasi yap' dugmesi de bu sinirlara uyar.
+- ARAMA SONUCU: servis yanitinin tamami Ayarlar -> Telefon aramasi'nda 'Servisin yaniti' olarak ve Olaylar'da gorunur.
+  Telefon calmiyorsa: Telegram -> Ayarlar -> Gizlilik ve Guvenlik -> Aramalar -> 'Beni kimler arayabilir' HERKES olmali
+  (ya da 'Kisilerim' + @CallMeBot_API kisilere ekli); kullanici adin herkese gorunur olmali.
+  Not: ucretsiz hat yogun saatlerde aramayi hic yapamayabilir; kritik uyarilar icin tek basina guvenme.
+
 
 4.10.1 DUZELTME
 - TELEFON ARAMASI MESAJI: deneme aramasinda servis yaniti yerine anlamsiz bir betik metni ('window.dataLayer ...')

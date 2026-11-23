@@ -1,10 +1,10 @@
 {
-  "version": "4.10.1",
-  "date": "2026-11-23 23:45",
+  "version": "4.11",
+  "date": "2026-11-24 00:09",
   "exe": "KO_Takip.exe",
-  "size": 122783970,
-  "sha256": "8492817b7de75952f8641e8c515828b6f85f9fd17c3d37c50c116f908a81228c",
-  "notes": "Telefon araması deneme mesajı düzeltildi: servis yanıtı doğru okunuyor ve Türkçe açıklanıyor (izin verilmemişse nasıl izin verileceğini söyler)",
+  "size": 122788095,
+  "sha256": "df73f6252918a8465a810ade9b13bddb1067216c0ed71cb7f30df80ba14001b0",
+  "notes": "Telefon araması: uyarıdan sonra bekler ve görürsen iptal olur, hat doluysa yeniden dener, istek sınırlarına uyar; servis yanıtının tamamı gösterilir",
   "prices": {
     "file": "esyalar.varsayilan.json",
     "sha256": "aff9487da092beffa1ae331083c2fc66a1827e2caa675f42d8d809ecc62aab63"

@@ -85,7 +85,11 @@ class Engine(object):
                                  log_fn=lambda t: self._tg_error(t), action_fn=self._tg_action,
                                  state_fn=lambda: (self.worker is not None, bool(self.worker and self.worker.tracker.paused)))
         self._goal_hit = False
-        self.call = {"t": 0.0, "label": "", "tone": "muted"}       # telefon araması (CallMeBot): son arama zamanı / durumu
+        # telefon araması (CallMeBot): son arama zamanı / durumu; "detail" = servisin yanıtının tamamı;
+        # "pending" = sırada bekleyen arama {"text", "kind", "at", "due", "tries", "sending"}
+        self.call = {"t": 0.0, "label": "", "tone": "muted", "detail": "", "pending": None}
+        self._call_log = [float(t) for t in (self.cfg.get("_calls") or []) if isinstance(t, (int, float))]
+        self.ui_touch = 0.0             # arayüze en son ne zaman bakıldı (pencereye geçiş / tıklama): 'gördü' sayılır
         self._ov = {}                    # mini pencere için oyun penceresinin konumu (kısa süreli önbellek)
         self.overlay = overlay.Overlay(self.overlay_rows, self.cfg, self._overlay_area, log_fn=diag)
         self._setup_tray()
@@ -325,9 +329,9 @@ class Engine(object):
                                shot=None)
                     if level in ("alarm", "valuable"):
                         self._raise_alarm(text, level)
-                        self.tg.notify(text, level, photo_fn=lambda t=text: self._shot_path_for(t))
-                        if level == "alarm":
-                            self._maybe_call(kind, text)
+                        wait = self._maybe_call(kind, text) if level == "alarm" else None
+                        self.tg.notify(text + ("\n📞 %d sn içinde “Gördüm”e basmazsan telefonun aranacak." % wait
+                                               if wait is not None else ""), level, photo_fn=lambda t=text: self._shot_path_for(t))
                     elif level == "notice":
                         self.tg.notify(text, "notice")
 
@@ -382,6 +386,7 @@ class Engine(object):
                 if self.tray:
                     self.tray.set_title("KO Takip — %s · %s" % (core._hms(tr.active_seconds()), "duraklatıldı" if tr.paused
                                                                  else (", ".join(tr.active_alarms()) or "sorun yok")))
+            self._call_tick(now)
             self._scheduler()
             if self.cfg.get("update_check", True) and now - self.upd["last_check"] >= UPDATE_EVERY:
                 self.upd_check()
@@ -473,7 +478,10 @@ class Engine(object):
                 "spot": self.cfg.get("spot", ""), "spots": self.spots(), "muted": self.muted,
                 "scope": self.cfg.get("scope", "me"), "topmost": bool(self.cfg.get("topmost")),
                 "alarm": ({"text": a["text"], "kind": a["kind"], "time": a["time"],
-                           "active": a["kind"] == "valuable" or self._alarm_condition()} if a and not a["acked"] else None),
+                           "active": a["kind"] == "valuable" or self._alarm_condition(),
+                           "call_in": (max(0, int(self.call["pending"]["due"] - time.time()))
+                                       if self.call.get("pending") and not self.call["pending"]["sending"] else None)}
+                          if a and not a["acked"] else None),
                 "upd": {"available": bool(self.upd["info"]), "version": (self.upd["info"] or {}).get("version", ""),
                         "notes": (self.upd["info"] or {}).get("notes", ""), "busy": self.upd["busy"],
                         "label": self.upd["label"], "tone": self.upd["tone"], "can": updater.can_self_update()},
@@ -481,7 +489,7 @@ class Engine(object):
                 "events": [e for e in self.events if e["id"] > ev],
                 "tg": dict(self.tg_state), "setup_busy": self.setup["busy"],
                 "market": {"label": self.mkt["label"], "tone": self.mkt["tone"], "busy": self.mkt["busy"]},
-                "call": dict(self.call),
+                "call": {k: v for k, v in self.call.items() if k != "pending"},
                 "gb": {"label": self.gb["label"], "tone": self.gb["tone"], "busy": self.gb["busy"],
                        "on": bool(self.cfg.get("gb_enabled") or core.gb_price(self.cfg)[0]),
                        "buy": core.gb_price(self.cfg)[0], "src": core.gb_price(self.cfg)[1], "api": self.gb["buy"],
@@ -852,30 +860,124 @@ class Engine(object):
             return self.cfg["gb_manual"]
 
     # ================================================================== telefon araması (CallMeBot)
-    def _maybe_call(self, kind, text):
-        """Seçili kritik uyarılarda Telegram üzerinden sesli arama başlatır (en sık 2 dakikada bir)."""
-        if not (self.cfg.get("call_enabled") and (self.cfg.get("call_user") or "").strip()):
-            return
-        if kind not in [k.strip() for k in str(self.cfg.get("call_events") or "").split(",")]:
-            return
-        if time.time() - self.call["t"] < 120:
-            return
-        self.call_now("KO Takip uyarısı. " + text)
+    def _call_cfg(self, key, default):
+        try:
+            return int(self.cfg.get(key, default))
+        except (TypeError, ValueError):
+            return default
 
-    def call_now(self, text, test=False):
+    def _call_wait(self, now=None):
+        """Uygulamanın kendi istek sınırlarına göre bir sonraki arama isteğine kadar beklenecek süre (sn); 0 = şimdi olur.
+        Servis ücretsiz hat için sayı yayınlamıyor (hat doluyken 'FLOOD' deyip aramayı atlıyor). Servisi yormamak ve
+        engellenmemek için istekler arasında en az call_gap sn bırakılır; saatlik ve günlük istek sayısı sınırlanır."""
+        now = now or time.time()
+        log = self._call_log = [t for t in self._call_log if now - t < 86400]
+        gap, per_h, per_d = self._call_cfg("call_gap", 60), self._call_cfg("call_per_hour", 6), self._call_cfg("call_per_day", 30)
+        w = 0.0
+        if log:
+            w = max(w, log[-1] + gap - now)
+        hour = [t for t in log if now - t < 3600]
+        if len(hour) >= per_h:
+            w = max(w, hour[len(hour) - per_h] + 3600 - now)
+        if len(log) >= per_d:
+            w = max(w, log[len(log) - per_d] + 86400 - now)
+        return max(0.0, w)
+
+    def _maybe_call(self, kind, text):
+        """Seçili kritik uyarıda aramayı SIRAYA alır. Dönüş: kaç sn sonra aranacağı (aranmayacaksa None).
+        Arama hemen yapılmaz: call_delay sn beklenir. Bu sürede uyarı onaylanırsa ('Tamam, gördüm' / Telegram'da
+        'Gördüm'), uygulama penceresine bakılırsa ya da uyarı sona ererse arama iptal edilir (boşuna aranmazsın)."""
+        if not (self.cfg.get("call_enabled") and (self.cfg.get("call_user") or "").strip()):
+            return None
+        if kind not in [k.strip() for k in str(self.cfg.get("call_events") or "").split(",")]:
+            return None
+        now = time.time()
+        p = self.call.get("pending")
+        if p:                                    # sırada zaten bir arama var: metni yenile, süreyi uzatma
+            p["text"] = text
+            return max(0, int(p["due"] - now))
+        delay = max(0, self._call_cfg("call_delay", 45))
+        self.call["pending"] = {"text": text, "kind": kind, "at": now, "due": now + delay, "tries": 0, "sending": False}
+        self.call.update(tone="amber", detail="", label="Arama sırada: %d sn sonra aranacaksın (uyarıyı görürsen iptal olur)." % delay)
+        return delay
+
+    def _call_tick(self, now):
+        """Sıradaki aramayı yürütür (saniyede bir; motor kilidi altında çağrılır)."""
+        p = self.call.get("pending")
+        if not p or p["sending"]:
+            return
+        a, why = self.alarm, ""
+        if a is None:
+            why = "uyarı kalktı"
+        elif a.get("acked"):
+            why = "uyarıyı onayladın"
+        elif self.ui_touch > p["at"]:
+            why = "uygulamaya baktın"
+        elif not self._alarm_condition():
+            why = "uyarı sona erdi"
+        if why:
+            self.call["pending"] = None
+            self.call.update(tone="muted", label="Arama iptal edildi (%s): %s." % (datetime.datetime.now().strftime("%H:%M:%S"), why))
+            self.event("Telefon araması iptal edildi: %s" % why)
+            return
+        if now < p["due"]:
+            return
+        wait = self._call_wait(now)
+        if wait > 0:                             # kendi sınırımız dolu: istek GÖNDERİLMEZ, arama sırada bekler
+            self.call.update(tone="amber", label="Arama sırada: istek sınırı nedeniyle ~%s sonra aranacaksın." % (
+                "%d sn" % wait if wait < 120 else "%d dk" % round(wait / 60.0)))
+            return
+        self._call_send(p)
+
+    def _call_send(self, p):
+        """Arama isteğini gönderir (p: sıradaki arama; None = deneme araması). Kilit altında çağrılır."""
         user = (self.cfg.get("call_user") or "").strip()
-        if not user:
-            raise ValueError("Önce Telegram kullanıcı adını (@ad) ya da numaranı (+90...) yaz ve ayarları kaydet.")
-        self.call.update(t=time.time(), label="Aranıyor… (%s)" % datetime.datetime.now().strftime("%H:%M:%S"), tone="amber")
+        now = time.time()
+        self._call_log.append(now)
+        self.cfg["_calls"] = [int(t) for t in self._call_log][-200:]
+        self.save_cfg()
+        if p:
+            p["sending"] = True
+            p["tries"] += 1
+        text = ("KO Takip uyarısı. " + p["text"]) if p else "KO Takip deneme araması. Bu bir denemedir."
+        retries = max(0, self._call_cfg("call_retries", 4))
+        self.call.update(t=now, tone="amber", detail="", label="Aranıyor… (%s%s)" % (
+            datetime.datetime.now().strftime("%H:%M:%S"), " · deneme %d/%d" % (p["tries"], retries + 1) if p and p["tries"] > 1 else ""))
         lang, rpt = str(self.cfg.get("call_lang") or "tr-TR-Standard-A"), int(self.cfg.get("call_repeat") or 2)
 
         def job():
-            ok, msg = tgmod.voice_call(user, text, lang, rpt)
-            self.call.update(tone="good" if ok else "warn", label="%s (%s): %s" % (
-                "Arama isteği gönderildi" if ok else "Arama başlatılamadı", datetime.datetime.now().strftime("%H:%M:%S"), msg))
-            if not ok or test:
-                self.event("Telefon araması: %s" % self.call["label"], "info" if ok else "warn")
+            state, msg, full = tgmod.voice_call(user, text, lang, rpt)
+            hhmm = datetime.datetime.now().strftime("%H:%M:%S")
+            with self.lock:
+                if state == "busy" and p and self.call.get("pending") is p and p["tries"] <= retries:
+                    back = (60, 120, 180, 300)[min(p["tries"] - 1, 3)]          # hat dolu: aralığı açarak yeniden dene
+                    p["due"], p["sending"] = time.time() + back, False
+                    self.call.update(tone="amber", detail=full, label="Aranamadı (%s): %s %d sn sonra yeniden denenecek "
+                                     "(deneme %d/%d)." % (hhmm, msg, back, p["tries"], retries + 1))
+                    self.event("Telefon araması: %s Yeniden denenecek." % msg, "warn")
+                    return
+                if p and self.call.get("pending") is p:
+                    self.call["pending"] = None
+                if state == "ok":
+                    self.call.update(tone="good", detail=full, label="Arama yapıldı (%s). Telefon yine de çalmadıysa: Telegram → Ayarlar → "
+                                     "Gizlilik ve Güvenlik → Aramalar → “Beni kimler arayabilir: Herkes” olmalı." % hhmm)
+                else:
+                    self.call.update(tone="warn", detail=full, label="Aranamadı (%s): %s%s" % (
+                        hhmm, msg, " Biraz sonra yeniden dene." if state == "busy" else ""))
+                self.event("Telefon araması: %s%s" % (self.call["label"], " — servis yanıtı: " + full[:500] if full else ""),
+                           "info" if state == "ok" else "warn")
         threading.Thread(target=job, daemon=True).start()
+
+    def call_now(self):
+        """'Deneme araması yap' düğmesi: sıraya girmeden bir kez arar (uygulamanın istek sınırlarına uyar)."""
+        if not (self.cfg.get("call_user") or "").strip():
+            raise ValueError("Önce Telegram kullanıcı adını (@ad) ya da numaranı (+90...) yaz ve ayarları kaydet.")
+        with self.lock:
+            wait = self._call_wait()
+            if wait > 0:
+                raise ValueError("İstek sınırı: bir sonraki arama isteği %s sonra gönderilebilir." % (
+                    "%d sn" % wait if wait < 120 else "%d dk" % round(wait / 60.0)))
+            self._call_send(None)
 
     def item_save(self, name, price, kind, old=None, alias_of=None, alias=None, mx=None, use=None):
         """Eşya ekle/düzenle. alias_of verilirse 'alias' yazımı o eşyaya bağlanır (yanlış okunmuş ad).

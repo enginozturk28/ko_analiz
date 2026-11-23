@@ -6,7 +6,7 @@ import os, re, sys, json, time, difflib, datetime, html, collections, threading
 import numpy as np
 import cv2
 
-VERSION = "4.10.1"
+VERSION = "4.11"
 FROZEN = getattr(sys, "frozen", False)
 # Ayarlar, raporlar, geçmiş: exe'nin / betiğin yanında. Gömülü dosyalar (Tesseract): exe'nin içinde.
 APP_DIR = os.path.dirname(os.path.abspath(sys.executable if FROZEN else __file__))
@@ -162,6 +162,10 @@ DEFAULT_CONFIG = {
     # kritik uyarıda telefon araması (Telegram üzerinden sesli arama; CallMeBot adlı üçüncü taraf servis)
     "call_enabled": False, "call_user": "", "call_events": "dead,dc,oyun,donma", "call_lang": "tr-TR-Standard-A",
     "call_repeat": 2,
+    "call_delay": 45,               # uyarıdan kaç sn sonra aransın (bu sürede uyarı görülürse arama iptal olur)
+    "call_gap": 60, "call_per_hour": 6, "call_per_day": 30,     # uygulamanın kendi istek sınırları (servisi yormamak için)
+    "call_retries": 4,              # hat doluysa (FLOOD) en çok kaç kez yeniden denensin
+    "_calls": [],                   # gönderilen arama isteklerinin zamanları (sınır hesabı; yeniden açılışta da geçerli)
     "tg_buttons": True,             # Telegram bildirimlerinin altında hazır düğmeler
     "live_detail": False,           # Canlı sayfasında durum şeridinin altındaki ayrıntı kartları açık mı
     "scope": "me",
@@ -228,7 +232,8 @@ _LIMITS = {"self_hp_threshold": (1, 90), "freeze_sec": (15, 600), "inv_warn_min"
            "autosave_min": (1, 120), "market_minutes": (15, 240), "gb_minutes": (10, 1440),
            "gb_coin": (1, 10 ** 12), "overlay_alpha": (30, 100), "goal": (0, 10 ** 13),
            "genie_cash": (0, 100000), "genie_hours": (1, 10000), "hammer_cash": (0, 100000), "hammer_count": (1, 10000),
-           "call_repeat": (1, 5)}
+           "call_repeat": (1, 5), "call_delay": (0, 900), "call_gap": (30, 3600), "call_per_hour": (1, 60),
+           "call_per_day": (1, 500), "call_retries": (0, 10)}
 
 # mini pencerede (oyun üstü) gösterilebilen satırlar, gösterim sırasıyla
 OVERLAY_FIELDS = collections.OrderedDict([

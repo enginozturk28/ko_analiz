@@ -46,6 +46,18 @@ function report(where, e) {
   } catch (x) { /* yok say */ }
 }
 window.addEventListener('error', e => report('window', e.error || e.message));
+// Pencereye geçmek ya da içinde bir şeye basmak "uygulamaya baktım" demektir: sıradaki telefon araması iptal edilir.
+// (Arka planda süren durum sorguları sayılmaz; yalnızca gerçek etkileşim.)
+let seenAt = 0;
+function seen() {
+  if (document.visibilityState !== 'visible' || Date.now() - seenAt < 4000) return;
+  seenAt = Date.now();
+  fetch('/api/do', { method: 'POST', headers: { 'X-KT': KEY, 'Content-Type': 'application/json' }, body: JSON.stringify({ a: 'seen' }) }).catch(() => {});
+}
+window.addEventListener('focus', seen);
+document.addEventListener('visibilitychange', seen);
+document.addEventListener('pointerdown', seen, true);
+document.addEventListener('keydown', seen, true);
 window.addEventListener('unhandledrejection', e => report('promise', e.reason));
 async function act(a, args) {
   try {
@@ -133,7 +145,8 @@ function render() {
   if (s.alarm) {
     const a = s.alarm, cls = a.kind === 'valuable' ? 'valuable' : (a.active ? 'alarm' : 'past');
     ban = '<div class="ban ' + cls + '" role="alert"><div class="t">' + (a.kind === 'valuable' ? 'Değerli drop' : (a.active ? 'Uyarı' : 'Son uyarı')) + '</div><div>' + esc(a.text.replace(/^DEĞERLİ DROP:\s*/, '')) +
-      '</div><div class="sub">' + esc(a.time) + (a.kind !== 'valuable' && !a.active ? ' · şu an normal' : '') + '</div><div class="grow"></div><button class="btn sm ghost" data-act="ack">Tamam, gördüm</button></div>';
+      '</div><div class="sub">' + esc(a.time) + (a.kind !== 'valuable' && !a.active ? ' · şu an normal' : '') + (a.call_in != null ? ' · 📞 ' + a.call_in + ' sn sonra aranacaksın' : '') +
+      '</div><div class="grow"></div><button class="btn sm ghost" data-act="ack">Tamam, gördüm</button></div>';
   }
   put($('#alarm'), ban);
   put($('#tabs'), TABS.map(([k, t]) => '<a href="#/' + k + '"' + (k === route ? ' class="on" aria-current="page"' : '') + '>' + t + (k === 'olaylar' && unread ? '<span class="badge">' + unread + '</span>' : '') + '</a>').join(''));
@@ -768,8 +781,14 @@ const SET = [
       ['call_enabled', 'Kritik uyarıda ara', 'telefon, gelen Telegram araması gibi çalar ve uyarı okunur', 'bool'],
       ['call_user', 'Telegram kullanıcı adın', '@ad ya da +90… biçiminde numara', 'text'],
       ['call_events', 'Hangi uyarılarda arasın', '', 'multi', CALL_EVENTS],
+      ['call_delay', 'Uyarıdan kaç sn sonra arasın', 'bu sürede uyarıyı görürsen arama iptal olur', 'int'],
+      ['call_retries', 'Hat doluysa kaç kez yeniden denesin', 'servis “FLOOD” derse aralığı açarak', 'int'],
       ['call_repeat', 'Mesaj kaç kez okunsun', '1–5', 'int'],
-      ['call_lang', 'Ses', 'tr-TR-Standard-A … E', 'text']], 'call']]],
+      ['call_lang', 'Ses', 'tr-TR-Standard-A … E', 'text']], 'call'],
+    ['İstek sınırları', [
+      ['call_gap', 'İki istek arası en az (sn)', 'en az 30', 'int'],
+      ['call_per_hour', 'Saatte en çok istek', '', 'int'],
+      ['call_per_day', 'Günde en çok istek', '', 'int']], 'calllim']]],
   ['Pencereler', 'Küçük pencere ve oyun üstü mini pencere', [
     ['Mini pencere (oyun üstü, saydam)', [
       ['mini_start', 'Açılışta mini pencereyi aç', 'oyunun üstünde durur; tıklamaları oyuna geçirir', 'bool'],
@@ -808,8 +827,11 @@ const SET_EXTRA = {
   tgmenu: () => btns('<button class="btn sm" data-act="tgmenu">Menüyü Telegram’a gönder</button>') +
     note('Komutları ezberlemen gerekmez: Telegram’da yazı kutusunun yanındaki <b>Menü (/)</b> düğmesi bütün komutları listeler; <b>/menu</b> ise Durum, Görüntü, Değerli droplar, Rapor, Başlat / Duraklat / Durdur düğmelerini gönderir. “Durdur” önce onay ister.'),
   call: () => btns('<button class="btn sm" data-act="calltest">Deneme araması yap</button>') + '<div id="calllbl" class="mut" style="font-size:13px;margin-top:8px"></div>' +
-    note('Telegram botları arama yapamadığı için <b>CallMeBot</b> adlı ücretsiz üçüncü taraf servis kullanılır. <b>Önce bir kez izin vermen gerekir:</b> tarayıcıda <b>api2.callmebot.com/txt/auth.php</b> sayfasını açıp Telegram hesabınla izin ver (ya da Telegram’da <b>@CallMeBot_txtbot</b>’a /start yaz). İzin verilmeden deneme araması “izin verilmemiş” der. Servise yalnızca kullanıcı adın ve okunacak uyarı metni gider. ' +
+    '<div id="calldet" class="mut" style="font-size:12px;margin-top:6px;white-space:pre-wrap"></div>' +
+    note('Telegram botları arama yapamadığı için <b>CallMeBot</b> adlı ücretsiz üçüncü taraf servis kullanılır. <b>Önce bir kez izin vermen gerekir:</b> tarayıcıda <b>api2.callmebot.com/txt/auth.php</b> sayfasını açıp Telegram hesabınla izin ver (ya da Telegram’da <b>@CallMeBot_txtbot</b>’a /start yaz). İzin verilmeden deneme araması “izin verilmemiş” der. <b>Telefon çalmıyorsa</b> Telegram → Ayarlar → Gizlilik ve Güvenlik → Aramalar’da “Beni kimler arayabilir” <b>Herkes</b> olmalı (CallMeBot kişilerinde olmadığı için “Kişilerim” seçiliyse arama ulaşmaz). Ücretsiz ortak hat meşgulse arama gecikebilir. Servise yalnızca kullanıcı adın ve okunacak uyarı metni gider. ' +
       'Aramalar arasında en az 2 dakika beklenir. iPhone’da telefon çalar ama servisin bilinen bir sorunu yüzünden ses okunmayabilir. Telegram → Gizlilik → Aramalar’da aramalar kapalıysa çalmaz.'),
+  calllim: () => note('Sınır dolduğunda uygulama istek <b>göndermez</b>; arama sırada bekler ve sıra gelince (uyarı hâlâ sürüyorsa ve görmediysen) yapılır. CallMeBot ücretsiz hat için bir sayı yayınlamıyor; hat bütün kullanıcılarla ortak olduğu için yoğunken “FLOOD: çok fazla kullanıcı arıyor” deyip aramayı atlıyor. Bu durumda uygulama 60, 120, 180, 300 sn arayla yeniden dener.') +
+    note('<b>Arama şu durumlarda iptal olur:</b> uyarı şeridinde “Tamam, gördüm”e basarsan, Telegram bildirimindeki “Gördüm” düğmesine basarsan, uygulama penceresine geçip bir yere tıklarsan ya da uyarı kendiliğinden sona ererse.'),
   mini: () => btns('<button class="btn sm" data-act="minitoggle">Mini pencereyi aç / kapat</button>') +
     note('Kapatmak için bu düğmeyi, üstteki mini düğmesini ya da tepsi menüsünü kullan. Oyun “pencere” ya da “kenarlıksız pencere” kipinde olmalı. Değişiklikler “Ayarları kaydet”ten sonra geçerli olur.'),
   kucuk: () => btns('<button class="btn sm" data-act="kucuktoggle">Küçük pencereyi aç / kapat</button>'),
@@ -896,7 +918,11 @@ PAGES.ayarlar = {
     }
     if (m && S.market) { m.textContent = S.market.label || ''; m.style.color = tone[S.market.tone] || tone.muted; }
     if (t) { t.textContent = S.tg.label || ''; t.style.color = tone[S.tg.tone] || tone.muted; }
-    if (c && S.call) { c.textContent = S.call.label || ''; c.style.color = tone[S.call.tone] || tone.muted; }
+    if (c && S.call) {
+      c.textContent = S.call.label || ''; c.style.color = tone[S.call.tone] || tone.muted;
+      const cd = $('#calldet');                              // servisin yanıtının tamamı (aramanın sonucu en sonda yazar)
+      if (cd) cd.textContent = S.call.detail ? 'Servisin yanıtı: ' + S.call.detail : '';
+    }
     if (u) { u.textContent = 'Kurulu sürüm v' + S.v + ' · ' + S.upd.label + (S.upd.notes ? ' — ' + S.upd.notes : ''); u.style.color = tone[S.upd.tone] || tone.muted; }
   }
 };
