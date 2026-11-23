@@ -107,9 +107,9 @@ class Server(object):
                 ext = os.path.splitext(name)[1].lower()
                 if ext not in MIME or not os.path.isfile(path):
                     return self._send(404, "bulunamadı", "text/plain; charset=utf-8")
-                if name == "index.html" and "w=mini" in self.path:
+                if name == "index.html" and "w=kucuk" in self.path:
                     with open(path, encoding="utf-8") as f:
-                        return self._send(200, f.read().replace("<title>KO Takip</title>", "<title>KO Takip mini</title>"),
+                        return self._send(200, f.read().replace("<title>KO Takip</title>", "<title>KO Takip küçük</title>"),
                                           MIME[ext])
                 self._file(path, MIME[ext])
 
@@ -178,6 +178,10 @@ class Server(object):
             return {"ok": e.market_update(manual=True)}
         elif a == "gb_now":
             return {"ok": e.gb_update(manual=True)}
+        elif a == "gb_server":
+            return {"server": e.gb_set_server(b.get("server"))}
+        elif a == "feed_filter":
+            return {"feed_filter": e.set_feed_filter(b.get("v"))}
         elif a == "item_delete":
             e.item_delete(b.get("name"))
         elif a == "item_kind":
@@ -206,9 +210,15 @@ class Server(object):
             e.upd_check(manual=True)
         elif a == "upd_install":
             e.upd_install()
-        elif a == "mini":
+        elif a == "kucuk":                           # küçük pencere (oyunun yanında duran özet)
             if sh:
-                sh.toggle("mini")
+                sh.toggle("kucuk")
+        elif a == "mini":                            # mini pencere (oyunun üstünde, saydam)
+            return {"mini": e.overlay_toggle()}
+        elif a == "goal":
+            return {"goal": e.set_goal(b.get("v"))}
+        elif a == "pref":
+            return {"value": e.set_pref(b.get("k"), b.get("v"))}
         elif a == "topmost":
             e.cfg["topmost"] = bool(b.get("on"))
             e.save_cfg()

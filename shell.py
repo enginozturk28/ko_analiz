@@ -5,14 +5,16 @@ Arayüz bir web sayfasıdır; Windows'ta hazır gelen Microsoft Edge'in 'uygulam
 ayrı bir pencerede açılır (Edge yoksa Chrome, o da yoksa varsayılan tarayıcı). Ek kütüphane gerekmez. Edge kendi ayrı
 profil klasörünü kullanır (%LOCALAPPDATA%\\KO_Takip\\pencere): tarayıcı geçmişine/oturumlarına dokunmaz.
 
-Pencere kapatılınca uygulama tepside çalışmaya devam eder; 'mini' pencere oyunun üstünde duran küçük özettir."""
+Pencere kapatılınca uygulama tepside çalışmaya devam eder. 'kucuk' pencere, üstte duran küçük özettir (eski adı
+'mini'). Oyunun üstündeki saydam 'mini' pencere tarayıcı penceresi değildir: overlay.py."""
 import os, sys, time, threading, subprocess, webbrowser
 
 import capture
 
 IS_WIN = sys.platform.startswith("win")
-TITLES = {"main": "KO Takip", "mini": "KO Takip mini"}
-SIZES = {"main": (1380, 920), "mini": (410, 236)}
+TITLES = {"main": "KO Takip", "kucuk": "KO Takip küçük"}
+OLD_TITLES = ("KO Takip mini",)                  # 4.8 ve öncesinin 'mini' penceresi (güncellemeden kalmış olabilir)
+SIZES = {"main": (1380, 920), "kucuk": (360, 176)}
 
 if IS_WIN:
     import ctypes
@@ -54,7 +56,7 @@ class Shell(object):
     def hwnd(self, name):
         if not IS_WIN:
             return None
-        want = TITLES[name]
+        want = TITLES.get(name, name)
         for w in capture.list_windows():
             t = w["title"].strip()
             if (w["proc"] or "").lower() not in ("msedge.exe", "chrome.exe"):
@@ -82,7 +84,7 @@ class Shell(object):
         return self.hwnd(name) is not None
 
     def close_all(self):
-        for n in TITLES:
+        for n in tuple(TITLES) + OLD_TITLES:
             try:
                 self.close(n)
             except Exception:
@@ -90,20 +92,20 @@ class Shell(object):
 
     # ------------------------------------------------------------ açma
     def open(self, name="main"):
-        url = self.server.url("mini" if name == "mini" else "canli", name)
+        url = self.server.url("kucuk" if name == "kucuk" else "canli", name)
         w, h = SIZES[name]
         if self.browser:
             args = [self.browser, "--app=" + url, "--user-data-dir=" + self.profile, "--no-first-run",
                     "--no-default-browser-check", "--disable-sync", "--disable-extensions", "--disable-background-mode",
                     "--window-size=%d,%d" % (w, h)]
-            if name == "mini":
+            if name == "kucuk":
                 x = max(0, user32.GetSystemMetrics(0) - w - 24) if IS_WIN else 40
                 args.append("--window-position=%d,%d" % (x, 60))
             try:
                 os.makedirs(self.profile, exist_ok=True)
                 self._spawn(args)
-                if name == "mini":
-                    threading.Thread(target=self._place_mini, daemon=True).start()
+                if name == "kucuk":
+                    threading.Thread(target=self._place_small, daemon=True).start()
                 return True
             except Exception:
                 pass
@@ -135,12 +137,12 @@ class Shell(object):
             if IS_WIN and mei:
                 ctypes.windll.kernel32.SetDllDirectoryW(mei)
 
-    def _place_mini(self):
-        """Mini pencere açılınca: boyutunu ayarla, sağ üste koy, her zaman üstte tut."""
-        w, h = SIZES["mini"]
+    def _place_small(self):
+        """Küçük pencere açılınca: boyutunu ayarla, sağ üste koy, her zaman üstte tut."""
+        w, h = SIZES["kucuk"]
         for _ in range(40):
             time.sleep(0.25)
-            hw = self.hwnd("mini")
+            hw = self.hwnd("kucuk")
             if hw:
                 x = max(0, user32.GetSystemMetrics(0) - w - 24)
                 user32.SetWindowPos(hw, -1, x, 60, w, h, 0x0040)          # HWND_TOPMOST, SWP_SHOWWINDOW

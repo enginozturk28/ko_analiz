@@ -69,7 +69,7 @@ class ItemDB(object):
                     for k in ("m", "mx"):                  # piyasa bilgisi / 'piyasadan güncelleme' işareti
                         if k in it:
                             db.items[nm][k] = it[k]
-        else:                                   # ilk açılış: yerleşik liste + eski items.txt
+        else:                                   # ilk açılış: yerleşik liste (core.ITEM_VOCAB)
             for n in seed_names:
                 db.set(n, 0, False)
             if path:
@@ -254,9 +254,12 @@ class History(object):
         agg = collections.OrderedDict()
         for s in self.sessions:
             k = s.get("spot") or "(adsız)"
-            a = agg.setdefault(k, {"n": 0, "sec": 0, "coins": 0, "value": 0, "dead": 0})
+            a = agg.setdefault(k, {"n": 0, "sec": 0, "coins": 0, "value": 0, "dead": 0, "mobs": 0, "mob_sec": 0})
             a["n"] += 1
             a["sec"] += s.get("duration", 0)
+            if s.get("mobs"):                       # 4.9 öncesi oturumlarda mob sayısı yok: hız yalnızca olanlardan
+                a["mobs"] += s["mobs"]
+                a["mob_sec"] += s.get("duration", 0)
             a["coins"] += s.get("coins", 0)
             a["value"] += s.get("value_main", s.get("value_total", 0))
             a["dead"] += s.get("counts", {}).get("dead", 0)
@@ -286,6 +289,7 @@ def session_from_snapshot(s, spot, report_base):
         "spot": (spot or "").strip(),
         "start": s["started"], "end": s["ended"] or time.time(), "duration": dur,
         "main": s["main"], "coins": s["coins"], "gold_net": s.get("gold_net"),
+        "mobs": int(s.get("mobs", 0) or 0),
         "value_total": s["value_total"], "value_main": s["value"].get(s["main"], s["coins"]),
         "items": {n: dict(c) for n, c in s["items"].items()},
         "counts": dict(counts), "report": report_base or "",

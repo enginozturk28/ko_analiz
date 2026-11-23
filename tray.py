@@ -33,13 +33,18 @@ class Tray(object):
     """Menü: Göster, Başlat, Durdur ve Rapor, Çıkış. Geri çağrılar tepsi iş parçacığından gelir;
     arayüzde çalıştırmak çağıranın işi (kuyruk üzerinden)."""
 
-    def __init__(self, on_show, on_start, on_stop, on_quit, is_running, on_pause=None, is_paused=lambda: False):
+    def __init__(self, on_show, on_start, on_stop, on_quit, is_running, on_pause=None, is_paused=lambda: False,
+                 on_small=None, on_mini=None, mini_on=lambda: False):
         self.icon = None
         if pystray is None:
             return
         try:
             menu = pystray.Menu(
                 pystray.MenuItem("Göster", lambda icon, item: on_show(), default=True),
+                pystray.MenuItem("Küçük pencere", lambda icon, item: on_small and on_small(), visible=on_small is not None),
+                pystray.MenuItem("Mini pencere (oyun üstü)", lambda icon, item: on_mini and on_mini(),
+                                 checked=lambda item: bool(mini_on()), visible=on_mini is not None),
+                pystray.Menu.SEPARATOR,
                 pystray.MenuItem("Başlat", lambda icon, item: on_start(), enabled=lambda item: not is_running()),
                 pystray.MenuItem(lambda item: "Devam et" if is_paused() else "Duraklat",
                                  lambda icon, item: on_pause and on_pause(), enabled=lambda item: is_running()),

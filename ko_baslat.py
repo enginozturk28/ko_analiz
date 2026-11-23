@@ -174,7 +174,7 @@ def run_new(args):
         # Önceki kopyadan kalmış pencere varsa kapat: eski pencere artık hiçbir şeye bağlı değildir ve
         # 'bağlantı yok' yazısıyla ekranda kalıp yenisiyle karıştırılır.
         try:
-            if any(sh.hwnd(n) for n in ("main", "mini")):
+            if any(sh.hwnd(n) for n in ("main", "kucuk", "KO Takip mini")):
                 engine.diag("önceki kopyadan kalan pencere kapatılıyor")
                 sh.close_all()
                 time.sleep(0.6)
@@ -182,8 +182,10 @@ def run_new(args):
             pass
         ok = sh.open("main")
         engine.diag("pencere açma isteği: %s" % ("gönderildi" if ok else "BAŞARISIZ"))
-        if eng.cfg.get("mini_start"):
-            sh.open("mini")
+        if eng.cfg.get("kucuk_start"):
+            sh.open("kucuk")
+    if eng.cfg.get("mini_start"):                      # oyun üstü saydam gösterge (pencere gizli başlasa da açılır)
+        eng.overlay_toggle(True)
     if "--baslat" in args or other == "devral+baslat":      # güncellemeden / eski kopyayı devralmadan önce takip sürüyordu
         time.sleep(2.5)
         eng.start()
@@ -205,7 +207,7 @@ def run_new(args):
                 except Exception:
                     engine.diag("pencere denetimi yapılamadı: %s" % traceback.format_exc().strip().splitlines()[-1])
             if eng.tray is None and not hidden and eng.worker is None and now - opened > 90 \
-                    and not eng.window_open("main") and not eng.window_open("mini"):
+                    and not eng.window_open("main") and not eng.window_open("kucuk"):
                 eng.quit(why="tepsi simgesi yok, pencere kapalı, takip çalışmıyor")
     finally:
         engine.diag("kapanıyor (sunucu durduruluyor)")

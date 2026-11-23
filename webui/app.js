@@ -1,7 +1,8 @@
-/* KO Takip — yeni arayüz (tek dosya, kütüphanesiz). Sunucu: webserver.py; durum ~0,7 sn'de bir /api/state'ten çekilir. */
+/* KO Takip — arayüz (tek dosya, kütüphanesiz). Sunucu: webserver.py; durum ~0,7 sn'de bir /api/state'ten çekilir.
+   Pencereler: 'main' (bu sayfa) ve 'kucuk' (üstte duran özet). Oyunun üstündeki saydam 'mini' pencere yereldir (overlay.py). */
 (() => {
 'use strict';
-const Q = new URLSearchParams(location.search), KEY = Q.get('k') || '', WIN = Q.get('w') === 'mini' ? 'mini' : 'main';
+const Q = new URLSearchParams(location.search), KEY = Q.get('k') || '', WIN = Q.get('w') === 'kucuk' ? 'kucuk' : 'main';
 const $ = (s, el) => (el || document).querySelector(s);
 const $$ = (s, el) => Array.from((el || document).querySelectorAll(s));
 const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -13,9 +14,20 @@ const dt = t => { const d = new Date(t * 1000), p = n => String(n).padStart(2, '
 const KIND = { normal: 'Normal', valuable: 'Değerli', track: 'Kazanç dışı', junk: 'Değersiz', unknown: 'Tanınmayan', coin: 'Coin' };
 const TABS = [['canli', 'Canlı'], ['droplar', "Drop'lar"], ['olaylar', 'Olaylar'], ['esyalar', 'Eşyalar'], ['gecmis', 'Geçmiş'], ['ayarlar', 'Ayarlar'], ['kurulum', 'Kurulum']];
 
-let S = null, ITEMS = [], FEED = [], EVENTS = [], lastEv = 0, iv = null, route = '', scope = 'me', seenFeed = 0, unread = 0;
+let S = null, ITEMS = [], FEED = [], VFEED = [], EVENTS = [], lastEv = 0, iv = null, route = '', scope = 'me', unread = 0;
+let MODAL_UPD = null;                               // açık pencerenin canlı güncellenen kısmı (her durum turunda çağrılır)
 const html = {};                                   // kap -> son yazılan html (aynıysa DOM'a dokunma)
 function put(el, h) { if (!el) return; const k = el.id || el.dataset.k; if (html[k] !== h) { html[k] = h; el.innerHTML = h; } }
+const fresh = p => { for (const k in html) if (k.startsWith(p)) delete html[k]; };      // sayfa yeniden kurulunca o sayfanın önbelleğini sil
+// Küçük çizgi simgeler (uygulama internetsiz çalışır; simge yazı tipi yok)
+const IC = {
+  heart: '<path d="M8 13.3 2.9 8.4a3 3 0 0 1 4.2-4.3l.9.9.9-.9a3 3 0 0 1 4.2 4.3Z"/>',
+  users: '<circle cx="6" cy="5.5" r="2.3"/><path d="M1.8 13c.3-2.2 2-3.6 4.2-3.6s3.9 1.4 4.2 3.6"/><path d="M10.6 3.4a2.3 2.3 0 0 1 0 4.3M12 9.7c1.3.5 2.1 1.7 2.3 3.3"/>',
+  box: '<path d="M2.5 5 8 2.3 13.5 5v6L8 13.7 2.5 11Z"/><path d="M2.5 5 8 7.7 13.5 5M8 7.7v6"/>',
+  link: '<path d="M6.7 9.3a2.7 2.7 0 0 0 3.8 0l2-2a2.7 2.7 0 0 0-3.8-3.8l-.7.7"/><path d="M9.3 6.7a2.7 2.7 0 0 0-3.8 0l-2 2a2.7 2.7 0 0 0 3.8 3.8l.7-.7"/>',
+  target: '<circle cx="8" cy="8" r="5.6"/><circle cx="8" cy="8" r="2.1"/>'
+};
+const ic = n => '<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + IC[n] + '</svg>';
 
 // ------------------------------------------------------------------ sunucu
 async function get(path) {
@@ -56,7 +68,7 @@ function modal(h, wide) {
   m.hidden = false;
   const f = $('input,select,button', m); if (f) f.focus();
 }
-function closeModal() { $('#modal').hidden = true; $('#modal').innerHTML = ''; }
+function closeModal() { MODAL_UPD = null; $('#modal').hidden = true; $('#modal').innerHTML = ''; }
 
 // ------------------------------------------------------------------ döngü
 let lastOk = 0, fails = 0;
@@ -67,29 +79,31 @@ async function poll() {
     fails = 0; lastOk = Date.now();
     S = s;
     scope = s.scope || 'me';
-    if (s.items) { ITEMS = s.items; FEED = s.feed || []; iv = s.s.iv; }
-    if (!s.s) { ITEMS = []; FEED = []; iv = null; }
+    if (Date.now() > fLock) fFilter = s.feed_filter || 'all';
+    if (Date.now() > dLock) detail = !!s.live_detail;
+    if (s.items) { ITEMS = s.items; FEED = s.feed || []; VFEED = s.vfeed || []; iv = s.s.iv; }
+    if (!s.s) { ITEMS = []; FEED = []; VFEED = []; iv = null; }
     for (const e of s.events || []) { EVENTS.unshift(e); lastEv = Math.max(lastEv, e.id); if (route !== 'olaylar' && (e.kind === 'alarm' || e.kind === 'warn')) unread++; }
     if (EVENTS.length > 600) EVENTS.length = 600;
     // Çizim hatası bağlantı hatası DEĞİLDİR: ayrı yakalanır, metniyle gösterilir ve uygulamaya bildirilir.
     try { render(); } catch (e) { report('çizim:' + route, e); put($('#foot'), '<span class="bad">Arayüz hatası: ' + esc(e && e.message || e) + ' (arayuz_teshis.txt’ye yazıldı)</span>'); }
   } else if (++fails >= 2 || err.status) connLost(err);
-  setTimeout(poll, WIN === 'mini' ? 1000 : 700);
+  setTimeout(poll, WIN === 'kucuk' ? 1000 : 700);
 }
 function connLost(err) {
   const t = lastOk ? new Date(lastOk).toLocaleTimeString('tr-TR') : '';
-  let head = 'BAĞLANTI YOK', msg;
-  if (err.status === 403) { head = 'ESKİ PENCERE'; msg = 'Bu pencere uygulamanın önceki açılışından kalmış. Kapat; KO Takip’i yeniden açınca (ya da tepsi simgesine tıklayınca) yeni pencere gelir.'; }
+  let head = 'Bağlantı yok', msg;
+  if (err.status === 403) { head = 'Eski pencere'; msg = 'Bu pencere uygulamanın önceki açılışından kalmış. Kapat; KO Takip’i yeniden açınca (ya da tepsi simgesine tıklayınca) yeni pencere gelir.'; }
   else if (err.status) msg = 'Uygulama hata verdi (' + err.status + '). Ayrıntı uygulama klasöründeki hata_kaydi.txt dosyasında.';
   else msg = 'KO Takip kapanmış ya da yanıt vermiyor' + (t ? ' (son yanıt ' + t + ')' : '') + '. Ekrandaki sayılar güncellenmiyor. Uygulamayı yeniden aç; bu pencere kapanır, yenisi açılır.';
   document.body.classList.remove('alarm');
-  if (WIN === 'mini') return put($('#page'), '<div class="mini"><div class="hd" style="background:#2A1F12;color:#F2D9A8">' + head + '</div><div class="mid mut" style="font-size:12px">' + esc(msg) + '</div></div>');
+  if (WIN === 'kucuk') return put($('#page'), '<div class="kp"><div class="hd" style="background:#2A2114;color:#F2D9A8">' + head + '</div><div class="sub" style="padding-top:8px;white-space:normal">' + esc(msg) + '</div></div>');
   put($('#alarm'), '<div class="ban past" role="alert"><div class="t">' + head + '</div><div>' + esc(msg) + '</div></div>');
   put($('#foot'), '<span class="bad">' + esc(msg) + '</span>');
 }
 
 function render() {
-  if (WIN === 'mini') return renderMini();
+  if (WIN === 'kucuk') return renderSmall();
   const s = S, x = s.s;
   document.body.classList.toggle('alarm', !!(s.alarm && s.alarm.kind === 'alarm' && s.alarm.active));
   // üst çubuk
@@ -112,35 +126,45 @@ function render() {
   bm.title = s.muted ? 'Ses kapalı' : 'Ses açık';
   put(bm, '<svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><path d="M3 7 H6 L10 3.5 V14.5 L6 11 H3 Z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/>' + (s.muted ? '<path d="M12.5 6.5 L16 11.5 M16 6.5 L12.5 11.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>' : '<path d="M12.5 6.5 C13.8 7.8 13.8 10.2 12.5 11.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>') + '</svg>');
   $('#b-top').classList.toggle('on', s.topmost);
-  $('#b-mini').classList.toggle('on', s.mini);
+  $('#b-mini').classList.toggle('on', !!s.mini);
+  $('#b-kucuk').classList.toggle('on', !!s.kucuk);
   // uyarı şeridi
   let ban = '';
   if (s.alarm) {
     const a = s.alarm, cls = a.kind === 'valuable' ? 'valuable' : (a.active ? 'alarm' : 'past');
-    ban = '<div class="ban ' + cls + '" role="alert"><div class="t">' + (a.kind === 'valuable' ? 'DEĞERLİ DROP' : (a.active ? 'UYARI' : 'SON UYARI')) + '</div><div>' + esc(a.text.replace(/^DEĞERLİ DROP:\s*/, '')) +
-      '</div><div class="sub">' + esc(a.time) + (a.kind !== 'valuable' && !a.active ? ' · şu an normal' : '') + '</div><div class="grow"></div><button class="btn ghost" data-act="ack">Tamam, gördüm</button></div>';
+    ban = '<div class="ban ' + cls + '" role="alert"><div class="t">' + (a.kind === 'valuable' ? 'Değerli drop' : (a.active ? 'Uyarı' : 'Son uyarı')) + '</div><div>' + esc(a.text.replace(/^DEĞERLİ DROP:\s*/, '')) +
+      '</div><div class="sub">' + esc(a.time) + (a.kind !== 'valuable' && !a.active ? ' · şu an normal' : '') + '</div><div class="grow"></div><button class="btn sm ghost" data-act="ack">Tamam, gördüm</button></div>';
   }
   put($('#alarm'), ban);
   put($('#tabs'), TABS.map(([k, t]) => '<a href="#/' + k + '"' + (k === route ? ' class="on" aria-current="page"' : '') + '>' + t + (k === 'olaylar' && unread ? '<span class="badge">' + unread + '</span>' : '') + '</a>').join(''));
   put($('#foot'), x ? '<span>' + esc(x.dbg) + '</span><span class="last">' + (x.last ? 'son satır: ' + esc(x.last) : '') + '</span>' : '<span>Hazır: Kurulum → Otomatik bul → Başlat</span>');
-  try { (PAGES[route] || PAGES.canli).update(); }
+  try { (PAGES[route] || PAGES.canli).update(); if (MODAL_UPD && !$('#modal').hidden) MODAL_UPD(); }
   catch (e) { report('sayfa:' + route, e); put($('#foot'), '<span class="bad">Bu sayfa çizilirken hata oluştu: ' + esc(e && e.message || e) + ' (arayuz_teshis.txt’ye yazıldı)</span>'); }
 }
 
 // ------------------------------------------------------------------ ortak hesaplar
 const mine = () => scope !== 'party';
 function people() { return ITEMS.filter(p => !mine() || p.me); }
-function topItems() {
+function topItems(n) {
   const m = {};
   for (const p of people()) for (const r of p.rows) {
     if (r.kind === 'coin' || r.kind === 'track' || !r.value) continue;
     const o = m[r.label] || (m[r.label] = { n: 0, v: 0 });
     o.n += +r.n || 0; o.v += r.value;
   }
-  return Object.entries(m).sort((a, b) => b[1].v - a[1].v).slice(0, 6);
+  return Object.entries(m).sort((a, b) => b[1].v - a[1].v).slice(0, n || 6);
 }
 const feedRows = () => FEED.filter(f => !mine() || f.who === (S.s && S.s.main));
 const scopeSeg = () => '<div class="seg gold" role="group" aria-label="Kimin kazancı"><button data-act="scope" data-v="me" class="' + (mine() ? 'on' : '') + '">Ben</button><button data-act="scope" data-v="party" class="' + (mine() ? '' : 'on') + '">Parti</button></div>';
+// TL karşılığı (GB alış fiyatıyla); fiyat yoksa null
+const tlOf = v => { const g = S && S.gb; return g && g.on && g.buy && g.coin ? v / g.coin * g.buy : null; };
+const fTL = v => v == null ? '' : v >= 100 ? fInt(v) : v >= 0.01 ? v.toFixed(2).replace('.', ',') : v > 0 ? '<0,01' : '0';
+const fPrice = v => Math.abs(v - Math.round(v)) < 0.005 ? fInt(v) : v.toFixed(2).replace('.', ',');
+const tlTxt = v => { const t = tlOf(v); return t == null || !v ? '' : '≈ ' + fTL(t) + ' ₺'; };
+const ago = ts => { const m = Math.max(0, Math.round((Date.now() / 1000 - ts) / 60)); return m < 1 ? 'az önce' : m < 60 ? m + ' dk önce' : Math.floor(m / 60) + ' sa ' + (m % 60) + ' dk önce'; };
+// Gösterge karosu: küçük etiket, büyük sayı, altında tek satır açıklama
+const tile = (k, v, s, cls, attr) => '<div class="tile' + (cls ? ' ' + cls : '') + '"' + (attr || '') + '><div class="k">' + k + '</div><div class="v">' + v + '</div><div class="s">' + (s || '') + '</div></div>';
+const barRow = (name, right, pct, color) => '<div style="margin-bottom:10px"><div style="display:flex;justify-content:space-between;gap:10px;font-size:13px;margin-bottom:4px"><span style="min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' + name + '</span><span class="mut num" style="white-space:nowrap">' + right + '</span></div><div class="bar xs"><i style="width:' + Math.max(0, Math.min(100, Math.round(pct))) + '%;background:' + (color || 'var(--gold)') + '"></i></div></div>';
 
 // ------------------------------------------------------------------ açılır liste (yazılabilir)
 // Tarayıcının kendi listesi (datalist) ve otomatik doldurma önerileri yerine uygulamanın menüsü kullanılır.
@@ -154,7 +178,7 @@ function combo(box, opt) {
     st.isNew = !!(opt.allowNew && val && !all.some(n => low(n) === low(val)));
     let h = st.list.map((n, i) => '<div class="opt' + (i === st.act ? ' act' : '') + (n === cur ? ' cur' : '') + '" role="option" data-i="' + i + '" aria-selected="' + (i === st.act) + '"><span class="nm">' + esc(n) +
       '</span><span class="rt">' + esc(opt.right ? opt.right(n) || '' : '') + '</span></div>').join('');
-    if (st.isNew) h += '<div class="opt new' + (st.act === st.list.length ? ' act' : '') + '" role="option" data-i="' + st.list.length + '"><span class="nm">“' + esc(val) + '”</span><span class="rt">yeni olarak ekle ↵</span></div>';
+    if (st.isNew) h += '<div class="opt new' + (st.act === st.list.length ? ' act' : '') + '" role="option" data-i="' + st.list.length + '"><span class="nm">“' + esc(val) + '”</span><span class="rt">' + esc(opt.newText || 'yeni olarak ekle ↵') + '</span></div>';
     menu.innerHTML = h || '<div class="hint">' + esc(opt.emptyText || 'Eşleşen yok.') + '</div>';
     const a = $('.opt.act', menu);
     if (a) a.scrollIntoView({ block: 'nearest' });
@@ -191,140 +215,315 @@ document.addEventListener('focusin', e => { const t = e.target; if (t && t.tagNa
 const PAGES = {};
 
 // ------------------------------------------------------------------ Canlı
+// Düzen (yukarıdan aşağı): oturum çubuğu · gösterge karoları · hedef · [son droplar | değerli droplar + kazanç eğilimi] ·
+// durum şeridi (can, parti, envanter; istenirse ayrıntı kartları).
+// Sayfa bölümlere ayrılır; her bölüm yalnızca KENDİ içeriği değişince yeniden yazılır (saat her saniye değişse de akışın
+// kaydırma konumu, satır animasyonları ve o anda basılan düğme tıklaması bozulmaz).
+let fFilter = 'all', fLock = 0, detail = false, dLock = 0;
+const FEED_TABS = [['all', 'Tümü'], ['items', 'Eşyalar'], ['valuable', 'Değerli']];
+
+// Akış satırları: en yeni üstte. Art arda gelen aynı satırlar (aynı kişinin coin'leri, aynı eşya) tek satırda toplanır.
+function feedGroups(filter) {
+  const main = S.s && S.s.main;
+  let src = filter === 'valuable' ? VFEED : FEED;
+  if (mine()) src = src.filter(f => f.who === main);
+  if (filter === 'items') src = src.filter(f => f.kind !== 'coin');
+  const out = [];
+  for (const f of src) {
+    const g = out[out.length - 1];
+    if (g && filter !== 'valuable' && g.kind === f.kind && g.who === f.who && (f.kind === 'coin' || g.label === f.item)) { g.n++; g.value += f.value; g.first = f.ts; }
+    else out.push({ ts: f.ts, first: f.ts, t: f.t, who: f.who, label: f.item, item: f.kind === 'coin' ? 'Coin' : f.item, kind: f.kind, n: 1, value: f.value });
+  }
+  return out;
+}
+function feedRowHtml(g, tlOn, noTag) {
+  const coin = g.kind === 'coin';
+  return '<span class="t" title="' + ago(g.ts) + '">' + g.t + '</span><span class="nm">' + esc(g.item) +
+    (!noTag && (g.kind === 'valuable' || g.kind === 'track' || g.kind === 'unknown') ? ' <span class="tag ' + g.kind + '">' + KIND[g.kind] + '</span>' : '') + '</span>' +
+    '<span class="who">' + esc(g.who) + '</span><span class="q num">' + (g.n > 1 ? '×' + g.n : '') + '</span>' +
+    '<span class="val num">' + (coin ? '+' + fCoin(g.value) : g.value ? fCoin(g.value) : '—') + '</span>' +
+    (tlOn ? '<span class="tl num">' + (g.value ? fTL(tlOf(g.value)) : '') + '</span>' : '');
+}
+// Anahtarlı liste: var olan satır yerinde kalır (yalnızca içeriği değiştiyse yazılır), yeni satır eklenir, eskisi silinir.
+function keyed(el, rows, sig) {
+  const first = el._sig !== sig;
+  if (first) { el.innerHTML = ''; el._sig = sig; }
+  const old = new Map();
+  for (const c of Array.from(el.children)) old.set(c.dataset.key, c);
+  let prev = null;
+  for (const r of rows) {
+    let c = old.get(r.key);
+    if (c) {
+      old.delete(r.key);
+      if (c._h !== r.h) { c.innerHTML = r.h; c._h = r.h; c.classList.remove('new'); void c.offsetWidth; c.classList.add('new'); }
+    } else {
+      c = document.createElement('div');
+      c.dataset.key = r.key; c.className = r.cls + (first ? '' : ' new'); c.innerHTML = r.h; c._h = r.h;
+      for (const k in r.data || {}) c.dataset[k] = r.data[k];
+    }
+    const want = prev ? prev.nextSibling : el.firstChild;
+    if (c !== want) el.insertBefore(c, want);
+    prev = c;
+  }
+  for (const c of old.values()) c.remove();
+}
+
+// Kazanç eğilimi: 10 dakikalık dilimlerin saatlik hıza çevrilmiş çizgisi; kesik çizgi = bu spotun geçmiş ortalaması.
+function trendPoints(x) {
+  const raw = (x.trend && x.trend[mine() ? 'me' : 'party']) || [], end = x.ended || x.now, part = (end - x.started) % 600;
+  let pts = [];
+  // Son dilim yarımdır: tek başına saatliğe çevrilirse tek bir değerli drop dev bir sıçrama gibi görünür. Bunun yerine
+  // "son 10 dakika" alınır: yarım dilim + bir önceki dilimin kalan süreye düşen payı.
+  raw.forEach((v, i) => { if (i < raw.length - 1) pts.push(v * 6); else if (i > 0) pts.push((v + raw[i - 1] * (600 - part) / 600) * 6); });
+  let per = 1;                                         // çok uzun oturum: komşu dilimler birleştirilir
+  while (pts.length > 72) { const o = []; for (let i = 0; i < pts.length; i += 2) o.push(i + 1 < pts.length ? (pts[i] + pts[i + 1]) / 2 : pts[i]); pts = o; per *= 2; }
+  return { pts, per };
+}
+function trendSvg(pts, per, avg) {
+  const W = 360, H = 118, L = 6, R = 6, T = 16, B = 20, n = pts.length, max = Math.max(1, avg || 0, ...pts) * 1.12;
+  const X = i => L + (n > 1 ? i / (n - 1) : 0.5) * (W - L - R), Y = v => H - B - v / max * (H - T - B);
+  const line = pts.map((v, i) => X(i).toFixed(1) + ',' + Y(v).toFixed(1)).join(' ');
+  let h = '<svg class="chart" viewBox="0 0 ' + W + ' ' + H + '" role="img" aria-label="10 dakikalık dilimlerle saatlik kazanç hızı"><line x1="' + L + '" y1="' + (H - B) + '" x2="' + (W - R) + '" y2="' + (H - B) + '" stroke="var(--line2)"/>';
+  const hourEvery = Math.max(1, Math.ceil(n * per / 6 / 6));            // en çok ~6 saat etiketi
+  for (let hr = 0; hr * 6 / per <= n - 1; hr += hourEvery) { const xx = X(hr * 6 / per); h += '<line x1="' + xx.toFixed(1) + '" y1="' + (H - B) + '" x2="' + xx.toFixed(1) + '" y2="' + (H - B + 4) + '" stroke="var(--line2)"/><text x="' + xx.toFixed(1) + '" y="' + (H - 5) + '" font-size="11" fill="var(--mut)" text-anchor="' + (hr ? 'middle' : 'start') + '">' + (hr ? hr + '. sa' : 'başlangıç') + '</text>'; }
+  if (avg) h += '<line x1="' + L + '" y1="' + Y(avg).toFixed(1) + '" x2="' + (W - R) + '" y2="' + Y(avg).toFixed(1) + '" stroke="var(--mut)" stroke-dasharray="4 4"/>';
+  if (n > 1) h += '<polygon points="' + L + ',' + (H - B) + ' ' + line + ' ' + X(n - 1).toFixed(1) + ',' + (H - B) + '" fill="rgba(232,184,74,.10)"/><polyline points="' + line + '" fill="none" stroke="var(--gold)" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>';
+  h += '<circle cx="' + X(n - 1).toFixed(1) + '" cy="' + Y(pts[n - 1]).toFixed(1) + '" r="3.2" fill="var(--gold)"/>';
+  return h + '<text x="' + L + '" y="11" font-size="11" fill="var(--mut)">en yüksek ~' + fCoin(Math.max(...pts)) + '/sa</text></svg>';
+}
+// Değerli dropların oturum boyunca zaman çizgisi
+function valueLineSvg(list, x) {
+  const W = 360, H = 40, L = 8, R = 8, t0 = x.started, t1 = Math.max(x.ended || x.now, t0 + 60), hrs = (t1 - t0) / 3600;
+  const X = ts => L + Math.max(0, Math.min(1, (ts - t0) / (t1 - t0))) * (W - L - R);
+  let h = '<svg class="chart" viewBox="0 0 ' + W + ' ' + H + '" role="img" aria-label="Oturum boyunca değerli droplar"><line x1="' + L + '" y1="13" x2="' + (W - R) + '" y2="13" stroke="var(--line2)"/>';
+  const every = Math.max(1, Math.ceil(hrs / 6));
+  for (let k = 0; k <= hrs; k += every) { const xx = X(t0 + k * 3600); h += '<line x1="' + xx.toFixed(1) + '" y1="13" x2="' + xx.toFixed(1) + '" y2="18" stroke="var(--line2)"/><text x="' + xx.toFixed(1) + '" y="34" font-size="11" fill="var(--mut)" text-anchor="' + (k ? 'middle' : 'start') + '">' + (k ? k + '. sa' : 'başlangıç') + '</text>'; }
+  for (const f of list.slice().reverse()) { const xx = X(f.ts).toFixed(1); h += '<rect x="' + (xx - 4.5) + '" y="8.5" width="9" height="9" transform="rotate(45 ' + xx + ' 13)" fill="var(--gold)" stroke="var(--panel)" stroke-width="1"><title>' + esc(f.t + ' · ' + f.item + ' · ' + f.who) + '</title></rect>'; }
+  return h + '</svg>';
+}
+
 PAGES.canli = {
-  enter(el) { el.innerHTML = '<div id="live"></div>'; delete html.live; },
+  enter(el) {
+    const tw = id => '<div class="tw" id="' + id + '"></div>';
+    el.innerHTML = '<div id="lv-empty" hidden><div class="card" style="max-width:720px;padding:22px 24px"><div class="ct" style="font-size:18px">Takip çalışmıyor</div>' +
+      '<p class="mut" style="margin:8px 0 16px">İlk kullanımda Kurulum sayfasında “Otomatik bul” ile bölgeleri buldur, sonra başlat. Oyun açık olmalı; önüne pencere gelebilir ama oyunu simge durumuna küçültme.</p>' +
+      '<button class="btn big green" data-act="start">Takibi başlat</button> <a class="btn big ghost" href="#/kurulum">Kurulum</a></div></div>' +
+      '<div id="lv-main" hidden><div class="tbar"><span class="stat" id="lv-live"></span><span id="lv-btns" style="display:flex;flex-wrap:wrap;gap:8px"></span><div class="grow"></div><span id="lv-scope"></span></div>' +
+      '<div class="tiles">' + tw('lv-k1') + tw('lv-k2') + tw('lv-k3') + tw('lv-k4') + tw('lv-k5') + '</div>' +
+      '<div class="pills" id="lv-meta"></div><div class="card" id="lv-goal" style="margin-bottom:12px;padding:11px 16px"></div>' +
+      '<div class="g2"><div class="card flush"><div id="lv-fhead"></div><div id="lv-fsum"></div><div id="lv-fcols"></div><div class="feed" id="lv-feed" style="overflow:auto;max-height:440px"></div><div id="lv-fempty"></div></div>' +
+      '<div class="col"><div class="card" id="lv-val"></div><div class="card" id="lv-trend"></div></div></div>' +
+      '<div class="card strip" id="lv-status"></div><div id="lv-detail"></div></div>';
+    fresh('lv-');
+  },
   update() {
-    const s = S, x = s.s, el = $('#live');
-    if (!el) return;
-    if (!x) {
-      return put(el, '<div class="row"><div class="card hud" style="flex:1 1 420px"><div class="lbl">Oturum</div><div class="big clock">00:00:00</div>' +
-        '<button class="btn big green" data-act="start">Takibi başlat</button> <a class="btn big ghost" href="#/kurulum">Kurulum</a>' +
-        '<p class="mut" style="margin:14px 0 0;max-width:640px">İlk kullanımda Kurulum sayfasında “Otomatik bul” ile bölgeleri buldur, sonra başlat. Oyun açık olmalı; önüne pencere gelebilir ama oyunu simge durumuna küçültme.</p></div></div>');
-    }
-    const r = x.rates[mine() ? 'me' : 'party'], st = x.state, me = x.me || {};
-    const live = s.running ? (s.paused ? ['DURAKLATILDI', 'var(--amber)'] : (x.active.length ? ['UYARI', 'var(--red)'] : ['CANLI', 'var(--green)'])) : ['DURDU', 'var(--mut)'];
-    let h = '<div class="row">';
-    // oturum
-    h += '<div class="card hud" style="flex:1 1 300px"><div class="live"><span class="dot" style="background:' + live[1] + '"></span><span style="color:' + live[1] + '">' + live[0] + '</span><span class="mut">· OTURUM</span></div>' +
-      '<div class="big clock">' + hms(s.clock) + '</div><div style="display:flex;flex-wrap:wrap;gap:8px">';
-    if (s.running) h += '<button class="btn" data-act="pause">' + (s.paused ? 'Devam et' : 'Duraklat') + '</button><button class="btn red" data-act="stop">Durdur ve rapor al</button>';
-    else h += '<button class="btn green" data-act="start">Yeni takip başlat</button>' + (s.report ? '<button class="btn" data-act="report">Raporu göster</button>' : '');
-    h += '</div></div>';
-    // kazanç
-    h += '<div class="card hud" style="flex:1.5 1 400px"><div style="display:flex;align-items:center;gap:12px"><div class="lbl">' + (mine() ? 'Tahmini kazancın' : 'Partinin tahmini kazancı') + '</div><div class="grow"></div>' + scopeSeg() + '</div>' +
-      '<div class="big money">' + fInt(r.total) + '</div><div class="rates">' +
-      '<div class="rate"><div class="v good">' + (r.total_h ? '~' + fCoin(r.total_h) : '—') + '</div><div class="k">saatte · coin + drop</div></div>' +
-      '<div class="rate"><div class="v gold">' + (r.coin_h ? '~' + fCoin(r.coin_h) : '—') + '</div><div class="k">saatte · sadece coin</div></div></div>' +
-      '<div style="display:flex;flex-wrap:wrap;gap:8px"><span class="pill"><span class="mut">Coin </span><b>' + fInt(r.coin) + '</b>' + (!mine() && x.est_on ? ' <span class="mut">(diğerleri tahmini)</span>' : '') + '</span>' +
-      '<span class="pill"><span class="mut">Drop </span><b>' + fInt(r.items) + '</b></span>';
-    if (mine() && x.gold_net != null) h += '<span class="pill"><span class="mut">Altın net </span><b class="' + (x.gold_net >= 0 ? 'good' : 'bad') + '">' + (x.gold_net >= 0 ? '+' : '−') + fInt(Math.abs(x.gold_net)) + '</b></span>';
-    if (s.gb && s.gb.on && s.gb.buy && s.gb.coin) {            // kazancın TL karşılığı (GB alış fiyatıyla)
-      const tl = v => { v = v / s.gb.coin * s.gb.buy; return v >= 100 ? fInt(v) : v.toFixed(2).replace('.', ','); };
-      const rate = fInt(s.gb.buy) + ' TL';
-      h += '<span class="pill" title="1 GB = ' + fInt(s.gb.coin) + ' coin · GB alış fiyatı ' + rate + ' (EnUcuzGB)"><span class="mut">TL karşılığı </span>' +
-        (r.total > 0 ? '<b class="good">≈ ' + tl(r.total) + ' TL</b>' + (r.total_h ? '<span class="mut"> · saatte ≈ ' + tl(r.total_h) + ' TL</span>' : '') : '<span class="mut">GB ' + rate + '</span>') + '</span>';
-    }
+    const s = S, x = s.s;
+    if (!$('#lv-main')) return;
+    $('#lv-empty').hidden = !!x; $('#lv-main').hidden = !x;
+    if (!x) return;
+    const r = x.rates[mine() ? 'me' : 'party'], st = x.state, me = x.me || {}, g = s.gb || {}, tlOn = tlOf(1) != null;
+    // ---- oturum çubuğu
+    const live = s.running ? (s.paused ? ['Duraklatıldı', 'var(--amber)'] : (x.active.length ? ['Uyarı: ' + x.active[0], 'var(--red)'] : ['Canlı', 'var(--green)'])) : ['Oturum bitti', 'var(--dim)'];
+    put($('#lv-live'), '<span class="dot" style="background:' + live[1] + (s.running && !s.paused ? '' : ';animation:none') + '"></span><span style="color:' + (live[1] === 'var(--dim)' ? 'var(--mut)' : live[1]) + '">' + esc(live[0]) + '</span>');
+    put($('#lv-btns'), s.running ? '<button class="btn" data-act="pause">' + (s.paused ? 'Devam et' : 'Duraklat') + '</button><button class="btn red" data-act="stop">Durdur ve rapor al</button>'
+      : '<button class="btn green" data-act="start">Yeni takip başlat</button>' + (s.report ? '<button class="btn" data-act="report">Raporu göster</button>' : ''));
+    put($('#lv-scope'), scopeSeg());
+    // ---- gösterge karoları
+    const t0 = new Date(x.started * 1000), hm = String(t0.getHours()).padStart(2, '0') + ':' + String(t0.getMinutes()).padStart(2, '0');
+    put($('#lv-k1'), tile('Süre', hms(s.clock), 'başlangıç ' + hm));
+    put($('#lv-k2'), tile(mine() ? 'Tahmini kazancın' : 'Partinin kazancı', fCoin(r.total), 'coin ' + fCoin(r.coin) + ' · drop ' + fCoin(r.items), 'main', ' title="' + fInt(r.total) + ' coin"'));
+    put($('#lv-k3'), g.on ? '<button type="button" class="tile" data-act="gbdlg" title="GB fiyatı ve sunucu seçimi (EnUcuzGB)"><div class="k">TL karşılığı</div><div class="v">' + (tlOn && r.total > 0 ? '≈ ' + fTL(tlOf(r.total)) + ' ₺' : '—') + '</div><div class="s">' +
+      (g.buy ? 'GB ' + fPrice(g.buy) + ' ₺' : '<span class="warn">fiyat yok</span>') + ' · ' + esc(g.server_name || g.server || 'sunucu seç') + ' ▾</div></button>'
+      : tile('Coin', fCoin(r.coin), r.coin_h ? 'saatte ~' + fCoin(r.coin_h) : (!mine() && x.est_on ? 'diğerleri tahmini' : 'yerden toplanan')));
+    put($('#lv-k4'), tile('Saatte', r.total_h ? '~' + fCoin(r.total_h) : '—', r.total_h ? 'sadece coin ~' + fCoin(r.coin_h) + (tlOn ? ' · ≈ ' + fTL(tlOf(r.total_h)) + ' ₺' : '') : 'ilk 2 dakikadan sonra'));
+    const mb = x.mobs || { n: 0, per_h: 0, coin_per: 0 };
+    put($('#lv-k5'), tile('Kesilen mob', fInt(mb.n), (mb.per_h ? fInt(mb.per_h) + '/sa' : '') + (mb.coin_per ? (mb.per_h ? ' · ' : '') + 'mob başı ' + fInt(mb.coin_per) : '') || 'coin satırlarından sayılır', '', ' title="Her mobun kutusundan bir coin satırı düşer; mob sayısı bu satırlardan sayılır."'));
+    // ---- ek bilgiler
+    let h = '';
+    if (mine() && x.gold_net != null) h += '<span class="pill"><span class="mut">Altın net</span><b class="' + (x.gold_net >= 0 ? 'good' : 'bad') + '">' + (x.gold_net >= 0 ? '+' : '−') + fCoin(Math.abs(x.gold_net)) + '</b></span>';
     const tv = mine() ? x.track_me : x.track_value;
-    if (tv) h += '<span class="pill"><span class="mut">Kazanç dışı </span><b class="cyan">' + fInt(tv) + '</b></span>';
-    h += '</div>';
-    if (x.bench) h += '<div class="mut" style="margin-top:10px;font-size:13px">' + (x.bench.pct == null ? 'Bu spotun ortalaması ~' + fCoin(x.bench.avg) + '/sa (' + x.bench.n + ' oturum); kıyas 10 dakikadan sonra.' :
-      'Bu spotun ortalamasına göre <b class="' + (x.bench.pct >= 0 ? 'good' : 'bad') + '">%' + Math.abs(x.bench.pct) + (x.bench.pct >= 0 ? ' üstünde' : ' altında') + '</b> (ort. ~' + fCoin(x.bench.avg) + '/sa, ' + x.bench.n + ' oturum)') + '</div>';
-    h += '</div>';
-    // karakter
-    const dead = st.dead, hpTxt = me.cur != null && me.max ? me.cur + ' / ' + me.max : (me.hp != null ? '%' + me.hp : '—');
-    h += '<div class="card hud" style="flex:1 1 300px"><div style="display:flex;align-items:baseline;gap:8px"><div class="big" style="font-size:26px">' + esc(x.main) + '</div><div class="grow"></div>' +
-      '<b class="' + (dead ? 'bad' : (st.selfhp ? 'warn' : 'good')) + '" style="font-size:12px">' + (dead ? 'ÖLDÜ' : (st.selfhp ? 'CAN DÜŞÜK' : 'Hayatta')) + '</b></div>';
-    if (me.seen) h += '<div style="margin-top:12px"><div style="display:flex;justify-content:space-between;font-size:12px" class="mut"><span>CAN</span><span class="num" style="color:var(--fg)">' + hpTxt + '</span></div><div class="bar hp"><i style="width:' + (me.hp || 0) + '%"></i></div>' +
-      '<div style="display:flex;justify-content:space-between;font-size:12px;margin-top:8px" class="mut"><span>MANA</span><span class="num" style="color:var(--fg)">%' + (me.mp || 0) + '</span></div><div class="bar mp"><i style="width:' + (me.mp || 0) + '%"></i></div></div>';
-    else h += '<div class="mut" style="margin-top:12px;font-size:13px">Can/mana barları okunmuyor (Kurulum → Otomatik bul).</div>';
-    const con = st.game ? ['Oyun kapalı', 'bad'] : st.frozen ? ['Oyun dondu', 'bad'] : st.dc ? ['Koptu', 'bad'] : ['Bağlı', 'good'];
-    let gen = '';
-    if (x.genie_on) { const g = x.genie; gen = '<span><b class="' + (!g || g.running == null ? 'mut' : g.running ? 'good' : 'bad') + '">' + (!g || g.running == null ? 'bilinmiyor' : g.running ? 'Açık' : 'KAPALI') + '</b> · Genie</span>'; }
-    h += '<div style="display:flex;flex-wrap:wrap;gap:14px;margin-top:12px;font-size:12px" class="mut"><span><b class="' + con[1] + '">' + con[0] + '</b> · bağlantı</span>' + gen + '</div></div></div>';
-    // alt sıra
-    h += '<div class="row" style="margin-top:14px;align-items:stretch"><div style="flex:1 1 260px;min-width:0;display:flex;flex-direction:column;gap:14px">';
-    // parti
-    h += '<div class="card"><div style="display:flex;justify-content:space-between;align-items:baseline;margin-bottom:10px"><div class="lbl">Parti</div><div class="big" style="font-size:20px">' +
-      (x.solo ? 'Solo' : (x.party_now == null ? '…' : x.party_now + (x.ref ? ' / ' + x.ref : ''))) + '</div></div>';
-    if (x.party_hp.length) for (const m of x.party_hp) h += '<div style="margin-bottom:10px"><div style="display:flex;justify-content:space-between;font-size:13px;margin-bottom:3px"><span>' + esc(m.name) + (m.name === x.main ? ' <span class="mut">(sen)</span>' : '') +
-      '</span><span class="mut num">%' + m.pct + '</span></div><div class="bar thin"><i style="width:' + m.pct + '%;background:' + (m.low ? 'var(--amber)' : 'var(--red)') + '"></i></div></div>';
-    else h += '<div class="mut" style="font-size:13px">' + (x.solo ? 'Partide değilsin.' : 'Parti paneli okunuyor…') + '</div>';
-    h += '</div>';
-    // envanter
+    if (tv) h += '<span class="pill"><span class="mut">Kazanç dışı</span><b class="cyan">' + fCoin(tv) + '</b></span>';
+    if (!mine() && x.est_on) h += '<span class="pill"><span class="mut">Diğer üyelerin coin’i tahminidir</span></span>';
+    if (x.drops30) h += '<span class="pill"><span class="mut">Son 30 dk</span><b>' + x.drops30 + ' drop</b></span>';
+    put($('#lv-meta'), h);
+    $('#lv-meta').style.display = h ? '' : 'none';
+    // ---- oturum hedefi
+    if (s.goal > 0) {
+      const pct = Math.min(100, r.total / s.goal * 100), done = r.total >= s.goal, left = s.goal - r.total;
+      h = '<div style="display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;margin-bottom:8px"><span style="color:var(--gold);display:inline-flex">' + ic('target') + '</span><span class="ct">Oturum hedefi</span><div class="grow"></div><span class="mut num" style="font-size:13px"><b style="color:var(--fg);font-weight:600">' + fCoin(r.total) + '</b> / ' + fCoin(s.goal) +
+        (tlOn ? ' <span>(' + fTL(tlOf(s.goal)) + ' ₺)</span>' : '') + ' · %' + Math.floor(pct) + ' · ' + (done ? '<b class="good">hedefe ulaşıldı</b>' : r.total_h > 0 ? 'bu hızla ~' + dur(left / r.total_h * 3600) : 'süre hesabı için bekleniyor') + '</span><button type="button" class="lnk" data-act="goal">Değiştir</button></div>' +
+        '<div class="prog' + (done ? ' done' : '') + '"><i style="width:' + pct.toFixed(1) + '%"></i></div>';
+    } else h = '<div style="display:flex;align-items:center;gap:10px"><span class="mut" style="display:inline-flex">' + ic('target') + '</span><span class="mut" style="font-size:13px">Oturum hedefi yok. Bir hedef belirlersen ilerleme ve kalan süre burada görünür.</span><div class="grow"></div><button type="button" class="lnk" data-act="goal">Hedef belirle</button></div>';
+    put($('#lv-goal'), h);
+    // ---- son droplar (akış)
+    put($('#lv-fhead'), '<div class="ch"><div class="ct">Son droplar</div><div class="seg sm" role="group" aria-label="Akışta gösterilecekler">' +
+      FEED_TABS.map(([k, t]) => '<button data-act="ffilter" data-v="' + k + '" class="' + (fFilter === k ? 'on' : '') + '">' + (k === 'valuable' ? '<span class="star">◆</span> ' : '') + t + '</button>').join('') + '</div><div class="grow"></div><a href="#/droplar" style="font-size:13px">Kişiye göre tablo</a></div>');
+    const groups = feedGroups(fFilter).slice(0, 70), allVal = feedGroups('valuable');
+    let sum = '';
+    if (fFilter === 'valuable' && allVal.length) {
+      const tot = allVal.reduce((a, f) => a + f.value, 0);
+      sum = '<div class="fsum"><span><b class="gold">' + allVal.length + '</b> değerli drop</span><span>toplam <b>' + fCoin(tot) + '</b>' + (tlOn && tot ? ' <span class="mut">≈ ' + fTL(tlOf(tot)) + ' ₺</span>' : '') + '</span><span>sonuncusu <b>' + ago(allVal[0].ts) + '</b></span>' +
+        '<span class="mut">' + (mine() ? 'yalnızca senin aldıkların' : 'bütün parti') + '</span></div>';
+    }
+    put($('#lv-fsum'), sum);
+    put($('#lv-fcols'), groups.length ? '<div class="it fcols' + (mine() ? ' nowho' : '') + '"><span class="t">Saat</span><span class="nm">Drop</span><span class="who">Kim</span><span class="q">Adet</span><span class="val">Değer</span>' + (tlOn ? '<span class="tl">TL</span>' : '') + '</div>' : '');
+    const fd = $('#lv-feed');
+    fd.classList.toggle('nowho', mine());
+    keyed(fd, groups.map(f => ({ key: f.kind + '|' + f.who + '|' + f.label + '|' + f.first, cls: 'it k-' + f.kind + (f.kind === 'coin' ? '' : ' clk'), h: feedRowHtml(f, tlOn, fFilter === 'valuable'), data: f.kind === 'coin' ? {} : { act: 'item', v: f.label } })), fFilter + '|' + scope);
+    put($('#lv-fempty'), groups.length ? '' : '<div class="empty">' + (fFilter === 'valuable' ? 'Bu oturumda henüz değerli drop yok. Eşyalar sayfasında “Değerli” işaretli bir eşya düşünce burada görünür.' : fFilter === 'items' ? 'Henüz eşya dropu yok.' : 'Henüz drop yok. Coin ve eşya satırları okundukça burada akar.') + '</div>');
+    // ---- değerli droplar (zaman çizgisi)
+    h = '<div style="display:flex;align-items:baseline;gap:10px;margin-bottom:8px"><span class="ct">Değerli droplar</span><div class="grow"></div><span class="mut" style="font-size:13px">' + (allVal.length ? allVal.length + ' adet · sonuncusu ' + ago(allVal[0].ts) : '') + '</span></div>';
+    if (allVal.length) {
+      h += valueLineSvg(allVal, x);
+      for (const f of allVal.slice(0, 3)) h += '<div class="vl"><span class="t">' + f.t.slice(0, 5) + '</span><span class="nm">' + esc(f.item) + (mine() ? '' : ' <span class="mut">· ' + esc(f.who) + '</span>') + '</span><b class="gold num">' + (f.value ? fCoin(f.value) : '—') + '</b>' + (tlOn && f.value ? '<span class="mut num">' + fTL(tlOf(f.value)) + ' ₺</span>' : '') + '</div>';
+      if (allVal.length > 3) h += '<div class="vl"><button type="button" class="lnk" data-act="ffilter" data-v="valuable">Hepsini göster (' + allVal.length + ')</button></div>';
+    } else h += '<div class="mut" style="font-size:13px">Henüz değerli drop yok. Düşünce zaman çizgisinde işaretlenir.</div>';
+    put($('#lv-val'), h);
+    // ---- kazanç eğilimi
+    const tr = trendPoints(x), avg = mine() && x.bench && x.bench.avg ? x.bench.avg : 0;
+    h = '<div style="display:flex;align-items:baseline;gap:10px;margin-bottom:6px"><span class="ct">Kazanç eğilimi</span><div class="grow"></div><span class="mut" style="font-size:13px">' +
+      (x.bench && mine() ? (x.bench.pct == null ? 'spot ort. ~' + fCoin(x.bench.avg) + '/sa' : 'spot ortalamasının <b class="' + (x.bench.pct >= 0 ? 'good' : 'bad') + '">%' + Math.abs(x.bench.pct) + (x.bench.pct >= 0 ? ' üstünde' : ' altında') + '</b>') : '10 dk’lık dilimler') + '</span></div>';
+    if (tr.pts.length >= 2) h += trendSvg(tr.pts, tr.per, avg) + (avg ? '<div class="mut" style="font-size:12px;margin-top:2px">Kesik çizgi: bu spotun geçmiş ortalaması (~' + fCoin(avg) + '/sa, ' + x.bench.n + ' oturum)</div>' : '');
+    else h += '<div class="mut" style="font-size:13px">Eğilim çizgisi ilk 15 dakikadan sonra çizilir' + (r.total_h ? '; şu anki hız ~' + fCoin(r.total_h) + '/sa.' : '.') + '</div>';
+    const hall = x.hourly && x.hourly[mine() ? 'me' : 'party'] || [];
+    if (hall.length > 1 || (hall.length === 1 && hall[0][0] + hall[0][1] > 0)) { const off = Math.max(0, hall.length - 6); h += '<div class="hrs">' + hall.slice(-6).map((a, i) => '<span>' + (off + i + 1) + '. sa <b>' + fCoin(a[0] + a[1]) + '</b></span>').join('') + '</div>'; }
+    put($('#lv-trend'), h);
+    // ---- durum şeridi
+    const dead = st.dead, con = st.game ? ['Oyun kapalı', 'bad'] : st.frozen ? ['Oyun dondu', 'bad'] : st.dc ? ['Bağlantı koptu', 'bad'] : ['Bağlı', 'good'];
+    h = '<span class="si" title="' + esc(x.main) + '"><span class="' + (dead || st.selfhp ? 'bad' : 'mut') + '" style="display:inline-flex">' + ic('heart') + '</span>' + (dead ? '<b class="bad">Karakter öldü</b>' : me.seen ? 'Can <b class="' + (st.selfhp ? 'bad' : '') + '">%' + (me.hp || 0) + '</b><span class="mb"><i style="width:' + (me.hp || 0) + '%;background:var(--red)"></i></span> Mana <b>%' + (me.mp || 0) + '</b><span class="mb"><i style="width:' + (me.mp || 0) + '%;background:var(--cyan)"></i></span>' : '<span class="mut">Can/mana okunmuyor</span>') + '</span>';
+    h += '<span class="si"><span class="mut" style="display:inline-flex">' + ic('users') + '</span>Parti <b>' + (x.solo ? 'solo' : (x.party_now == null ? '…' : x.party_now + (x.ref ? ' / ' + x.ref : ''))) + '</b>' +
+      (x.party_hp.length ? '<span class="pm">' + x.party_hp.map(m => '<i class="' + (m.low ? 'low' : '') + '" title="' + esc(m.name) + ' %' + m.pct + '"><b style="height:' + m.pct + '%"></b></i>').join('') + '</span>' : '') +
+      x.party_hp.filter(m => m.low).map(m => '<b class="warn">' + esc(m.name) + ' %' + m.pct + '</b>').join(' ') + '</span>';
     const inv = x.inv || {};
-    h += '<div class="card"><div style="display:flex;justify-content:space-between;align-items:baseline;margin-bottom:10px"><div class="lbl">Envanter</div><div class="big" style="font-size:20px">' + (inv.seen && inv.visible ? inv.used + ' / ' + inv.total : '—') + '</div></div>';
-    if (!x.inv_on) h += '<div class="mut" style="font-size:13px">Envanter takibi kapalı.</div>';
-    else if (inv.seen && inv.visible) {
-      h += '<div class="inv">';
-      for (let i = 0; i < inv.total; i++) h += '<i class="' + (i < inv.used ? 'f' : '') + '"></i>';
-      const free = inv.total - inv.used;
-      h += '</div><div class="mut" style="font-size:12px;margin-top:10px">' + free + ' boş slot' + (inv.eta ? ' · bu hızla ~' + Math.max(1, Math.round(inv.eta / 60)) + ' dk sonra dolar' : '') + '</div>';
-    } else h += '<div class="mut" style="font-size:13px">' + (inv.seen ? 'Envanter penceresi kapalı; açılınca okunur.' : 'Envanter penceresini oyunda açık tut.') + '</div>';
-    h += '</div></div>';
-    // akış
-    const fr = feedRows().slice(0, 40), newest = fr.length ? fr[0].ts : 0;
-    h += '<div class="card" style="flex:2.2 1 460px;padding:0;display:flex;flex-direction:column"><div style="display:flex;align-items:center;gap:10px;padding:12px 16px;border-bottom:1px solid var(--line)"><div class="lbl">Loot akışı</div><div class="grow"></div>' +
-      '<span class="mut" style="font-size:12px">' + (x.drops30 ? 'son 30 dk: ' + x.drops30 + ' drop' : '') + '</span><a href="#/droplar" style="font-size:13px">Kişiye göre tablo</a></div><div class="feed" style="flex:1;overflow:auto;max-height:520px">';
-    if (!fr.length) h += '<div class="empty">Henüz drop yok. Coin ve eşya satırları okundukça burada akar.</div>';
-    for (const f of fr) h += '<div class="it k-' + f.kind + (f.ts > seenFeed && seenFeed ? ' new' : '') + '"><span class="t num">' + f.t + '</span><span class="pip"></span><span class="nm">' + esc(f.item) + (f.kind === 'unknown' ? ' ?' : '') +
-      '</span><span class="who">' + esc(f.who) + '</span><span class="val" style="color:' + (f.kind === 'valuable' ? 'var(--gold)' : f.kind === 'track' ? 'var(--cyan)' : 'inherit') + '">' +
-      (f.kind === 'coin' ? '+' + fCoin(f.value) : f.value ? fCoin(f.value) : '—') + '</span></div>';
-    seenFeed = Math.max(seenFeed, newest) || 1;
-    h += '</div></div>';
-    // sağ sütun
-    h += '<div style="flex:1 1 260px;min-width:0;display:flex;flex-direction:column;gap:14px"><div class="card"><div class="lbl" style="margin-bottom:10px">Saatlik kazanç <span style="text-transform:none;letter-spacing:0;font-weight:400">· <span style="color:var(--gold)">■</span> coin <span style="color:#8A6D1F">■</span> drop</span></div>';
-    const hrs = (x.hourly && x.hourly[mine() ? 'me' : 'party'] || []).slice(-8), mx = Math.max(1, ...hrs.map(a => a[0] + a[1]));
-    if (hrs.some(a => a[0] + a[1] > 0)) {
-      h += '<div class="hours">';
-      const off = (x.hourly[mine() ? 'me' : 'party'] || []).length - hrs.length;
-      hrs.forEach((a, i) => { const tot = a[0] + a[1], last = i === hrs.length - 1;
-        h += '<div class="h' + (last ? '' : ' past') + '"><div class="num" style="font-size:15px;font-weight:600;color:' + (last ? 'var(--gold)' : '#B8C0CC') + '">' + fCoin(tot) + '</div><div class="col" style="height:' + Math.max(2, Math.round(tot / mx * 84)) + 'px">' +
-          '<div class="ci" style="flex:' + a[1] + '"></div><div class="cc" style="flex:' + a[0] + '"></div></div><div class="mut" style="font-size:12px">' + (off + i + 1) + '. sa</div></div>'; });
-      h += '</div>';
-    } else h += '<div class="mut" style="font-size:13px">Veri biriktikçe saat saat burada görünür.</div>';
-    h += '</div><div class="card" style="flex:1"><div class="lbl" style="margin-bottom:10px">En çok kazandıran</div>';
-    const top = topItems(), tmx = top.length ? top[0][1].v : 1;
-    if (!top.length) h += '<div class="mut" style="font-size:13px">Fiyatı olan drop düşünce burada sıralanır.</div>';
-    for (const [n, o] of top) h += '<div style="margin-bottom:10px"><div style="display:flex;justify-content:space-between;font-size:13px;margin-bottom:3px"><span>' + esc(n) + '</span><span class="mut">' + o.n + ' adet · <b style="color:var(--fg)">' + fCoin(o.v) + '</b></span></div><div class="bar xs"><i style="width:' + Math.round(o.v / tmx * 100) + '%;background:var(--gold)"></i></div></div>';
-    h += '</div></div></div>';
-    put(el, h);
+    h += '<span class="si"><span class="' + (st.inv ? 'bad' : 'mut') + '" style="display:inline-flex">' + ic('box') + '</span>Envanter <b class="' + (st.inv ? 'bad' : '') + '">' + (!x.inv_on ? 'kapalı' : inv.seen && inv.visible ? inv.used + ' / ' + inv.total : '—') + '</b>' +
+      (x.inv_on && inv.seen && inv.visible && inv.eta ? '<span class="mut">~' + Math.max(1, Math.round(inv.eta / 60)) + ' dk sonra dolar</span>' : x.inv_on && inv.seen && !inv.visible ? '<span class="mut">pencere kapalı</span>' : '') + '</span>';
+    h += '<span class="si"><span class="' + (con[1] === 'bad' ? 'bad' : 'mut') + '" style="display:inline-flex">' + ic('link') + '</span><b class="' + con[1] + '">' + con[0] + '</b>' +
+      (x.genie_on ? '<span class="mut">· Genie ' + (!x.genie || x.genie.running == null ? 'bilinmiyor' : x.genie.running ? 'açık' : '<b class="bad">kapalı</b>') + '</span>' : '') + '</span>';
+    h += '<div class="grow"></div><button type="button" class="lnk" data-act="detail">' + (detail ? 'Ayrıntıyı gizle' : 'Ayrıntı') + '</button>';
+    put($('#lv-status'), h);
+    // ---- ayrıntı kartları (istenirse): karakter, parti üyeleri, envanter ızgarası
+    h = '';
+    if (detail) {
+      const hpTxt = me.cur != null && me.max ? me.cur + ' / ' + me.max : (me.hp != null ? '%' + me.hp : '—');
+      h = '<div class="row" style="margin-top:12px;align-items:stretch"><div class="card" style="flex:1 1 260px"><div style="display:flex;align-items:baseline;gap:8px;margin-bottom:10px"><span class="ct">' + esc(x.main) + '</span><div class="grow"></div><b class="' + (dead ? 'bad' : (st.selfhp ? 'warn' : 'good')) + '" style="font-size:12.5px">' + (dead ? 'Öldü' : (st.selfhp ? 'Can düşük' : 'Hayatta')) + '</b></div>';
+      if (me.seen) h += '<div style="display:flex;justify-content:space-between;font-size:12.5px" class="mut"><span>Can</span><span class="num" style="color:var(--fg)">' + hpTxt + '</span></div><div class="bar hp" style="margin:3px 0 10px"><i style="width:' + (me.hp || 0) + '%"></i></div>' +
+        '<div style="display:flex;justify-content:space-between;font-size:12.5px" class="mut"><span>Mana</span><span class="num" style="color:var(--fg)">%' + (me.mp || 0) + '</span></div><div class="bar mp" style="margin-top:3px"><i style="width:' + (me.mp || 0) + '%"></i></div>';
+      else h += '<div class="mut" style="font-size:13px">Can/mana barları okunmuyor (Kurulum → Otomatik bul).</div>';
+      h += '</div><div class="card" style="flex:1 1 260px"><div style="display:flex;justify-content:space-between;align-items:baseline;margin-bottom:10px"><span class="ct">Parti</span><span class="mut">' + (x.solo ? 'solo' : (x.party_now == null ? '…' : x.party_now + (x.ref ? ' / ' + x.ref : ''))) + '</span></div>';
+      if (x.party_hp.length) for (const m of x.party_hp) h += barRow(esc(m.name) + (m.name === x.main ? ' <span class="mut">(sen)</span>' : ''), '%' + m.pct, m.pct, m.low ? 'var(--amber)' : 'var(--red)');
+      else h += '<div class="mut" style="font-size:13px">' + (x.solo ? 'Partide değilsin.' : 'Parti paneli okunuyor…') + '</div>';
+      h += '</div><div class="card" style="flex:1 1 260px"><div style="display:flex;justify-content:space-between;align-items:baseline;margin-bottom:10px"><span class="ct">Envanter</span><span class="mut">' + (inv.seen && inv.visible ? inv.used + ' / ' + inv.total : '—') + '</span></div>';
+      if (!x.inv_on) h += '<div class="mut" style="font-size:13px">Envanter takibi kapalı.</div>';
+      else if (inv.seen && inv.visible) {
+        h += '<div class="inv">';
+        for (let i = 0; i < inv.total; i++) h += '<i class="' + (i < inv.used ? 'f' : '') + '"></i>';
+        h += '</div><div class="mut" style="font-size:12.5px;margin-top:10px">' + (inv.total - inv.used) + ' boş slot' + (inv.eta ? ' · bu hızla ~' + Math.max(1, Math.round(inv.eta / 60)) + ' dk sonra dolar' : '') + '</div>';
+      } else h += '<div class="mut" style="font-size:13px">' + (inv.seen ? 'Envanter penceresi kapalı; açılınca okunur.' : 'Envanter penceresini oyunda açık tut.') + '</div>';
+      h += '</div></div>';
+    }
+    put($('#lv-detail'), h);
   }
 };
+
+// Oturum hedefi (Canlı sayfasındaki hedef kartı)
+function goalDialog() {
+  const cur = S.goal || 0;
+  modal('<h2>Oturum hedefi</h2><p class="mut" style="margin:0 0 12px">Bu oturumda ulaşmak istediğin kazanç. Canlı sayfasında ilerleme çubuğu ve “bu hızla ne kadar kaldı” tahmini görünür; hedefe ulaşınca bir kez haber verilir (Telegram bağlıysa oraya da).</p>' +
+    '<label class="lbl" for="g-v">Hedef (coin)</label><input class="in" id="g-v" style="width:100%;margin-top:4px" placeholder="20m · 1.5m · 500k" value="' + (cur ? esc(fCoin(cur)) : '') + '">' +
+    '<div class="mut" style="font-size:12.5px;margin-top:6px" id="g-tl"></div>' +
+    '<div style="display:flex;flex-wrap:wrap;gap:8px;margin-top:16px"><button class="btn gold" id="g-ok">Kaydet</button>' + (cur ? '<button class="btn ghost" id="g-del">Hedefi kaldır</button>' : '') + '<button class="btn ghost" data-act="close">Vazgeç</button></div>');
+  const save = async v => { const r = await act('goal', { v }); if (r) { closeModal(); toast(r.goal ? 'Hedef: ' + fCoin(r.goal) : 'Hedef kaldırıldı'); } };
+  $('#g-ok').onclick = () => save($('#g-v').value.trim());
+  $('#g-v').onkeydown = e => { if (e.key === 'Enter') save($('#g-v').value.trim()); };
+  if ($('#g-del')) $('#g-del').onclick = () => save('0');
+  $('#g-v').select();
+}
+
+// GB fiyatı ve sunucu seçimi (Canlı sayfasındaki "GB … ▾" düğmesi)
+function gbDialog() {
+  modal('<h2>GB fiyatı · sunucu</h2><div id="gb-st" style="font-size:13px;margin-bottom:12px"></div><div id="gb-list"></div>' +
+    '<label class="lbl" for="gb-code" style="display:block;margin-top:14px">Listede yoksa: sunucu adı ya da kodu</label><div style="display:flex;gap:8px;margin-top:4px"><input class="in" id="gb-code" style="flex:1" placeholder="örn. CARNAC"><button class="btn" id="gb-set">Seç</button></div>' +
+    '<p class="mut" style="font-size:12px;margin:10px 0 0">TL karşılığı, sitelerin GB <b>alış</b> fiyatlarının en yükseğiyle hesaplanır (GB’yi satsan eline geçecek en iyi fiyat). Anahtar, aralık ve “1 GB kaç coin” Ayarlar → GB fiyatı bölümünde.</p>' +
+    '<div style="display:flex;flex-wrap:wrap;gap:8px;margin-top:16px"><button class="btn gold" id="gb-now">Şimdi çek</button><button class="btn ghost" data-act="close">Kapat</button><div class="grow"></div><button class="btn ghost" data-act="goto" data-v="ayarlar">Ayarlar</button></div>');
+  $('#gb-code').value = S.gb.server || '';
+  const setSrv = async v => { const r = await act('gb_server', { server: v }); if (r) toast(r.server ? 'Sunucu seçildi: ' + r.server : 'Sunucu seçimi kaldırıldı'); };
+  $('#gb-set').onclick = () => setSrv($('#gb-code').value.trim());
+  $('#gb-code').onkeydown = e => { if (e.key === 'Enter') setSrv($('#gb-code').value.trim()); };
+  $('#gb-now').onclick = async () => { const r = await act('gb_now'); if (r && !r.ok) toast('Şu an sorulamıyor (ayrıntı üstteki satırda).'); };
+  $('#gb-list').onclick = e => { const o = e.target.closest('[data-srv]'); if (o) { $('#gb-code').value = o.dataset.srv; setSrv(o.dataset.srv); } };
+  const tone = { good: 'var(--green)', warn: 'var(--amber)', amber: 'var(--amber)', muted: 'var(--mut)' };
+  MODAL_UPD = () => {
+    const g = S.gb, stEl = $('#gb-st'), ls = $('#gb-list');
+    if (!stEl) return;
+    const st = !g.key ? ['Önce Ayarlar → GB fiyatı bölümünden API anahtarını gir.', 'amber'] : [(g.busy ? 'Soruluyor… ' : '') + (g.label || ''), g.tone];
+    put(stEl, '<span style="color:' + (tone[st[1]] || tone.muted) + '">' + esc(st[0]) + '</span>');
+    const sv = g.servers || [];
+    put(ls, sv.length ? '<div class="srvhd"><span class="nm">Sunucu</span><span>Alış</span><span>Satış</span></div><div class="srvs">' + sv.map(o =>
+      '<div class="srv' + (o.code === g.server_code ? ' on' : '') + '" role="button" tabindex="0" data-srv="' + esc(o.code) + '"><span class="nm">' + esc(o.name || o.code) + (o.name ? ' <span class="mut">' + esc(o.code) + '</span>' : '') + '</span><span class="num">' + (o.buy ? fPrice(o.buy) + ' ₺' : '—') + '</span><span class="num mut">' + (o.sell ? fPrice(o.sell) + ' ₺' : '—') + '</span></div>').join('') + '</div>'
+      : '<div class="mut" style="font-size:13px;padding:10px 12px;border:1px dashed var(--line2);border-radius:4px">Sunucu listesi, API ilk kez yanıt verdiğinde burada görünür. O zamana kadar aşağıya sunucunun adını ya da kodunu yazabilirsin; seçili: <b style="color:var(--fg)">' + esc(g.server || '—') + '</b></div>');
+  };
+  delete html['gb-st']; delete html['gb-list'];
+  MODAL_UPD();
+}
 
 // ------------------------------------------------------------------ Drop'lar
 let dFilter = 'all', dSearch = '';
 PAGES.droplar = {
   enter(el) {
-    el.innerHTML = '<div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:12px"><div id="dchips" style="display:flex;flex-wrap:wrap;gap:8px"></div>' +
-      '<input class="in" id="dsearch" placeholder="Eşya veya kişi ara" style="width:220px" aria-label="Ara"><div class="grow"></div><span id="dscope"></span></div><div class="card" style="padding:0"><div id="dtable"></div></div>' +
-      '<p class="mut" style="font-size:13px">Bir eşyaya tıkla: fiyat ver, türünü seç (Değerli · Kazanç dışı · Değersiz) ya da yanlış okunmuş adı doğru eşyaya bağla. Kişi adına tıkla: başka bir kişiyle birleştir.</p>';
+    el.innerHTML = '<div class="tiles" id="dp-tiles"></div><div class="g2"><div class="card flush"><div class="ch"><div id="dchips" style="display:flex;flex-wrap:wrap;gap:6px"></div><div class="grow"></div>' +
+      '<input class="in" id="dsearch" placeholder="Eşya veya kişi ara" style="width:150px" aria-label="Ara"><span id="dscope"></span></div><div id="dtable"></div></div>' +
+      '<div class="col"><div class="card" id="dp-top"></div><div class="card" id="dp-who"></div></div></div>' +
+      '<p class="hint">Bir eşyaya tıkla: fiyat ver, türünü seç (Değerli · Kazanç dışı · Değersiz) ya da yanlış okunmuş adı doğru eşyaya bağla. Kişi adına tıkla: başka bir kişiyle birleştir.</p>';
     $('#dsearch').value = dSearch;
     $('#dsearch').oninput = e => { dSearch = e.target.value; this.update(); };
-    delete html.dchips; delete html.dtable; delete html.dscope;
+    fresh('dp-'); delete html.dchips; delete html.dtable; delete html.dscope;
   },
   update() {
     if (!$('#dtable')) return;
     put($('#dscope'), scopeSeg());
-    const cnt = { all: 0, valuable: 0, normal: 0, track: 0, unknown: 0 }, q = dSearch.trim().toLowerCase();
-    for (const p of people()) for (const r of p.rows) if (r.kind !== 'coin') { cnt.all += +r.n || 0; cnt[r.kind] = (cnt[r.kind] || 0) + (+r.n || 0); }
+    const x = S.s, tlOn = tlOf(1) != null, cnt = { all: 0, valuable: 0, normal: 0, track: 0, unknown: 0 }, val = { all: 0, valuable: 0 }, q = dSearch.trim().toLowerCase();
+    for (const p of people()) for (const r of p.rows) if (r.kind !== 'coin') {
+      cnt.all += +r.n || 0; cnt[r.kind] = (cnt[r.kind] || 0) + (+r.n || 0);
+      if (r.kind !== 'track') val.all += r.value || 0;
+      if (r.kind === 'valuable') val.valuable += r.value || 0;
+    }
+    const rt = x ? x.rates[mine() ? 'me' : 'party'] : null;
+    put($('#dp-tiles'), tile('Toplam drop', fInt(cnt.all), x && x.drops30 ? 'son 30 dk: ' + x.drops30 : (mine() ? 'senin aldıkların' : 'bütün parti')) +
+      tile('Değerli', fInt(cnt.valuable), val.valuable ? fCoin(val.valuable) + (tlOn ? ' · ' + tlTxt(val.valuable) : '') : 'değerli işaretli eşyalar') +
+      tile('Drop değeri', fCoin(val.all), tlOn && val.all ? tlTxt(val.all) : 'adet × birim fiyat', 'main') +
+      tile('Coin', rt ? fCoin(rt.coin) : '—', x && x.mobs && x.mobs.n ? fInt(x.mobs.n) + ' mob' : 'yerden toplanan') +
+      tile('Tanınmayan', fInt(cnt.unknown), cnt.unknown ? 'tıklayıp listeye ekle' : 'hepsi listede'));
     put($('#dchips'), [['all', 'Tümü'], ['valuable', 'Değerli'], ['normal', 'Normal'], ['track', 'Kazanç dışı'], ['unknown', 'Tanınmayan']].map(([k, t]) =>
-      '<button class="chip' + (dFilter === k ? ' on' : '') + '" data-act="dfilter" data-v="' + k + '">' + t + ' ' + (cnt[k] || 0) + '</button>').join(''));
-    let h = '<table class="t"><thead><tr><th>Karakter / drop</th><th class="r">Adet</th><th class="r">Birim</th><th class="r">Toplam</th></tr></thead><tbody>';
+      '<button class="chip' + (dFilter === k ? ' on' : '') + '" data-act="dfilter" data-v="' + k + '">' + t + ' <b>' + (cnt[k] || 0) + '</b></button>').join(''));
+    let h = '<table class="t"><thead><tr><th>Karakter / drop</th><th class="r">Adet</th><th class="r">Birim</th><th class="r">Toplam</th>' + (tlOn ? '<th class="r">TL</th>' : '') + '</tr></thead><tbody>';
     let any = false;
     for (const p of people()) {
       const rows = p.rows.filter(r => (r.kind === 'coin' ? dFilter === 'all' && !q : (dFilter === 'all' || r.kind === dFilter) && (!q || r.label.toLowerCase().includes(q) || p.who.toLowerCase().includes(q))));
       if (!rows.length && (dFilter !== 'all' || q)) continue;
       any = true;
-      h += '<tr class="who clk" data-act="person" data-v="' + esc(p.who) + '"><td>' + esc(p.who) + (p.me ? ' <span class="mut">(sen)</span>' : '') + '</td><td class="r mut">' + (p.total ? p.total + ' eşya' : '') + '</td><td></td><td class="r num gold">' + (p.value ? fCoin(p.value) : '') + '</td></tr>';
+      h += '<tr class="who clk" data-act="person" data-v="' + esc(p.who) + '"><td>' + esc(p.who) + (p.me ? ' <span class="mut" style="font-weight:400">(sen)</span>' : '') + '</td><td class="r mut" style="font-weight:400">' + (p.total ? p.total + ' eşya' : '') + '</td><td></td><td class="r num gold">' + (p.value ? fCoin(p.value) : '') + '</td>' +
+        (tlOn ? '<td class="r num mut" style="font-weight:400">' + (p.value ? fTL(tlOf(p.value)) : '') + '</td>' : '') + '</tr>';
       for (const r of rows) {
         const coin = r.kind === 'coin';
-        h += '<tr class="' + (coin ? '' : 'clk') + '"' + (coin ? '' : ' data-act="item" data-v="' + esc(r.label) + '"') + '><td style="padding-left:28px">' + esc(r.label) +
+        h += '<tr class="' + (coin ? '' : 'clk') + '"' + (coin ? '' : ' data-act="item" data-v="' + esc(r.label) + '"') + '><td style="padding-left:30px">' + esc(r.label) +
           (r.kind === 'valuable' || r.kind === 'track' || r.kind === 'unknown' ? ' <span class="tag ' + r.kind + '">' + KIND[r.kind] + '</span>' : '') + '</td><td class="r num">' + (coin ? '' : esc(r.n)) + '</td><td class="r num mut">' + (r.price ? fCoin(r.price) : (coin ? '' : '—')) +
-          '</td><td class="r num"' + (r.kind === 'track' ? ' style="color:var(--cyan)" title="Kazanca katılmaz"' : '') + '>' + (r.value ? fCoin(r.value) : '') + '</td></tr>';
+          '</td><td class="r num"' + (r.kind === 'track' ? ' style="color:var(--cyan)" title="Kazanca katılmaz"' : '') + '>' + (r.value ? fCoin(r.value) : '') + '</td>' + (tlOn ? '<td class="r num mut">' + (r.value ? fTL(tlOf(r.value)) : '') + '</td>' : '') + '</tr>';
       }
     }
     h += '</tbody></table>';
     put($('#dtable'), any ? h : '<div class="empty">' + (S.s ? 'Bu filtrede drop yok.' : 'Takip başlayınca droplar burada kişi kişi listelenir.') + '</div>');
+    // sağ sütun: en çok kazandıran eşyalar + kişilere göre dağılım
+    const top = topItems(8), tmx = top.length ? top[0][1].v : 1;
+    h = '<div class="ct">En çok kazandıran</div>';
+    if (!top.length) h += '<div class="mut" style="font-size:13px">Fiyatı olan drop düşünce burada sıralanır.</div>';
+    for (const [n, o] of top) h += barRow(esc(n), o.n + ' adet · <b style="color:var(--fg);font-weight:600">' + fCoin(o.v) + '</b>' + (tlOn ? ' · ' + fTL(tlOf(o.v)) + ' ₺' : ''), o.v / tmx * 100);
+    put($('#dp-top'), h);
+    const ppl = ITEMS.filter(p => p.value > 0).sort((a, b) => b.value - a.value), pmx = ppl.length ? ppl[0].value : 1, ptot = ppl.reduce((a, p) => a + p.value, 0) || 1;
+    h = '<div class="ct">Kişilere göre</div>';
+    if (!ppl.length) h += '<div class="mut" style="font-size:13px">Henüz kazanç yok.</div>';
+    for (const p of ppl) h += barRow(esc(p.who) + (p.me ? ' <span class="mut">(sen)</span>' : ''), '%' + Math.round(p.value / ptot * 100) + ' · <b style="color:var(--fg);font-weight:600">' + fCoin(p.value) + '</b>', p.value / pmx * 100, p.me ? 'var(--gold)' : 'var(--line2)');
+    if (ppl.length && S.s && S.s.est_on) h += '<div class="mut" style="font-size:12px">Diğer üyelerin coin’i tahminidir.</div>';
+    put($('#dp-who'), h);
   }
 };
 function itemDialog(label, fromUnknown) {
@@ -359,13 +558,28 @@ function personDialog(who) {
 }
 
 // ------------------------------------------------------------------ Olaylar
+let eFilter = 'all';
+const EV_KIND = { alarm: 'Uyarı', warn: 'Dikkat', valuable: 'Önemli', info: 'Bilgi' };
 PAGES.olaylar = {
-  enter(el) { unread = 0; el.innerHTML = '<div class="card" style="padding:0"><div id="evs"></div></div><p class="mut" style="font-size:13px">Görüntülü olaya tıkla: o anın ekran görüntüsü açılır. <button class="btn sm ghost" data-act="open" data-v="shots">Görüntüler klasörü</button></p>'; delete html.evs; },
+  enter(el) {
+    unread = 0;
+    el.innerHTML = '<div class="tiles" id="ev-tiles"></div><div class="card flush"><div class="ch"><div id="ev-chips" style="display:flex;flex-wrap:wrap;gap:6px"></div><div class="grow"></div>' +
+      '<button class="btn sm ghost" data-act="open" data-v="shots">Görüntüler klasörü</button></div><div id="evs"></div></div><p class="hint">Görüntülü olaya tıkla: o anın ekran görüntüsü açılır.</p>';
+    fresh('ev');
+  },
   update() {
     unread = 0;
-    const col = { alarm: 'var(--red)', warn: 'var(--amber)', valuable: 'var(--gold)', info: 'var(--fg)' };
-    put($('#evs'), EVENTS.length ? '<table class="t"><tbody>' + EVENTS.map(e => '<tr' + (e.shot ? ' class="clk" data-act="shot" data-v="' + esc(e.shot) + '"' : '') + '><td class="num mut" style="width:90px">' + e.t + '</td><td style="color:' + (col[e.kind] || col.info) + '">' + esc(e.text) +
-      '</td><td class="r mut" style="width:90px">' + (e.shot ? 'görüntü' : '') + '</td></tr>').join('') + '</tbody></table>' : '<div class="empty">Henüz olay yok.</div>');
+    const c = { alarm: 0, warn: 0, valuable: 0, info: 0 };
+    let shots = 0;
+    for (const e of EVENTS) { c[e.kind in c ? e.kind : 'info']++; if (e.shot) shots++; }
+    const last = EVENTS.find(e => e.kind === 'alarm');
+    put($('#ev-tiles'), tile('Olay', fInt(EVENTS.length), 'bu açılıştan beri') + tile('Uyarı', fInt(c.alarm), last ? 'sonuncusu ' + last.t : 'uyarı yok', c.alarm ? '' : '') +
+      tile('Dikkat', fInt(c.warn), 'hata ve bilgilendirme') + tile('Önemli', fInt(c.valuable), 'değerli drop, hedef, sürüm') + tile('Görüntülü', fInt(shots), 'ekran görüntüsü olan'));
+    put($('#ev-chips'), [['all', 'Tümü', EVENTS.length], ['alarm', 'Uyarılar', c.alarm + c.warn], ['valuable', 'Önemli', c.valuable], ['info', 'Bilgi', c.info]].map(([k, t, n]) =>
+      '<button class="chip' + (eFilter === k ? ' on' : '') + '" data-act="efilter" data-v="' + k + '">' + t + ' <b>' + n + '</b></button>').join(''));
+    const rows = EVENTS.filter(e => eFilter === 'all' || (eFilter === 'alarm' ? e.kind === 'alarm' || e.kind === 'warn' : eFilter === 'info' ? !(e.kind in { alarm: 1, warn: 1, valuable: 1 }) : e.kind === eFilter));
+    put($('#evs'), rows.length ? '<table class="t"><tbody>' + rows.map(e => '<tr' + (e.shot ? ' class="clk" data-act="shot" data-v="' + esc(e.shot) + '"' : '') + '><td class="num mut" style="width:84px">' + e.t + '</td><td style="width:84px"><span class="tag ' + (e.kind in EV_KIND ? e.kind : 'info') + '">' + (EV_KIND[e.kind] || 'Bilgi') + '</span></td><td>' + esc(e.text) +
+      '</td><td class="r" style="width:90px">' + (e.shot ? '<span class="lnk">görüntü</span>' : '') + '</td></tr>').join('') + '</tbody></table>' : '<div class="empty">' + (EVENTS.length ? 'Bu filtrede olay yok.' : 'Henüz olay yok.') + '</div>');
   }
 };
 
@@ -374,7 +588,7 @@ let iFilter = 'all', iSearch = '', iList = [];
 // Değerli eşyanın fiyatının altındaki küçük satır: piyasadan ne zaman, kaç ilandan alındı
 function mktLine(i) {
   if (i.kind !== 'valuable') return '';
-  const st = 'display:block;font:11px/1.3 var(--txt);margin-top:2px';
+  const st = 'display:block;font-size:11.5px;line-height:1.3;margin-top:2px';
   if (i.mx) return '<span class="mut" style="' + st + '">elle · piyasadan güncellenmez</span>';
   const m = i.m;
   if (!m) return '<span class="mut" style="' + st + '">piyasa: henüz sorulmadı</span>';
@@ -384,31 +598,38 @@ function mktLine(i) {
 }
 PAGES.esyalar = {
   enter(el) {
-    el.innerHTML = '<div class="row" style="align-items:flex-start"><div style="flex:2 1 520px;min-width:0"><div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:12px"><div id="ichips" style="display:flex;flex-wrap:wrap;gap:8px"></div>' +
-      '<input class="in" id="isearch" placeholder="Eşya ara" style="width:200px" aria-label="Eşya ara"><div class="grow"></div><button class="btn gold" data-act="newitem">Yeni eşya</button></div><div class="card" style="padding:0"><div id="itable"></div></div></div>' +
-      '<div style="flex:1 1 300px;min-width:0"><div class="card"><div class="lbl">Tanınmayan adlar</div><p class="mut" style="font-size:13px;margin:6px 0 10px">Bu oturumda okunan, listede olmayan adlar. Tıkla: yeni eşya yap ya da doğru eşyaya bağla.</p><div id="iunk"></div></div>' +
-      '<div class="card" style="margin-top:14px"><div class="lbl">Türler</div><p class="mut" style="font-size:13px;margin:6px 0 0"><b style="color:var(--gold)">Değerli</b>: düşünce uyarır.<br><b style="color:var(--cyan)">Kazanç dışı</b>: sayılır ve değeri görünür, kazanca katılmaz (ör. kendin kullandığın Potion of Soul).<br><b>Değersiz</b>: hiç gösterilmez.</p></div></div></div>';
+    el.innerHTML = '<div class="tiles" id="it-tiles"></div><div class="g2"><div class="card flush"><div class="ch"><div id="ichips" style="display:flex;flex-wrap:wrap;gap:6px"></div><div class="grow"></div>' +
+      '<input class="in" id="isearch" placeholder="Eşya ara" style="width:150px" aria-label="Eşya ara"><button class="btn gold" data-act="newitem">Yeni eşya</button></div><div id="itable"></div></div>' +
+      '<div class="col"><div class="card"><div class="ct">Tanınmayan adlar</div><p class="mut" style="font-size:13px;margin:0 0 10px">Bu oturumda okunan, listede olmayan adlar. Tıkla: yeni eşya yap ya da doğru eşyaya bağla.</p><div id="iunk"></div></div>' +
+      '<div class="card"><div style="display:flex;align-items:center;gap:10px;margin-bottom:8px"><span class="ct">Piyasa fiyatları</span><div class="grow"></div><button class="btn sm" data-act="mktnow">Şimdi güncelle</button></div><div id="imkt" style="font-size:13px"></div>' +
+      '<p class="mut" style="font-size:12.5px;margin:8px 0 0">Değerli eşyaların fiyatı yalnızca bu düğmeyle sorulur: adı birebir aynı ilanlardan, en ucuz 5 satıcının ortancası. Bir eşyayı dışarıda tutmak için eşyayı aç ve “piyasadan güncelle”yi kapat.</p></div>' +
+      '<div class="card"><div class="ct">Türler</div><p class="mut" style="font-size:13px;margin:0;line-height:1.7"><span class="tag valuable">Değerli</span> düşünce uyarır.<br><span class="tag track">Kazanç dışı</span> sayılır ve değeri görünür, kazanca katılmaz.<br><span class="tag">Değersiz</span> hiç gösterilmez.</p></div></div></div>';
     $('#isearch').value = iSearch;
     $('#isearch').oninput = e => { iSearch = e.target.value; this.draw(); };
-    delete html.ichips; delete html.itable; delete html.iunk;
+    fresh('it-'); delete html.ichips; delete html.itable; delete html.iunk; delete html.imkt;
     this.load();
   },
   async load() { try { iList = await get('/api/items'); this.draw(); } catch (e) { /* bir sonraki turda */ } },
   draw() {
     if (!$('#itable')) return;
     const cnt = { all: iList.length }, q = iSearch.trim().toLowerCase();
-    for (const i of iList) cnt[i.kind] = (cnt[i.kind] || 0) + 1;
+    let noPrice = 0;
+    for (const i of iList) { cnt[i.kind] = (cnt[i.kind] || 0) + 1; if (!i.price && i.kind !== 'junk') noPrice++; }
+    put($('#it-tiles'), tile('Eşya', fInt(iList.length), 'listede') + tile('Değerli', fInt(cnt.valuable || 0), 'düşünce uyarır', 'main') + tile('Fiyatı yok', fInt(noPrice), noPrice ? 'fiyat ver: kazanca katılsın' : 'hepsinin fiyatı var') +
+      tile('Kazanç dışı', fInt(cnt.track || 0), 'sayılır, kazanca katılmaz') + tile('Değersiz', fInt(cnt.junk || 0), 'listede gösterilmez'));
     put($('#ichips'), [['all', 'Hepsi'], ['valuable', 'Değerli'], ['normal', 'Normal'], ['track', 'Kazanç dışı'], ['junk', 'Değersiz']].map(([k, t]) =>
-      '<button class="chip' + (iFilter === k ? ' on' : '') + '" data-act="ifilter" data-v="' + k + '">' + t + ' ' + (cnt[k] || 0) + '</button>').join(''));
+      '<button class="chip' + (iFilter === k ? ' on' : '') + '" data-act="ifilter" data-v="' + k + '">' + t + ' <b>' + (cnt[k] || 0) + '</b></button>').join(''));
     const rows = iList.filter(i => (iFilter === 'all' || i.kind === iFilter) && (!q || i.name.toLowerCase().includes(q)));
     put($('#itable'), rows.length ? '<table class="t"><thead><tr><th>Eşya</th><th>Tür</th><th class="r">Birim fiyat</th></tr></thead><tbody>' + rows.map(i =>
-      '<tr class="clk" data-act="item" data-v="' + esc(i.name) + '"><td>' + esc(i.name) + (i.aliases.length ? ' <span class="mut" style="font-size:12px">+' + i.aliases.length + ' yazım</span>' : '') + '</td><td><span class="tag ' + i.kind + '">' + KIND[i.kind] + '</span></td><td class="r num">' + (i.price ? fInt(i.price) : '—') + mktLine(i) + '</td></tr>').join('') + '</tbody></table>' : '<div class="empty">Eşya yok.</div>');
+      '<tr class="clk" data-act="item" data-v="' + esc(i.name) + '"><td style="white-space:nowrap">' + esc(i.name) + (i.aliases.length ? ' <span class="mut" style="font-size:12px">+' + i.aliases.length + ' yazım</span>' : '') + '</td><td><span class="tag ' + i.kind + '">' + KIND[i.kind] + '</span></td><td class="r num">' + (i.price ? fInt(i.price) : '<span class="mut">—</span>') + mktLine(i) + '</td></tr>').join('') + '</tbody></table>' : '<div class="empty">Eşya yok.</div>');
   },
   update() {
+    const tone = { good: 'var(--green)', warn: 'var(--amber)', amber: 'var(--amber)', muted: 'var(--mut)' };
+    if (S.market) put($('#imkt'), '<span style="color:' + (tone[S.market.tone] || tone.muted) + '">' + esc(S.market.label || '') + '</span>');
     if (S.market && S.market.label !== this.mkt) { this.mkt = S.market.label; this.load(); }      // piyasa fiyatı geldi: listeyi yenile
     const unk = new Set();
     for (const p of ITEMS) for (const r of p.rows) if (r.kind === 'unknown') unk.add(r.label);
-    put($('#iunk'), unk.size ? Array.from(unk).sort().map(u => '<button class="chip" style="margin:0 6px 6px 0;color:var(--amber)" data-act="item" data-v="' + esc(u) + '">' + esc(u) + '</button>').join('') : '<span class="mut" style="font-size:13px">Tanınmayan ad yok.</span>');
+    put($('#iunk'), unk.size ? Array.from(unk).sort().map(u => '<button class="chip" style="margin:0 6px 6px 0;color:#F7C679" data-act="item" data-v="' + esc(u) + '">' + esc(u) + '</button>').join('') : '<span class="mut" style="font-size:13px">Tanınmayan ad yok.</span>');
   }
 };
 
@@ -419,17 +640,22 @@ PAGES.gecmis = {
   async load() { try { H = await get('/api/history'); this.draw(); } catch (e) { /* sonra */ } },
   draw() {
     if (!$('#hist') || !H) return;
-    let h = '<div class="card" style="padding:0"><div style="display:flex;align-items:center;gap:10px;padding:12px 16px;border-bottom:1px solid var(--line)"><div class="lbl">Oturumlar</div><div class="grow"></div>' +
+    const tlOn = tlOf(1) != null, ss = H.sessions, sec = ss.reduce((a, s) => a + s.duration, 0), tot = ss.reduce((a, s) => a + s.value, 0), best = H.spots[0];
+    const mobs = ss.reduce((a, s) => a + (s.mobs || 0), 0);
+    let h = '<div class="tiles">' + tile('Oturum', fInt(ss.length), H.spots.length + ' spot') + tile('Toplam süre', sec ? dur(sec) : '—', ss.length ? 'oturum başına ' + dur(sec / ss.length) : '') +
+      tile('Toplam kazanç', fCoin(tot), tlOn && tot ? tlTxt(tot) + ' (bugünkü GB fiyatıyla)' : 'senin kazancın', 'main') + tile('Ortalama saatte', sec ? '~' + fCoin(tot * 3600 / sec) : '—', mobs ? fInt(mobs) + ' mob kayıtlı' : 'bütün oturumlar') +
+      tile('En iyi spot', best ? esc(best.spot) : '—', best ? '~' + fCoin(best.rate) + '/sa · ' + best.n + ' oturum' : '') + '</div>';
+    h += '<div class="card flush"><div class="ch"><div class="ct">Oturumlar</div><div class="grow"></div>' +
       '<button class="btn sm red" data-act="hdel"' + (hSel.size ? '' : ' disabled') + '>Seçilenleri sil' + (hSel.size ? ' (' + hSel.size + ')' : '') + '</button><button class="btn sm ghost" data-act="open" data-v="reports">Raporlar klasörü</button></div>';
-    h += H.sessions.length ? '<div style="overflow-x:auto"><table class="t"><thead><tr><th></th><th>Tarih</th><th>Spot</th><th class="r">Süre</th><th class="r">Kazanç</th><th class="r">Saatte · coin + drop</th><th class="r">Saatte · coin</th><th class="r">Parti</th><th>Olaylar</th><th></th></tr></thead><tbody>' +
-      H.sessions.map(s => '<tr class="' + (hSel.has(s.id) ? 'sel' : '') + '"><td><input type="checkbox" data-act="hsel" data-v="' + s.id + '"' + (hSel.has(s.id) ? ' checked' : '') + ' aria-label="Seç"></td><td class="num">' + dt(s.start) + '</td><td>' + esc(s.spot || '—') +
-        '</td><td class="r num">' + dur(s.duration) + '</td><td class="r num gold">' + fCoin(s.value) + '</td><td class="r num">' + fCoin(s.rate) + '</td><td class="r num mut">' + fCoin(s.coin_rate) + '</td><td class="r num mut">' + (s.people > 1 ? fCoin(s.value_party) : '—') + '</td><td class="mut">' +
-        [s.dead ? s.dead + ' ölüm' : '', s.dc ? s.dc + ' DC' : '', s.valuable ? s.valuable + ' değerli' : ''].filter(Boolean).join(', ') + '</td><td class="r">' + (s.has_report ? '<button class="btn sm ghost" data-act="hrep" data-v="' + s.id + '">Rapor</button>' : '') +
+    h += ss.length ? '<div style="overflow-x:auto"><table class="t"><thead><tr><th></th><th>Tarih</th><th>Spot</th><th class="r">Süre</th><th class="r">Kazanç</th><th class="r">Saatte</th><th class="r">Saatte · coin</th><th class="r" title="Kesilen mob (coin satırı sayısı) · saatte">Mob</th><th class="r">Parti</th><th>Olaylar</th><th></th></tr></thead><tbody>' +
+      ss.map(s => '<tr class="' + (hSel.has(s.id) ? 'sel' : '') + '"><td><input type="checkbox" data-act="hsel" data-v="' + s.id + '"' + (hSel.has(s.id) ? ' checked' : '') + ' aria-label="Seç"></td><td class="num">' + dt(s.start) + '</td><td>' + esc(s.spot || '—') +
+        '</td><td class="r num">' + dur(s.duration) + '</td><td class="r num gold" style="font-weight:600">' + fCoin(s.value) + '</td><td class="r num">' + fCoin(s.rate) + '</td><td class="r num mut">' + fCoin(s.coin_rate) + '</td><td class="r num">' + (s.mobs ? fInt(s.mobs) + ' <span class="mut">· ' + fInt(s.mob_rate) + '/sa</span>' : '<span class="mut">—</span>') + '</td><td class="r num mut">' + (s.people > 1 ? fCoin(s.value_party) : '—') + '</td><td class="mut">' +
+        [s.dead ? s.dead + ' ölüm' : '', s.dc ? s.dc + ' DC' : '', s.valuable ? s.valuable + ' değerli' : ''].filter(Boolean).join(', ') + '</td><td class="r" style="white-space:nowrap">' + (s.has_report ? '<button class="btn sm ghost" data-act="hrep" data-v="' + s.id + '">Rapor</button>' : '') +
         ' <button class="btn sm ghost" data-act="hren" data-v="' + s.id + '">Spot adı</button></td></tr>').join('') + '</tbody></table></div>' : '<div class="empty">Henüz kayıtlı oturum yok. Takibi durdurunca oturum buraya eklenir.</div>';
-    h += '</div><div class="card" style="padding:0;margin-top:14px"><div style="padding:12px 16px;border-bottom:1px solid var(--line)" class="lbl">Spot karşılaştırması</div>';
+    h += '</div><div class="card flush" style="margin-top:12px"><div class="ch"><div class="ct">Spot karşılaştırması</div></div>';
     const mx = Math.max(1, ...H.spots.map(s => s.rate));
-    h += H.spots.length ? '<table class="t"><thead><tr><th>Spot</th><th class="r">Oturum</th><th class="r">Toplam süre</th><th class="r">Saatte · coin + drop</th><th style="width:28%"></th><th class="r">Saatte · coin</th><th class="r">Ölüm</th></tr></thead><tbody>' +
-      H.spots.map(s => '<tr><td>' + esc(s.spot) + '</td><td class="r num">' + s.n + '</td><td class="r num">' + dur(s.sec) + '</td><td class="r num gold">' + fCoin(s.rate) + '</td><td><div class="bar xs"><i style="width:' + Math.round(s.rate / mx * 100) + '%;background:var(--gold)"></i></div></td><td class="r num mut">' + fCoin(s.coin_rate) + '</td><td class="r num">' + s.dead + '</td></tr>').join('') + '</tbody></table>' : '<div class="empty">Veri yok.</div>';
+    h += H.spots.length ? '<table class="t"><thead><tr><th>Spot</th><th class="r">Oturum</th><th class="r">Toplam süre</th><th class="r">Saatte · coin + drop</th><th style="width:26%"></th><th class="r">Saatte · coin</th><th class="r">Mob / sa</th><th class="r">Ölüm</th></tr></thead><tbody>' +
+      H.spots.map(s => '<tr><td>' + esc(s.spot) + '</td><td class="r num">' + s.n + '</td><td class="r num">' + dur(s.sec) + '</td><td class="r num gold" style="font-weight:600">' + fCoin(s.rate) + '</td><td><div class="bar xs"><i style="width:' + Math.round(s.rate / mx * 100) + '%;background:var(--gold)"></i></div></td><td class="r num mut">' + fCoin(s.coin_rate) + '</td><td class="r num mut">' + (s.mob_rate ? fInt(s.mob_rate) : '—') + '</td><td class="r num">' + s.dead + '</td></tr>').join('') + '</tbody></table>' : '<div class="empty">Veri yok.</div>';
     put($('#hist'), h + '</div>');
   },
   update() {}
@@ -464,13 +690,20 @@ const SET = [
     ['gb_enabled', 'Kazancın TL karşılığını göster', 'EnUcuzGB Fiyat Geçmişi API v1 ile; takip sürerken aralıkla sorulur', 'bool'],
     ['gb_api_key', 'API anahtarı', 'yalnızca bu bilgisayardaki ayar dosyasında durur', 'pass'],
     ['gb_game', 'Oyun kodu', 'knight · rise · risemobile', 'text'],
-    ['gb_server', 'Sunucu kodu', 'API’deki kod (örn. server1); boşken “Şimdi çek” gelen sunucuları listeler', 'text'],
+    ['gb_server', 'Sunucu', 'listeden seç ya da adını/kodunu yaz (örn. CARNAC); liste API yanıt verince dolar', 'srv'],
     ['gb_source', 'Kaynak', 'boş = gelen kaynakların en iyisi', 'text'],
     ['gb_minutes', 'Kaç dakikada bir', 'en az 10; API sınırının çok altında', 'int'],
     ['gb_coin', '1 GB kaç coin', 'API fiyatı 1 GB içindir', 'int']]],
+  ['Küçük ve mini pencere', [
+    ['kucuk_start', 'Açılışta küçük pencereyi aç', 'üstte duran özet pencere (eski adı: mini)', 'bool'],
+    ['mini_start', 'Açılışta mini pencereyi aç', 'oyunun üstünde, arka planı saydam; yalnızca kritik sayılar', 'bool'],
+    ['overlay_pos', 'Mini pencerenin yeri', 'oyun penceresine göre', 'sel', [['sol-ust', 'Sol üst'], ['sol-orta', 'Sol orta'], ['sol-alt', 'Sol alt'], ['sag-ust', 'Sağ üst'], ['sag-orta', 'Sağ orta'], ['sag-alt', 'Sağ alt']]],
+    ['overlay_size', 'Mini pencere yazı boyutu', '', 'sel', [['kucuk', 'Küçük'], ['orta', 'Orta'], ['buyuk', 'Büyük']]],
+    ['overlay_alpha', 'Mini pencere opaklığı (%)', '30–100', 'int'],
+    ['overlay_game_only', 'Mini pencereyi yalnızca oyun öndeyken göster', 'başka pencereye geçince gizlenir', 'bool']]],
   ['Güncelleme', [['update_check', 'Yeni sürümü denetle', 'açılışta ve 6 saatte bir', 'bool'], ['update_auto', 'Otomatik indir ve kur', 'takip çalışmıyorken', 'bool'], ['prices_auto', 'Fiyat listesini güncelle', 'kendi düzenlediklerin korunur', 'bool'], ['update_repo', 'Depo adresi', '', 'text']]],
   ['Sistem', [
-    ['ui', 'Arayüz', 'klasik seçilirse bir sonraki açılışta eski pencere gelir', 'sel', [['yeni', 'Yeni arayüz'], ['klasik', 'Klasik arayüz']]], ['mini_start', 'Açılışta mini pencereyi de aç', '', 'bool'],
+    ['ui', 'Arayüz', 'klasik seçilirse bir sonraki açılışta eski pencere gelir', 'sel', [['yeni', 'Yeni arayüz'], ['klasik', 'Klasik arayüz']]],
     ['tray_enabled', 'Tepsi simgesi', 'pencere kapanınca uygulama tepside sürer', 'bool'], ['autostart', 'Windows açılınca başlat (tepside)', '', 'bool'], ['auto_follow', 'Taşınan pencereyi izle', 'parti paneli / envanter oyunda taşınırsa bölgeyi yeniden bul', 'bool'],
     ['shots_enabled', 'Uyarı anında ekran görüntüsü', '', 'bool'], ['shots_valuable', 'Değerli dropta ekran görüntüsü', '', 'bool'], ['status_file', 'Canlı durum dosyası (durum.json)', '', 'bool'],
     ['capture', 'Görüntü kaynağı', '', 'sel', [['auto', 'Otomatik (önce oyun penceresi)'], ['window', 'Sadece oyun penceresi'], ['screen', 'Sadece ekran']]], ['fps', 'Okuma hızı (kare/sn)', 'yüksek = daha çok işlemci', 'int'],
@@ -481,29 +714,42 @@ PAGES.ayarlar = {
   enter(el) { el.innerHTML = '<div id="set"><div class="empty">Yükleniyor…</div></div>'; delete html.set; this.load(); },
   async load() {
     try { CFG = await get('/api/config'); } catch (e) { return; }
-    let h = '<div class="form">';
+    let h = '<div class="setnav"><input class="in" id="setq" placeholder="Ayarlarda ara" style="width:200px" aria-label="Ayarlarda ara">' +
+      SET.map(([t], i) => '<button type="button" class="chip" data-act="setgo" data-v="' + i + '">' + t + '</button>').join('') + '</div><div class="form">', si = 0;
     for (const [title, fields] of SET) {
-      h += '<div class="card"><div class="lbl">' + title + '</div>';
+      h += '<div class="card" data-sec="' + (si++) + '"><div class="ct">' + title + '</div>';
       for (const [k, label, note, type, opts] of fields) {
         const v = CFG[k];
         let w;
         if (type === 'bool') w = '<button type="button" class="sw' + (v ? ' on' : '') + '" data-k="' + k + '" role="switch" aria-checked="' + !!v + '" aria-label="' + esc(label) + '"></button>';
         else if (type === 'sel') w = '<select class="in" data-k="' + k + '" aria-label="' + esc(label) + '">' + opts.map(([ov, ot]) => '<option value="' + ov + '"' + (ov === v ? ' selected' : '') + '>' + ot + '</option>').join('') + '</select>';
+        else if (type === 'srv') w = '<div class="combo" id="gbsrvbox" style="width:230px"><input class="in" data-k="' + k + '" value="' + esc(v == null ? '' : v) + '" style="width:100%" aria-label="' + esc(label) + '"><div class="menu" role="listbox" hidden></div></div>';
         else w = '<input class="in" data-k="' + k + '" value="' + esc(v == null ? '' : v) + '" style="width:' + (type === 'int' ? '110px;text-align:center' : '230px') + '"' + (type === 'int' ? ' inputmode="numeric"' : '') + (type === 'pass' ? ' data-secret="1"' : '') + ' aria-label="' + esc(label) + '">';
-        h += '<div class="fld"><div class="tx"><b>' + label + '</b>' + (note ? '<small>' + note + '</small>' : '') + '</div>' + w + '</div>';
+        h += '<div class="fld" data-s="' + esc((label + ' ' + note + ' ' + title).toLocaleLowerCase('tr')) + '"><div class="tx"><b>' + label + '</b>' + (note ? '<small>' + note + '</small>' : '') + '</div>' + w + '</div>';
       }
       if (title === 'Telegram') h += '<div style="display:flex;gap:8px;margin-top:10px"><button class="btn sm" data-act="tgconnect">Bağlan</button><button class="btn sm ghost" data-act="tgtest">Test mesajı</button></div><div id="tglbl" class="mut" style="font-size:13px;margin-top:8px"></div>';
       if (title.startsWith('GB fiyatı')) h += '<div style="display:flex;gap:8px;margin-top:10px"><button class="btn sm" data-act="gbnow">Şimdi çek</button></div><div id="gblbl" class="mut" style="font-size:13px;margin-top:8px"></div>' +
-        '<p class="mut" style="font-size:12px;margin:8px 0 0">TL karşılığı, sitelerin GB <b>alış</b> fiyatlarının en yükseğiyle hesaplanır (GB’yi satsan eline geçecek en iyi fiyat). Anahtarı ve sunucuyu girip “Ayarları kaydet”e bas, sonra “Şimdi çek”.</p>';
+        '<p class="mut" style="font-size:12px;margin:8px 0 0">TL karşılığı, sitelerin GB <b>alış</b> fiyatlarının en yükseğiyle hesaplanır (GB’yi satsan eline geçecek en iyi fiyat). “Şimdi çek” anahtarı ve sunucuyu kaydeder, fiyatı ve sunucu listesini alır. Sunucu, Canlı sayfasındaki “GB … ▾” düğmesinden de değişir.</p>';
       if (title === 'Piyasa fiyatları') h += '<div style="display:flex;gap:8px;margin-top:10px"><button class="btn sm gold" data-act="mktnow">Şimdi güncelle</button></div><div id="mktlbl" class="mut" style="font-size:13px;margin-top:8px"></div>' +
         '<p class="mut" style="font-size:12px;margin:8px 0 0">Fiyatlar yalnızca bu düğmeye bastığında sorulur. Fiyat: adı birebir aynı ilanlardan, en ucuz 5 satıcının ortancası. Bir eşyayı dışarıda tutmak için Eşyalar’da eşyayı aç ve “piyasadan güncelle”yi kapat.</p>';
       if (title === 'Güncelleme') h += '<div style="display:flex;gap:8px;margin-top:10px"><button class="btn sm" data-act="updcheck">Şimdi denetle</button><button class="btn sm gold" data-act="updinstall">Güncelle</button></div><div id="updlbl" class="mut" style="font-size:13px;margin-top:8px"></div>';
+      if (title.startsWith('Küçük ve mini')) h += '<div style="display:flex;flex-wrap:wrap;gap:8px;margin-top:10px"><button class="btn sm" data-act="minitoggle">Mini pencereyi aç / kapat</button><button class="btn sm ghost" data-act="kucuktoggle">Küçük pencereyi aç / kapat</button></div>' +
+        '<p class="mut" style="font-size:12px;margin:8px 0 0">Mini pencere tıklamaları oyuna geçirir; kapatmak için bu düğmeyi, üstteki mini düğmesini ya da tepsi menüsünü kullan. Oyun “pencere” ya da “kenarlıksız pencere” kipinde olmalı. Yer, boyut ve opaklık “Ayarları kaydet”ten sonra geçerli olur.</p>';
       if (title === 'Sistem') h += '<div style="display:flex;gap:8px;margin-top:10px"><button class="btn sm ghost" data-act="open" data-v="app">Uygulama klasörü</button><button class="btn sm ghost" data-act="quit">Uygulamayı kapat</button></div>';
       h += '</div>';
     }
     h += '</div><div class="savebar"><span class="mut" id="setmsg">Uyarı ayarları takip sürerken hemen geçerli olur; görüntü kaynağı ve hız bir sonraki Başlat\'ta.</span><div class="grow"></div><button class="btn gold big" data-act="cfgsave">Ayarları kaydet</button></div>';
     put($('#set'), h);
     $$('#set .sw').forEach(b => b.onclick = () => { b.classList.toggle('on'); b.setAttribute('aria-checked', b.classList.contains('on')); });
+    $('#setq').oninput = e => {                              // arama: eşleşmeyen satırlar ve boş kalan kartlar gizlenir
+      const q = e.target.value.trim().toLocaleLowerCase('tr');
+      $$('#set .fld').forEach(f => { f.style.display = !q || f.dataset.s.includes(q) ? '' : 'none'; });
+      $$('#set .form>.card').forEach(c => { c.style.display = !q || $$('.fld', c).some(f => f.style.display !== 'none') ? '' : 'none'; });
+    };
+    const srvOf = n => (S && S.gb.servers || []).find(x => (x.name || x.code) === n);      // listede ad varsa ad gösterilir; ad da kod da kabul edilir
+    if ($('#gbsrvbox')) combo($('#gbsrvbox'), { items: () => (S && S.gb.servers || []).map(x => x.name || x.code), cur: () => S && (S.gb.server_name || S.gb.server) || '', allowNew: true, newText: 'bu adı/kodu kullan ↵', pick: () => {},
+      right: n => { const o = srvOf(n); return o ? (o.buy ? 'alış ' + fPrice(o.buy) + ' ₺' : '') + (o.name ? ' · ' + o.code : '') : ''; },
+      emptyText: 'Sunucu listesi, API ilk kez yanıt verdiğinde dolar. Sunucunun adını ya da kodunu yazabilirsin.' });
   },
   collect() {
     const c = {};
@@ -515,8 +761,9 @@ PAGES.ayarlar = {
     const t = $('#tglbl'), u = $('#updlbl'), m = $('#mktlbl'), g = $('#gblbl');
     if (g && S.gb) {
       g.textContent = S.gb.label || ''; g.style.color = tone[S.gb.tone] || tone.muted;
-      const sv = $('#set [data-k="gb_server"]');             // tek sunucu geldiyse uygulama kodu kendisi yazar
-      if (sv && !sv.value && S.gb.server && document.activeElement !== sv) sv.value = S.gb.server;
+      const sv = $('#set [data-k="gb_server"]');             // tek sunucu geldiyse / başka yerden seçildiyse alana yazılır
+      if (sv && S.gb.server && document.activeElement !== sv && (!sv.value || this.srv !== S.gb.server)) sv.value = S.gb.server;
+      this.srv = S.gb.server;
     }
     if (m && S.market) { m.textContent = S.market.label || ''; m.style.color = tone[S.market.tone] || tone.muted; }
     if (t) { t.textContent = S.tg.label || ''; t.style.color = tone[S.tg.tone] || tone.muted; }
@@ -530,8 +777,8 @@ const LPOS = { hud: 'side', gold: 'lside', self: 'low', inventory: 'low' };   //
 let SU = null, REG = null, drag = null, frameN = 0;
 PAGES.kurulum = {
   enter(el) {
-    el.innerHTML = '<div style="display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-bottom:12px"><div><div class="big" style="font-size:28px">Bölgeler</div><div class="mut" id="sumsg" style="max-width:760px"></div></div><div class="grow"></div>' +
-      '<button class="btn gold big" data-act="scan">Otomatik bul</button><button class="btn big" data-act="rsave">Kaydet</button><button class="btn big ghost" data-act="rtest">Test et</button></div>' +
+    el.innerHTML = '<div class="tbar"><div><div class="ct" style="font-size:18px">Bölgeler</div><div class="steps" style="margin-top:6px"><span><b>1</b>Otomatik bul</span><span><b>2</b>Yanlış kutuyu sürükle</span><span><b>3</b>Test et</span><span><b>4</b>Kaydet</span></div></div><div class="grow"></div>' +
+      '<button class="btn gold" data-act="scan">Otomatik bul</button><button class="btn ghost" data-act="rtest">Test et</button><button class="btn" data-act="rsave">Kaydet</button></div><div class="mut" id="sumsg" style="margin:-2px 0 12px;font-size:13px"></div>' +
       '<div class="row" style="align-items:flex-start"><div style="flex:2.4 1 560px;min-width:0"><div class="stage" id="stage"><div class="empty">“Otomatik bul”a bas: oyundan bir kare alınır ve bölgeler kendiliğinden işaretlenir.<br>Oyun açık olmalı; envanter penceresi ve (partideysen) parti paneli görünür olsun.</div></div></div>' +
       '<div style="flex:1 1 320px;min-width:0"><div class="rlist" id="rlist"></div><div id="rtest"></div></div></div>';
     REG = null; SU = null; delete html.rlist; delete html.rtest; delete html.sumsg;
@@ -564,7 +811,7 @@ PAGES.kurulum = {
     put($('#rlist'), h);
     put($('#sumsg'), SU.error ? '<span class="warn">' + esc(SU.error) + '</span>' : SU.busy ? 'Oyun görüntüsü inceleniyor…' : (SU.found ? 'Bölgeler bulundu. Yanlış olan kutuyu sürükleyerek taşı, köşesinden boyutlandır; sonra “Kaydet”. Bulunamayan bölgede eski kutu durur.' : 'Kayıtlı bölgeler gösteriliyor. Kutuları sürükleyerek düzeltebilir ya da “Otomatik bul” ile yeniden buldurabilirsin.'));
     let t = '';
-    if (SU.test) { t = '<div class="lbl" style="margin:14px 0 8px">Test sonucu</div>'; for (const r of SU.test) t += '<div class="card" style="margin-bottom:8px;padding:10px 12px"><b>' + esc(r.name) + '</b>' + (r.img ? '<img alt="" src="' + r.img + '" style="display:block;max-width:100%;margin:6px 0;border:1px solid var(--line)">' : '') + '<div class="mut" style="font-size:12px;white-space:pre-wrap">' + esc(r.lines.join('\n')) + '</div></div>'; }
+    if (SU.test) { t = '<div class="ct" style="margin:14px 0 8px">Test sonucu</div>'; for (const r of SU.test) t += '<div class="card" style="margin-bottom:8px;padding:10px 12px"><b>' + esc(r.name) + '</b>' + (r.img ? '<img alt="" src="' + r.img + '" style="display:block;max-width:100%;margin:6px 0;border:1px solid var(--line)">' : '') + '<div class="mut" style="font-size:12px;white-space:pre-wrap">' + esc(r.lines.join('\n')) + '</div></div>'; }
     put($('#rtest'), t);
   },
   boxes() {
@@ -605,20 +852,22 @@ function dragMove(e) {
   if (el) { el.style.left = n[0] * drag.k + 'px'; el.style.top = n[1] * drag.k + 'px'; el.style.width = (n[2] - n[0]) * drag.k + 'px'; el.style.height = (n[3] - n[1]) * drag.k + 'px'; }
 }
 
-// ------------------------------------------------------------------ mini pencere
-function renderMini() {
+// ------------------------------------------------------------------ küçük pencere (üstte duran özet)
+function renderSmall() {
   const s = S, x = s.s, el = $('#page');
-  document.title = 'KO Takip mini';
-  if (!x) return put(el, '<div class="mini" data-act="show"><div class="hd"><span class="dot"></span>KO TAKİP</div><div class="mid mut">Takip çalışmıyor. Tıkla: ana pencere.</div></div>');
+  document.title = 'KO Takip küçük';
+  if (!x) return put(el, '<div class="kp" data-act="show" title="Tıkla: ana pencere"><div class="hd"><span class="dot"></span>KO Takip</div><div class="sub" style="padding-top:10px">Takip çalışmıyor. Tıkla: ana pencere.</div></div>');
   const r = x.rates[mine() ? 'me' : 'party'], a = s.alarm, cls = a ? (a.kind === 'valuable' ? 'valuable' : (a.active ? 'alarm' : '')) : '';
-  const head = a && cls ? (a.kind === 'valuable' ? 'DEĞERLİ DROP' : 'UYARI') : (s.running ? (s.paused ? 'DURAKLATILDI' : 'CANLI') : 'DURDU');
+  const head = a && cls ? (a.kind === 'valuable' ? 'Değerli drop' : 'Uyarı') : (s.running ? (s.paused ? 'Duraklatıldı' : 'Canlı') : 'Durdu');
   const col = cls === 'alarm' ? '#fff' : cls === 'valuable' ? 'var(--gold)' : s.running && !s.paused ? 'var(--green)' : 'var(--amber)';
-  const inv = x.inv || {}, me = x.me || {}, last = feedRows()[0];
-  put(el, '<div class="mini ' + cls + '" data-act="show" title="Tıkla: ana pencere"><div class="hd"><span class="dot" style="background:' + col + ';animation:pulse 1.4s infinite"></span><span>' + head + '</span><div class="grow"></div><span style="font-weight:400;letter-spacing:0">' + esc(s.spot || '') + '</span></div>' +
-    '<div class="mid"><div class="big" style="font-size:44px">' + hms(s.clock) + '</div><div><div class="big gold" style="font-size:24px">' + fCoin(r.total) + '</div><div class="mut" style="font-size:11px">' + (r.total_h ? '~' + fCoin(r.total_h) + '/sa · coin ~' + fCoin(r.coin_h) : (mine() ? 'kazancın' : 'parti')) + '</div></div></div>' +
-    '<div style="display:flex;gap:12px;padding:0 12px 8px;font-size:12px" class="mut"><span>Envanter <b style="color:var(--fg)">' + (inv.seen && inv.visible ? inv.used + '/' + inv.total : '—') + '</b></span><span>Parti <b style="color:var(--fg)">' + (x.solo ? 'solo' : (x.party_now == null ? '…' : x.party_now + (x.ref ? '/' + x.ref : ''))) +
-    '</b></span><span>Can <b style="color:' + (x.state.dead || x.state.selfhp ? 'var(--red)' : 'var(--fg)') + '">' + (me.seen && me.hp != null ? '%' + me.hp : '—') + '</b></span></div>' +
-    '<div class="ln" style="color:' + (cls ? 'inherit' : 'var(--mut)') + '">' + esc(a && cls ? a.time + ' · ' + a.text.replace(/^DEĞERLİ DROP:\s*/, '') : (last ? 'Son: ' + last.who + ' → ' + last.item : 'Henüz drop yok')) + '</div></div>');
+  const inv = x.inv || {}, me = x.me || {}, mb = x.mobs || {}, tl = tlOf(r.total);
+  const lastOf = fFilter === 'valuable' ? feedGroups('valuable')[0] : fFilter === 'items' ? feedRows().find(f => f.kind !== 'coin') : feedRows()[0];
+  const lastTxt = lastOf ? (fFilter === 'valuable' ? 'Son değerli: ' + lastOf.who + ' → ' + lastOf.item + ' · ' + ago(lastOf.ts) : 'Son: ' + lastOf.who + ' → ' + lastOf.item) : (fFilter === 'valuable' ? 'Henüz değerli drop yok' : 'Henüz drop yok');
+  put(el, '<div class="kp ' + cls + '" data-act="show" title="Tıkla: ana pencere"><div class="hd"><span class="dot" style="background:' + col + ';animation:pulse 1.4s infinite"></span><span>' + head + '</span><span class="sp">' + esc(s.spot || '') + '</span></div>' +
+    '<div class="mid"><span class="clk">' + hms(s.clock) + '</span><span class="tot">' + fCoin(r.total) + '</span><span class="mut">' + (r.total_h ? '~' + fCoin(r.total_h) + '/sa' : (mine() ? 'kazancın' : 'parti')) + '</span></div>' +
+    '<div class="sub">' + (tl != null && r.total > 0 ? '<b class="cyan">≈ ' + fTL(tl) + ' ₺</b> · ' : '') + 'mob <b>' + fInt(mb.n || 0) + '</b> · env <b>' + (inv.seen && inv.visible ? inv.used + '/' + inv.total : '—') + '</b> · parti <b>' + (x.solo ? 'solo' : (x.party_now == null ? '…' : x.party_now + (x.ref ? '/' + x.ref : ''))) +
+    '</b> · can <b style="color:' + (x.state.dead || x.state.selfhp ? 'var(--red)' : 'var(--fg)') + '">' + (me.seen && me.hp != null ? '%' + me.hp : '—') + '</b></div>' +
+    '<div class="ln" style="color:' + (cls ? 'var(--fg)' : 'var(--mut)') + '">' + esc(a && cls ? a.time + ' · ' + a.text.replace(/^DEĞERLİ DROP:\s*/, '') : lastTxt) + '</div></div>');
 }
 
 // ------------------------------------------------------------------ rapor
@@ -638,6 +887,12 @@ const ACT = {
   pause: () => act('pause'), ack: () => act('ack'), report: showReport, close: closeModal,
   async scope(v) { scope = v; await act('scope', { scope: v }); render(); },
   dfilter(v) { dFilter = v; PAGES.droplar.update(); }, ifilter(v) { iFilter = v; PAGES.esyalar.draw(); },
+  ffilter(v) { fFilter = v; fLock = Date.now() + 2500; act('feed_filter', { v }); render(); },      // 'Son droplar': Tümü / Eşyalar / Değerli
+  gbdlg: () => gbDialog(), goto(v) { closeModal(); location.hash = '#/' + v; },
+  goal: () => goalDialog(), efilter(v) { eFilter = v; PAGES.olaylar.update(); },
+  detail() { detail = !detail; dLock = Date.now() + 2500; act('pref', { k: 'live_detail', v: detail }); render(); },   // Canlı: durum şeridinin ayrıntı kartları
+  setgo(v) { const c = $('#set [data-sec="' + v + '"]'); if (c) c.scrollIntoView({ behavior: 'smooth', block: 'start' }); },
+  minitoggle: () => act('mini'), kucuktoggle: () => act('kucuk'),
   item: v => itemDialog(v), person: v => personDialog(v), newitem: () => itemDialog(''),
   shot: v => modal('<img alt="Olay anı" src="/api/shot?f=' + encodeURIComponent(v) + '&k=' + encodeURIComponent(KEY) + '" style="max-width:100%;display:block"><div style="margin-top:12px"><button class="btn gold" data-act="close">Kapat</button></div>', true),
   open: v => act('open', { what: v }),
@@ -676,16 +931,18 @@ window.addEventListener('resize', () => { if (route === 'kurulum') PAGES.kurulum
 function setRoute() {
   const r = (location.hash || '').replace(/^#\/?/, '') || 'canli';
   route = PAGES[r] ? r : 'canli';
-  if (WIN === 'mini') return;
+  if (WIN === 'kucuk') return;
   PAGES[route].enter($('#page'));
+  $('#page').scrollTop = 0;                             // yeni sayfa en üstten başlasın (kaydırma kabı ortak)
   if (S) render();
 }
 window.addEventListener('hashchange', setRoute);
-if (WIN === 'mini') { document.body.classList.add('mini'); document.title = 'KO Takip mini'; }
+if (WIN === 'kucuk') { document.body.classList.add('kucuk'); document.title = 'KO Takip küçük'; }
 else {
   $('#ver').onclick = () => { location.hash = '#/ayarlar'; if (S && S.upd.available) ACT.updinstall(); else act('upd_check'); };
   $('#b-mute').onclick = () => act('mute');
-  $('#b-mini').onclick = () => act('mini');
+  $('#b-mini').onclick = () => act('mini');             // oyun üstü saydam gösterge
+  $('#b-kucuk').onclick = () => act('kucuk');           // üstte duran özet pencere
   $('#b-top').onclick = () => act('topmost', { on: !(S && S.topmost) });
   const spotRates = {};
   let spotRatesAt = 0;

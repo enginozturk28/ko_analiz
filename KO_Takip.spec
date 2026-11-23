@@ -1,5 +1,5 @@
 # -*- mode: python ; coding: utf-8 -*-
-# KO Takip — PyInstaller ayarları. Exe_Olustur.bat bu dosyayı kullanır:  python -m PyInstaller --noconfirm --clean KO_Takip.spec
+# KO Takip — PyInstaller ayarları. yayinla.py (build_exe) bu dosyayı kullanır:  python -m PyInstaller --noconfirm --clean KO_Takip.spec
 #
 # 4.4 — Tesseract artık exe'nin içine TEK BİR ZIP olarak girer (tesseract.zip) ve ilk çalıştırmada
 #   %LOCALAPPDATA%\KO_Takip\tesseract altına açılır (core._bundled_tesseract).
@@ -11,7 +11,7 @@
 # 4.2 — OpenCV'nin video eklentisi (opencv_videoio_ffmpeg*.dll, ~17 MB) alınmaz; uygulama video okumaz.
 import os, zipfile
 
-T = "build_tess"                                    # Exe_Olustur.bat Tesseract'ı buraya kopyalar
+T = "build_tess"                                    # yayinla.py Tesseract'ı buraya kopyalar
 datas = [("webui", "webui"), ("ikon.ico", ".")]     # yeni arayüzün dosyaları + pencere simgesi
 
 _tess = next((f for f in ("tesseract.exe", "tesseract") if os.path.exists(os.path.join(T, f))), None)
@@ -37,7 +37,7 @@ a = Analysis(
     pathex=[],
     binaries=[],
     datas=datas,
-    hiddenimports=["pystray._win32", "windows_capture", "engine", "webserver", "shell", "ko_takip", "autodetect", "market"],
+    hiddenimports=["pystray._win32", "windows_capture", "engine", "webserver", "shell", "ko_takip", "autodetect", "market", "overlay"],
     hookspath=[],
     hooksconfig={},
     runtime_hooks=[],

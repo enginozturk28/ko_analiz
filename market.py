@@ -16,7 +16,11 @@ GB fiyatı (TL) ayrı ve resmî bir servisten gelir: EnUcuzGB Fiyat Geçmişi AP
   GET https://www.enucuzgb.com/api/v1/prices/current?game=knight&server=<sunucu kodu>     başlık: X-API-Key: <anahtar>
   Kayıt alanları: game, server (ör. server1), source, buy_price / sell_price ("375.0000" gibi yazı).
   Oyun kodları: knight, rise, risemobile. Limit anahtar başına, uç nokta başına dakikalıktır (varsayılan 60/dk);
-  aşılırsa 429 döner. Uygulama en sık 10 dakikada bir sorar; 429'da API'nin söylediği süre kadar bekler."""
+  aşılırsa 429 döner. Uygulama en sık 10 dakikada bir sorar; 429'da API'nin söylediği süre kadar bekler.
+  4.9: istek yalnızca oyun koduyla yapılır (oyunun BÜTÜN sunucuları tek yanıtta gelir); istenen sunucu yanıttan
+  seçilir. Böylece arayüzde sunucu listesi gösterilebilir ve sunucu, kodu ya da adıyla (CARNAC) yazılabilir.
+  Site isteği API'ye ulaşmadan güvenlik doğrulamasına (Cloudflare) takarsa bu ayrı bildirilir: anahtar/sunucu
+  hatası değildir ve aşılmaya çalışılmaz."""
 import re, json, time, urllib.request, urllib.parse, urllib.error
 
 DEFAULT_URL = "https://www.enucuzgb.com/api/market/ares"
@@ -238,53 +242,105 @@ def gb_pick(recs, server="", source=""):
             "server": next((r["server"] for r in m if r["server"]), "")}
 
 
+def gb_servers(recs):
+    """Yanıttaki sunucular (arayüzdeki liste için): [{"code", "name", "buy", "sell"}] — alış en yüksek, satış en düşük."""
+    out, seen = [], {}
+    for r in recs:
+        code = r["server"] or r["name"]
+        if not code:
+            continue
+        o = seen.get(code)
+        if o is None:
+            o = seen[code] = {"code": code, "name": r["name"] if r["name"] and r["name"] != code else "",
+                              "buy": None, "sell": None}
+            out.append(o)
+        if r["buy"] and (o["buy"] is None or r["buy"] > o["buy"]):
+            o["buy"] = r["buy"]
+        if r["sell"] and (o["sell"] is None or r["sell"] < o["sell"]):
+            o["sell"] = r["sell"]
+    return out[:60]
+
+
+def _challenge(code, headers, raw):
+    """Yanıt API'den değil, sitenin önündeki güvenlik doğrulamasından (Cloudflare) mı geldi?"""
+    try:
+        if str(headers.get("cf-mitigated") or "").lower() == "challenge":
+            return True
+        ctype = str(headers.get("Content-Type") or "").lower()
+    except Exception:
+        ctype = ""
+    head = (raw or "")[:600].lower()
+    return code in (403, 503) and "html" in (ctype or head) and (
+        "just a moment" in head or "challenge" in head or "cloudflare" in head or "<!doctype html" in head)
+
+
+def _gb_get(key, params):
+    """Tek istek. Dönüş: (http kodu, başlıklar, gövde metni); ağ hatasında OSError/URLError fırlatır."""
+    q = [p for p in params if p[1]]
+    url = GB_URL + ("?" + urllib.parse.urlencode(q) if q else "")
+    rq = urllib.request.Request(url, headers={"X-API-Key": key, "Accept": "application/json", "User-Agent": "KO-Takip"})
+    try:
+        with urllib.request.urlopen(rq, timeout=15) as r:
+            return r.status, r.headers, r.read(4 * 1024 * 1024).decode("utf-8", "replace")
+    except urllib.error.HTTPError as e:
+        try:
+            raw = e.read(256 * 1024).decode("utf-8", "replace")
+        except Exception:
+            raw = ""
+        return e.code, e.headers, raw
+
+
 def gb_fetch(cfg):
-    """GB'nin TL fiyatını sorar. Dönüş: gb_pick sonucu + "raw" (yanıt metni); hata durumunda
-    {"ok": False, "error", "limited": bool, "retry": sn, "raw"}. Anahtar hiçbir çıktıya/kayda yazılmaz."""
+    """GB'nin TL fiyatını sorar. Dönüş: gb_pick sonucu + "servers" (yanıttaki sunucular) + "raw" (yanıt metni);
+    hata durumunda {"ok": False, "error", "limited": bool, "retry": sn, "blocked": bool, "raw"}.
+    Anahtar hiçbir çıktıya/kayda yazılmaz."""
     key = str(cfg.get("gb_api_key") or "").strip()
     if not key:
         return {"ok": False, "error": "API anahtarı girilmemiş (Ayarlar → GB fiyatı)"}
     game = str(cfg.get("gb_game") or "").strip()
     server = str(cfg.get("gb_server") or "").strip()
-    q = [p for p in (("game", game), ("server", server)) if p[1]]
-    url = GB_URL + ("?" + urllib.parse.urlencode(q) if q else "")
-    rq = urllib.request.Request(url, headers={"X-API-Key": key, "Accept": "application/json", "User-Agent": "KO-Takip"})
-    raw = ""
     try:
-        with urllib.request.urlopen(rq, timeout=15) as r:
-            raw = r.read(4 * 1024 * 1024).decode("utf-8", "replace")
-    except urllib.error.HTTPError as e:
+        code, headers, raw = _gb_get(key, [("game", game)])
+        if code in (400, 404, 422) and server and not _challenge(code, headers, raw):
+            code, headers, raw = _gb_get(key, [("game", game), ("server", server)])   # API sunucusuz isteği kabul etmedi
+    except (urllib.error.URLError, OSError) as e:
+        return {"ok": False, "error": "API'ye ulaşılamadı (%s)" % str(getattr(e, "reason", e))[:60]}
+    if _challenge(code, headers, raw):
+        note = {"not": "API yanıtı değil: sitenin güvenlik doğrulaması (Cloudflare) sayfası döndü", "http": code}
+        return {"ok": False, "blocked": True, "http": code, "raw": json.dumps(note, ensure_ascii=False),
+                "error": "site isteği güvenlik doğrulamasına (Cloudflare) taktı, API'ye ulaşmadı (HTTP %d). Anahtar ya da "
+                         "sunucu hatası değil: site o an herkesi doğruluyor ya da bu bağlantıyı (IP) kısıtlamış olabilir. "
+                         "Daha sonra yeniden dene; sürerse EnUcuzGB'ye API isteklerinin doğrulamaya takıldığını bildir" % code}
+    if code >= 400:
         try:
-            raw = e.read(64 * 1024).decode("utf-8", "replace")
             err = json.loads(raw).get("error")
             msg = str(err.get("message", "") if isinstance(err, dict) else err or "")[:100]
         except Exception:
             msg = ""
-        if e.code == 429:
+        if code == 429:
             try:
-                retry = min(3600, max(30, int(float(e.headers.get("Retry-After") or 60))))
+                retry = min(3600, max(30, int(float(headers.get("Retry-After") or 60))))
             except (TypeError, ValueError, AttributeError):
                 retry = 60
             return {"ok": False, "limited": True, "retry": retry, "raw": raw,
                     "error": "istek sınırı aşıldı (429); %d sn sonra yeniden denenebilir" % retry}
         hint = {401: "API anahtarı kabul edilmedi", 403: "bu anahtarın bu oyun/sunucu için yetkisi yok",
                 404: "oyun ya da sunucu kodu bulunamadı", 400: "oyun ya da sunucu kodu geçersiz",
-                422: "oyun ya da sunucu kodu geçersiz"}.get(e.code, "")
+                422: "oyun ya da sunucu kodu geçersiz"}.get(code, "")
         return {"ok": False, "raw": raw, "error": "API %d yanıtı verdi%s%s" % (
-            e.code, (": " + msg) if msg else "", (" — " + hint) if hint else "")}
-    except (urllib.error.URLError, OSError) as e:
-        return {"ok": False, "error": "API'ye ulaşılamadı (%s)" % str(getattr(e, "reason", e))[:60]}
+            code, (": " + msg) if msg else "", (" — " + hint) if hint else "")}
     try:
         data = json.loads(raw)
     except ValueError:
-        return {"ok": False, "raw": raw, "error": "yanıt okunamadı (JSON değil)"}
+        return {"ok": False, "raw": raw[:2000], "error": "yanıt okunamadı (JSON değil)"}
     if isinstance(data, dict) and data.get("success") is False:
         err = data.get("error")
         return {"ok": False, "raw": raw, "error": "API hata döndü: %s" % str(
             err.get("message", "") if isinstance(err, dict) else err or "")[:100]}
     recs = gb_records(data)
     if not recs:
-        return {"ok": False, "raw": raw, "error": "yanıtta fiyat yok (oyun/sunucu kodunu denetle; yanıt gb_yanit.json dosyasında)"}
+        return {"ok": False, "raw": raw, "error": "yanıtta fiyat yok (oyun kodunu denetle; yanıt gb_yanit.json dosyasında)"}
     res = gb_pick(recs, server, str(cfg.get("gb_source") or "").strip())
+    res["servers"] = gb_servers(recs)
     res["raw"] = raw
     return res

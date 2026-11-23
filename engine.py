@@ -12,7 +12,7 @@ import os, sys, time, json, queue, base64, threading, datetime, traceback, colle
 import numpy as np
 import cv2
 
-import core, capture, tracker, itemdb, updater, autodetect, market
+import core, capture, tracker, itemdb, updater, autodetect, market, overlay
 import ko_telegram as tgmod
 import tray as traymod
 import ko_takip as kt          # Worker, grab_game, dosya yolları (klasik arayüz modülü; içe aktarmak pencere açmaz)
@@ -65,7 +65,11 @@ class Engine(object):
         # GB'nin TL fiyatı (API v1): son değerler ayar dosyasında saklanır ki açılışta hemen görünsün
         g = self.cfg.get("_gb") if isinstance(self.cfg.get("_gb"), dict) else {}
         self.gb = {"t": 0.0, "busy": False, "wait": 0.0, "label": "Henüz sorulmadı.", "tone": "muted",
-                   "buy": g.get("buy"), "sell": g.get("sell"), "at": g.get("at", 0)}
+                   "buy": g.get("buy"), "sell": g.get("sell"), "at": g.get("at", 0),
+                   "servers": [x for x in (g.get("servers") or []) if isinstance(x, dict) and x.get("code")]}
+        if self.gb["buy"] and self.gb["at"]:
+            self.gb.update(tone="muted", label="Son alınan fiyat: alış %s TL (%s)" % (
+                core.fmt_tl(self.gb["buy"]), datetime.datetime.fromtimestamp(self.gb["at"]).strftime("%d.%m %H:%M")))
         self.upd = {"info": None, "busy": False, "label": "Henüz denetlenmedi.", "tone": "muted",
                     "last_check": time.time() - UPDATE_EVERY + 6}
         self.setup = {"busy": False, "result": None, "test": None, "frame": None, "size": None, "error": ""}
@@ -79,6 +83,9 @@ class Engine(object):
         self._tick_logged = False
         self.tg = tgmod.Telegram(self.cfg, status_fn=self._tg_status, shot_fn=self._tg_shot,
                                  log_fn=lambda t: self._tg_error(t), action_fn=self._tg_action)
+        self._goal_hit = False
+        self._ov = {}                    # mini pencere için oyun penceresinin konumu (kısa süreli önbellek)
+        self.overlay = overlay.Overlay(self.overlay_rows, self.cfg, self._overlay_area, log_fn=diag)
         self._setup_tray()
         self._t = threading.Thread(target=self._loop, daemon=True)
         self._t.start()
@@ -133,6 +140,7 @@ class Engine(object):
             self.started_at = time.time()
             self.last_autosave = time.time()
             self._hour_sent = 0
+            self._goal_hit = False
             self._tick_logged = False
             self.worker.start()
             diag("işçi başlatıldı")
@@ -323,13 +331,14 @@ class Engine(object):
         with self.lock:
             tr = self._tr()
             now = time.time()
+            if self.cfg.get("gb_enabled") and self.cfg.get("gb_api_key") and not self.gb["busy"] and now >= self.gb["wait"] \
+                    and (tr or (not self.gb["buy"] and self.ui_alive("main", 5))) \
+                    and now - self.gb["t"] >= max(10, int(self.cfg.get("gb_minutes", 60) or 60)) * 60:
+                self.gb_update()
             if tr:
                 if self.cfg.get("market_auto") and not self.mkt["busy"] and \
                         now - self.mkt["t"] >= max(15, int(self.cfg.get("market_minutes", 60) or 60)) * 60:
                     self.market_update()
-                if self.cfg.get("gb_enabled") and self.cfg.get("gb_api_key") and self.cfg.get("gb_server") and not self.gb["busy"] and \
-                        now >= self.gb["wait"] and now - self.gb["t"] >= max(10, int(self.cfg.get("gb_minutes", 60) or 60)) * 60:
-                    self.gb_update()
                 if not self._tick_logged and tr.dbg.get("ticks", 0) >= 3:
                     self._tick_logged = True
                     diag("ilk turlar tamam: %d tur · %s ms · kaynak %s" % (tr.dbg.get("ticks", 0), tr.dbg.get("ms"),
@@ -349,6 +358,17 @@ class Engine(object):
                     self._beep()
                 # olayların ekran görüntüsü yolu (kaydedilince) listeye işlenir
                 self._link_shots(tr)
+                # oturum hedefi (bir kez haber verilir)
+                goal = int(self.cfg.get("goal") or 0)
+                if goal and not self._goal_hit:
+                    sc = "party" if self.cfg.get("scope") == "party" else "me"
+                    if core.rates(tr.snapshot())[sc]["total"] >= goal:
+                        self._goal_hit = True
+                        msg = "Oturum hedefine ulaşıldı: %s (%s)" % (core.fmt_coin(goal), core._hms(tr.active_seconds()))
+                        self.event(msg, "valuable")
+                        self.tg.notify("🎯 " + msg, "notice")
+                        if self.tray and not self.ui_alive("main"):
+                            self.tray.notify(msg)
                 # saatlik Telegram özeti (sessiz)
                 h = tr.active_seconds() // 3600
                 if h > self._hour_sent:
@@ -459,9 +479,14 @@ class Engine(object):
                 "market": {"label": self.mkt["label"], "tone": self.mkt["tone"], "busy": self.mkt["busy"]},
                 "gb": {"label": self.gb["label"], "tone": self.gb["tone"], "busy": self.gb["busy"],
                        "on": bool(self.cfg.get("gb_enabled")), "buy": self.gb["buy"], "sell": self.gb["sell"],
-                       "server": self.cfg.get("gb_server") or "",
+                       "server": self.cfg.get("gb_server") or "", "servers": self.gb["servers"],
+                       "server_code": (self._gb_hit(self.cfg.get("gb_server")) or {}).get("code", ""),
+                       "server_name": (self._gb_hit(self.cfg.get("gb_server")) or {}).get("name", ""),
+                       "key": bool(self.cfg.get("gb_api_key")),
                        "at": self.gb["at"], "coin": int(self.cfg.get("gb_coin") or 0)},
-                "mini": bool(self.shell and self.ui_alive("mini")),
+                "feed_filter": self.cfg.get("feed_filter", "all"),
+                "kucuk": bool(self.shell and self.ui_alive("kucuk")), "mini": self.overlay.visible(),
+                "goal": int(self.cfg.get("goal") or 0), "live_detail": bool(self.cfg.get("live_detail")),
             }
             if s:
                 st = s["state"]
@@ -480,11 +505,13 @@ class Engine(object):
                     "dbg": "tur %d · %d ms · log %d satır (%d mavi) · okunan %d · hizalanamayan %d · hata %d" % (
                         d["ticks"], d["ms"], d["rows"], d["blue"], d["ocr"], d["align_fail"], d["errors"]),
                     "hourly": s.get("hourly_split"), "bench": self.bench(s), "drops30": s.get("drops_30", 0),
-                    "est_on": bool(s.get("coin_est")),
+                    "est_on": bool(s.get("coin_est")), "mobs": core.mob_stats(s),
+                    "started": s["started"], "ended": s.get("ended"), "now": time.time(), "trend": s.get("trend"),
                 }
                 if iv != s["version"]:
                     out["items"] = self._items(s)
                     out["feed"] = self._feed(s)
+                    out["vfeed"] = self._vfeed(s)
             return out
 
     def _kind(self, label, s):
@@ -505,13 +532,21 @@ class Engine(object):
     def _feed(self, s):
         """Canlı akış: son droplar + son coin satırları, yeniden eskiye."""
         feed = [{"ts": t, "who": who, "item": label, "value": s["prices"].get(label, 0), "kind": self._kind(label, s)}
-                for t, who, label in (s.get("drops") or [])[-120:]]
+                for t, who, label in (s.get("drops") or [])[-160:]]
         feed += [{"ts": t, "who": s["main"], "item": "%s coin" % core.fmt_int(n), "value": n, "kind": "coin"}
                  for t, n in s.get("coin_feed") or []]
         feed.sort(key=lambda x: -x["ts"])
         for f in feed:
             f["t"] = datetime.datetime.fromtimestamp(f["ts"]).strftime("%H:%M:%S")
-        return feed[:150]
+        return feed[:200]
+
+    def _vfeed(self, s):
+        """Oturumun değerli dropları, yeniden eskiye ('Son droplar' → yalnızca değerli görünümü)."""
+        out = [{"ts": t, "who": who, "item": label, "value": s["prices"].get(label, 0), "kind": "valuable",
+                "t": datetime.datetime.fromtimestamp(t).strftime("%H:%M:%S")}
+               for t, who, label in s.get("drops_valuable") or []]
+        out.reverse()
+        return out
 
     # ================================================================== eşyalar
     def items_list(self):
@@ -615,15 +650,18 @@ class Engine(object):
             hhmm = datetime.datetime.now().strftime("%H:%M")
             with self.lock:
                 self.gb["busy"] = False
+                if res.get("servers"):               # arayüzdeki sunucu listesi (seçim yapılmamış olsa da gelir)
+                    self.gb["servers"] = res["servers"]
+                    self.cfg["_gb"] = dict(self.cfg.get("_gb") or {}, servers=res["servers"])
                 if not res.get("ok"):
                     if res.get("limited"):
                         self.gb["wait"] = time.time() + int(res.get("retry") or 60)
-                    if res.get("choose"):            # sunucu seçilmemiş: gelenleri fiyatlarıyla göster
-                        self.gb.update(tone="amber", label="Sunucu kodu seçilmemiş. Gelen sunucular: " + " · ".join(
-                            "%s%s (alış %s / satış %s)" % (c, " — " + n if n and n != c else "",
-                                                           core.fmt_tl(b) if b else "–", core.fmt_tl(s) if s else "–")
-                            for c, n, b, s in res["choose"]) + ". Seninkini “Sunucu kodu” alanına yazıp kaydet.")
+                    if res.get("choose"):            # sunucu seçilmemiş: listeden seçilecek
+                        self.gb.update(tone="amber", label="Sunucu seçilmemiş: %d sunucu geldi, listeden seninkini seç." % len(res["choose"]))
+                        self.save_cfg()
                         return
+                    if res.get("servers"):
+                        self.save_cfg()
                     self.gb.update(label="GB fiyatı alınamadı (%s): %s" % (hhmm, res.get("error")), tone="warn")
                     if manual:
                         self.event("GB fiyatı alınamadı: %s" % res.get("error"), "warn")
@@ -632,14 +670,138 @@ class Engine(object):
                     " · ".join(x for x in (("alış en yüksek %s TL%s" % (core.fmt_tl(res["buy"]), " (" + res["buy_src"] + ")" if res["buy_src"] else "")) if res["buy"] else "",
                                            ("satış en düşük %s TL%s" % (core.fmt_tl(res["sell"]), " (" + res["sell_src"] + ")" if res["sell_src"] else "")) if res["sell"] else "") if x),
                     res["n"], hhmm))
-                self.cfg["_gb"] = {"buy": res["buy"], "sell": res["sell"], "at": self.gb["at"]}
+                self.cfg["_gb"] = {"buy": res["buy"], "sell": res["sell"], "at": self.gb["at"], "servers": self.gb["servers"]}
                 if not self.cfg.get("gb_server") and res.get("server"):
-                    self.cfg["gb_server"] = res["server"]       # tek sunucu geldi: sonraki istekler süzülerek gitsin
+                    self.cfg["gb_server"] = res["server"]       # tek sunucu geldi: kendiliğinden seçilir
                 self.save_cfg()
                 if manual:
                     self.event("GB fiyatı: " + self.gb["label"])
         threading.Thread(target=job, daemon=True).start()
         return True
+
+    def _gb_hit(self, value):
+        """Seçili sunucunun listedeki kaydı (kod ya da adla, büyük/küçük harf ayırmadan); yoksa None."""
+        w = market._norm(value)
+        if not w:
+            return None
+        return next((x for x in self.gb["servers"] if w in (market._norm(x.get("code")), market._norm(x.get("name")))), None)
+
+    def gb_set_server(self, code):
+        """Arayüzden sunucu seçimi. Seçilen sunucunun fiyatı son yanıtta varsa hemen kullanılır; ardından taze fiyat
+        sorulur."""
+        with self.lock:
+            code = str(code or "").strip()[:60]
+            if code == (self.cfg.get("gb_server") or ""):
+                return code
+            self.cfg["gb_server"] = code
+            hit = self._gb_hit(code)
+            if hit and hit.get("buy"):
+                self.gb.update(buy=hit["buy"], sell=hit.get("sell"), tone="muted",
+                               label="%s seçildi: alış %s TL (listeden; güncelleniyor…)" % (hit.get("name") or code, core.fmt_tl(hit["buy"])))
+            else:                                # bu sunucunun fiyatı henüz bilinmiyor: eski sunucununki gösterilmesin
+                self.gb.update(buy=None, sell=None, at=0, tone="muted", label="%s seçildi; fiyat soruluyor…" % (code or "Sunucu yok"))
+            self.cfg["_gb"] = {"buy": self.gb["buy"], "sell": self.gb["sell"], "at": self.gb["at"], "servers": self.gb["servers"]}
+            self.gb["t"] = 0.0
+            self.save_cfg()
+            self.event("GB fiyatı sunucusu: %s" % (code or "seçilmedi"))
+        if code and self.cfg.get("gb_enabled") and self.cfg.get("gb_api_key"):
+            self.gb_update(manual=True)
+        return code
+
+    def set_goal(self, v):
+        """Oturum hedefi (coin). '20m', '1.5m', '500k' gibi yazılabilir; 0 / boş = hedef yok."""
+        with self.lock:
+            g = itemdb.parse_price(v) if isinstance(v, str) else int(v or 0)
+            self.cfg["goal"] = max(0, min(10 ** 13, int(g)))
+            self._goal_hit = False
+            self.save_cfg()
+            return self.cfg["goal"]
+
+    def set_pref(self, key, value):
+        """Arayüzün hatırlanan küçük tercihleri (kapı her açılışta değiştiği için tarayıcı belleği kalıcı değildir)."""
+        with self.lock:
+            if key not in ("live_detail",):
+                raise ValueError("Bilinmeyen tercih: %s" % key)
+            self.cfg[key] = bool(value)
+            self.save_cfg()
+            return self.cfg[key]
+
+    # ================================================================== mini pencere (oyun üstü, saydam)
+    def overlay_toggle(self, on=None):
+        if on is None:
+            on = not self.overlay.want
+        (self.overlay.show if on else self.overlay.hide)()
+        return bool(on)
+
+    def overlay_rows(self):
+        """Mini pencerenin satırları: [(etiket, değer, renk)]. Yalnızca kritik sayılar."""
+        with self.lock:
+            tr = self._tr()
+            s = tr.snapshot() if tr else None
+            a = self.alarm
+            rows = []
+            if a and not a["acked"]:
+                if a["kind"] == "valuable":
+                    rows.append(("", "◆ " + a["text"].replace("DEĞERLİ DROP: ", "")[:36], "gold"))
+                elif self._alarm_condition():
+                    rows.append(("", "! " + a["text"][:36], "red"))
+            if not s:
+                return rows + [("", "KO Takip · takip kapalı", "mut")]
+            r = core.rates(s)["party" if self.cfg.get("scope") == "party" else "me"]
+            rows.append(("süre", core._hms(s["active_sec"]) + ("  duraklatıldı" if s["paused"] else ""),
+                         "amber" if s["paused"] else "fg"))
+            rows.append(("kazanç", core.fmt_short(r["total"]), "gold"))
+            coin, buy = int(self.cfg.get("gb_coin") or 0), self.gb.get("buy")
+            if self.cfg.get("gb_enabled") and coin and buy:
+                rows.append(("TL", "≈ %s ₺" % core.fmt_tl(round(r["total"] / float(coin) * buy, 2 if r["total"] / float(coin) * buy < 100 else 0)),
+                             "cyan"))
+            if r["total_h"]:
+                rows.append(("saatte", "~" + core.fmt_short(r["total_h"]), "green"))
+            mb = core.mob_stats(s)
+            rows.append(("mob", core.fmt_int(mb["n"]) + (" · %s/sa" % core.fmt_int(round(mb["per_h"])) if mb["per_h"] else ""), "fg"))
+            return rows
+
+    def _overlay_area(self):
+        """Mini pencerenin yaslanacağı alan: oyun penceresinin ekrandaki yeri + şimdi gösterilsin mi.
+        Dönüş: (x, y, genişlik, yükseklik, göster) ya da None (oyun bulunamadı: ekranın kenarına konur)."""
+        c, now = self._ov, time.time()
+        if now - c.get("t", 0) > 2.5:
+            c["t"] = now
+            cap = getattr(self.worker, "cap", None) if self.worker else None
+            hw = getattr(cap, "hwnd", None) if cap else None
+            if not hw:
+                hw, _title = capture.find_game_window(self.cfg.get("game_process"), title=self.cfg.get("game_title"))
+            c["hwnd"] = hw if hw and capture.is_window(hw) else None
+        hw = c.get("hwnd")
+        if not hw:
+            return None
+        if capture.is_iconic(hw):
+            return (0, 0, 0, 0, False)
+        rc = capture.client_rect(hw)
+        if not rc or rc[2] < 200:
+            return None
+        show = True
+        if self.cfg.get("overlay_game_only", True) and not capture.is_foreground(hw):
+            show = self._own_foreground()
+        return (rc[0], rc[1], rc[2], rc[3], show)
+
+    @staticmethod
+    def _own_foreground():
+        """Öndeki pencere KO Takip'in kendi penceresi mi (mini pencereyi açan düğmeye basarken de görünsün)?"""
+        try:
+            import ctypes
+            u = ctypes.windll.user32
+            buf = ctypes.create_unicode_buffer(128)
+            u.GetWindowTextW(u.GetForegroundWindow(), buf, 128)
+            return buf.value.strip().startswith("KO Takip")
+        except Exception:
+            return True
+
+    def set_feed_filter(self, v):
+        with self.lock:
+            self.cfg["feed_filter"] = v if v in ("all", "items", "valuable") else "all"
+            self.save_cfg()
+            return self.cfg["feed_filter"]
 
     def item_save(self, name, price, kind, old=None, alias_of=None, alias=None, mx=None):
         """Eşya ekle/düzenle. alias_of verilirse 'alias' yazımı o eşyaya bağlanır (yanlış okunmuş ad).
@@ -707,10 +869,12 @@ class Engine(object):
                             "coins": s.get("coins", 0), "value": val, "value_party": s.get("value_total", val),
                             "rate": int(val * 3600.0 / dur), "coin_rate": int(s.get("coins", 0) * 3600.0 / dur),
                             "gold_net": s.get("gold_net"), "people": len(s.get("items") or {}),
+                            "mobs": s.get("mobs") or 0, "mob_rate": int((s.get("mobs") or 0) * 3600.0 / dur),
                             "dead": c.get("dead", 0), "dc": c.get("dc", 0), "valuable": c.get("degerli", 0),
                             "has_report": bool(s.get("report") and os.path.exists(s["report"] + ".html"))})
             spots = [{"spot": k, "n": a["n"], "sec": a["sec"], "rate": int(a["value"] * 3600.0 / max(1, a["sec"])),
-                      "coin_rate": int(a["coins"] * 3600.0 / max(1, a["sec"])), "dead": a["dead"]}
+                      "coin_rate": int(a["coins"] * 3600.0 / max(1, a["sec"])), "dead": a["dead"],
+                      "mob_rate": int(a.get("mobs", 0) * 3600.0 / a["mob_sec"]) if a.get("mob_sec") else 0}
                      for k, a in self.history.by_spot().items()]
             spots.sort(key=lambda x: -x["rate"])
             return {"sessions": ses, "spots": spots}
@@ -772,6 +936,14 @@ class Engine(object):
             gb_changed = any(self.cfg.get(k) != c.get(k) for k in gb_keys)
             if gb_changed:
                 self.gb["t"] = 0.0               # yeni anahtar/sunucu: "az önce soruldu" beklemesi uygulanmasın
+                self.gb["wait"] = 0.0
+            if any(self.cfg.get(k) != c.get(k) for k in ("gb_game", "gb_server", "gb_source")):
+                hit = self._gb_hit(c.get("gb_server")) \
+                    if self.cfg.get("gb_game") == c.get("gb_game") and not c.get("gb_source") else None
+                self.gb.update(buy=hit.get("buy") if hit else None, sell=hit.get("sell") if hit else None, at=0)
+                if self.cfg.get("gb_game") != c.get("gb_game"):
+                    self.gb["servers"] = []
+                c["_gb"] = {"buy": self.gb["buy"], "sell": self.gb["sell"], "at": 0, "servers": self.gb["servers"]}
             self.cfg.update(c)
             self.muted = not self.cfg.get("alarm_sound", True)
             self.save_cfg()
@@ -780,8 +952,8 @@ class Engine(object):
             self._setup_tray()
             if self.shell:
                 self.shell.set_topmost("main", bool(self.cfg.get("topmost")))
-            if gb_changed and self.cfg.get("gb_enabled") and self.cfg.get("gb_api_key") and self.cfg.get("gb_server"):
-                self.gb_update()                 # ayar değişti: yeni oyun/sunucu için fiyatı hemen al
+            if gb_changed and self.cfg.get("gb_enabled") and self.cfg.get("gb_api_key"):
+                self.gb_update()                 # ayar değişti: yeni oyun/sunucu için fiyatı (ve sunucu listesini) hemen al
             return self.config()
 
     def list_windows(self):
@@ -928,6 +1100,9 @@ class Engine(object):
         net = s.get("gold_net")
         L.append("Coin: %s%s" % (core.fmt_coin(s["coins"]), " · altın net %s%s" % ("+" if net >= 0 else "−", core.fmt_coin(abs(net)))
                                   if net is not None else ""))
+        mb = core.mob_stats(s)
+        if mb["n"]:
+            L.append("Kesilen mob: %s%s" % (core.fmt_int(mb["n"]), " (saatte ~%s)" % core.fmt_int(round(mb["per_h"])) if mb["per_h"] else ""))
         L.append("Kazancın: %s" % core.fmt_coin(r["me"]["total"]))
         if r["me"]["total_h"]:
             L.append("Saatlik: ~%s (sadece coin ~%s)" % (core.fmt_coin(r["me"]["total_h"]), core.fmt_coin(r["me"]["coin_h"])))
@@ -1094,7 +1269,9 @@ class Engine(object):
             t = traymod.Tray(lambda: self.shell and self.shell.show("main"), lambda: self.start(), lambda: self.stop(),
                              lambda: self.quit(why="tepsi menüsü: Çıkış"), lambda: self.worker is not None,
                              lambda: self.toggle_pause(),
-                             lambda: bool(self.worker and self.worker.tracker.paused))
+                             lambda: bool(self.worker and self.worker.tracker.paused),
+                             on_small=lambda: self.shell and self.shell.toggle("kucuk"),
+                             on_mini=lambda: self.overlay_toggle(), mini_on=lambda: self.overlay.visible())
             self.tray = t if t.ok else None
             diag("tepsi simgesi: %s" % ("tamam" if self.tray else "OLUŞTURULAMADI (pystray yok ya da hata)"))
         elif not want and self.tray:
@@ -1114,6 +1291,7 @@ class Engine(object):
             self.tray.stop()
             self.tray = None
         self.tg.stop()
+        self.overlay.stop()
         if self.shell:
             self.shell.close_all()                       # eski pencere açık kalıp 'bağlantı yok' göstermesin
         self.quit_ev.set()

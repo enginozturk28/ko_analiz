@@ -8,7 +8,7 @@ Nasıl çalışır
   3) Uygulama kapanır; küçük bir yardımcı betik eski exe'yi KO_Takip.eski.exe yapar, yenisini yerine koyar
      ve uygulamayı yeniden açar. Bir şey ters giderse eski exe geri konur.
 Ayarlar, eşya listesi, geçmiş ve raporlar exe'nin yanındaki ayrı dosyalardır; güncelleme bunlara dokunmaz.
-Yayınlama tarafı: Yayinla.bat (yayinla.py) exe'yi oluşturur, version.json'u yazar ve depoya gönderir."""
+Yayınlama tarafı: yayinla.py exe'yi oluşturur, version.json'u yazar ve depoya gönderir."""
 import os, re, sys, json, time, hashlib, tempfile, subprocess, urllib.request, urllib.error, urllib.parse
 
 DEFAULT_REPO = "https://git.uxidee.com/engin/ko_analiz"

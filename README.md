@@ -4,9 +4,11 @@ Knight Online için farm takip uygulaması (Windows). Sadece oyun görüntüsün
 oyuna dokunmaz, oyun belleğini okumaz.
 
 - Drop ve coin sayımı (kişi bazında), tahmini kazanç; saatlik hız "coin + drop" ve "sadece coin" olarak ayrı ayrı
+- Kesilen mob sayacı (saatte kaç mob, mob başına coin); kazancın TL karşılığı (GB fiyatı, sunucu seçimi arayüzde)
 - Ben / Parti görünümü (parti kazancında diğer üyeler için coin tahmini)
 - Ölüm, bağlantı kopması, oyun donması, parti, envanter, Genie ve can uyarıları (ses, şerit, Telegram)
-- Bölgelerin otomatik bulunması; oyunun üstünde duran mini pencere
+- Bölgelerin otomatik bulunması; oyunun üstünde saydam mini pencere (kritik sayılar) ve üstte duran küçük pencere
+- Oturum hedefi, kazanç eğilimi çizgisi, değerli dropların zaman çizgisi
 - Eşya türleri: normal, değerli, kazanç dışı (sayılır ama kazanca katılmaz), değersiz
 - Oturum raporları, geçmiş, spot karşılaştırması
 - Uygulama içinden güncelleme; fiyat listesi güncellemeyle birlikte gelir
@@ -30,11 +32,11 @@ yeniden açılır. *Ayarlar → Güncelleme* altından otomatik kurulum açılab
 - `Kur_ve_Baslat.bat` — kaynak koddan çalıştırır (Python + Tesseract'ı kurar); `ko_baslat.py` başlatıcıdır
   (`--klasik`: eski tkinter arayüzü).
 - Yapı: `engine.py` (arayüzden bağımsız motor) → `webserver.py` (yalnızca 127.0.0.1, anahtarlı yerel sunucu) →
-  `webui/` (arayüz) → `shell.py` (Edge uygulama kipi penceresi). Okuma: `capture.py`, `detectors.py`,
-  `autodetect.py`, `tracker.py`.
-- `Exe_Olustur.bat` — tek dosyalık `KO_Takip.exe` üretir.
-- `Yayinla.bat` — sürüm numarası → exe → `version.json` → `git commit` + `git push`. Yazarın eşya listesinden
-  `esyalar.varsayilan.json` (dağıtılan fiyat listesi) üretilir.
+  `webui/` (arayüz) → `shell.py` (Edge uygulama kipi penceresi) · `overlay.py` (oyun üstü saydam mini pencere).
+  Okuma: `capture.py`, `detectors.py`, `autodetect.py`, `tracker.py`.
+- `yayinla.py` — derleme ve yayın tek dosyada: `python yayinla.py --surum 4.9 --not "..." --evet` sürüm numarası →
+  `KO_Takip.exe` (PyInstaller + gömülü Tesseract) → `version.json` → `git commit` + `git push`. Yalnızca exe için
+  `--sadece-derle`. Yazarın eşya listesinden `esyalar.varsayilan.json` (dağıtılan fiyat listesi) üretilir.
 
 Kişisel dosyalar (`ko_takip.json`, `gecmis.json`, `esyalar.json`, `durum.json`, `Raporlar\`) `.gitignore` ile
 depo dışında tutulur.

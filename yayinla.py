@@ -1,8 +1,13 @@
 # -*- coding: utf-8 -*-
-"""KO Takip — yayınlama (yazarın bilgisayarında, Yayinla.bat ile çalışır; Git ve Python gerekir).
+"""KO Takip — derleme ve yayınlama (yazarın bilgisayarında; Python, Git ve kurulu Tesseract gerekir).
 
-Sırasıyla: sürüm numarasını belirler -> KO_Takip.exe'yi oluşturur (Exe_Olustur.bat) -> version.json'u yazar
-(sürüm, boyut, SHA-256) -> git commit + push. Arkadaşlardaki uygulama version.json'a bakıp yeni exe'yi indirir.
+    python yayinla.py --surum 4.9 --not "kısa not" --evet      yeni sürüm: derle + version.json + commit + push
+    python yayinla.py --sadece-derle                            yalnızca KO_Takip.exe'yi oluştur (yayınlamaz)
+    python yayinla.py --sadece-kod --not "..." --evet           yalnızca kaynak kodu gönder (exe/sürüm değişmez)
+
+Tek dosyadır: 4.9'a kadar ayrı duran Yayinla.bat ve Exe_Olustur.bat'ın işini de yapar (genellikle Claude çalıştırır).
+Sırasıyla: sürüm numarasını belirler -> KO_Takip.exe'yi oluşturur (PyInstaller + gömülü Tesseract) -> version.json'u
+yazar (sürüm, boyut, SHA-256) -> git commit + push. Arkadaşlardaki uygulama version.json'a bakıp yeni exe'yi indirir.
 
 Depoya GİRMEYENLER (.gitignore): ko_takip.json (Telegram token'ı burada!), durum.json, gecmis.json,
 esyalar.json, Raporlar\\ ve hata kayıtları. Bunlar kişisel veridir; güncelleme de bunlara dokunmaz.
@@ -11,8 +16,9 @@ esyalar.json, Raporlar\\ ve hata kayıtları. Bunlar kişisel veridir; güncelle
 KO_Takip.exe depoya yalnızca version.json'daki özetle birebir tutuyorsa girer; böylece depodaki exe ile
 sürüm bilgisi hiçbir zaman birbirinden farklı olamaz.
 
-Seçenekler (test/otomasyon için):  --sadece-kod  --derleme-yok  --surum 4.3  --not "metin"  --evet  --depo ADRES  --push-yok"""
-import os, re, sys, json, hashlib, subprocess, datetime
+Seçenekler:  --sadece-derle  --sadece-kod  --derleme-yok  --surum 4.3  --not "metin"  --evet  --depo ADRES  --push-yok
+             --fiyat-yok (fiyat listesini bu yayında güncelleme)"""
+import os, re, sys, json, glob, shutil, hashlib, subprocess, datetime
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO_URL = "https://git.uxidee.com/engin/ko_analiz.git"
@@ -156,7 +162,7 @@ def step_build(changed):
     exe = os.path.join(HERE, EXE)
     if "--derleme-yok" in ARGS:
         if not os.path.exists(exe):
-            die("%s yok (önce Exe_Olustur.bat)" % EXE)
+            die("%s yok (önce: python yayinla.py --sadece-derle)" % EXE)
         return
     stale = changed or not os.path.exists(exe) or os.path.getmtime(exe) < newest_source()
     if not stale and ask("KO_Takip.exe kaynak koddan yeni görünüyor. Yine de yeniden oluşturulsun mu? (e/h)", "h").lower() != "e":
@@ -167,10 +173,44 @@ def step_build(changed):
     say("KO_Takip.exe oluşturuluyor (birkaç dakika). KO Takip açıksa şimdi KAPAT, yoksa exe değiştirilemez.")
     if not YES:
         ask("Hazır olunca Enter'a bas")
-    env = dict(os.environ, KT_NOPAUSE="1")
-    r = subprocess.run(["cmd.exe", "/c", "Exe_Olustur.bat"], cwd=HERE, env=env)
-    if r.returncode != 0 or not os.path.exists(exe):
-        die("exe oluşturulamadı (yukarıdaki çıktıya bak)")
+    build_exe()
+
+
+def build_exe():
+    """Tesseract'ı içine gömülü tek dosyalık KO_Takip.exe'yi oluşturur (eski Exe_Olustur.bat).
+    Ayarlar KO_Takip.spec dosyasındadır: Tesseract exe'nin içine tek bir zip olarak girer."""
+    if os.name != "nt":
+        die("exe sadece Windows'ta oluşturulabilir")
+    tess = next((d for d in (r"C:\Program Files\Tesseract-OCR",
+                             os.path.join(os.environ.get("LOCALAPPDATA", ""), "Programs", "Tesseract-OCR"))
+                 if os.path.exists(os.path.join(d, "tesseract.exe"))), None)
+    if not tess:
+        die("Tesseract bulunamadı. Kur_ve_Baslat.bat'ı bir kez çalıştır (Tesseract'ı kurar), sonra yeniden dene.")
+    say("[1/3] Paketler denetleniyor…")
+    # Not: --upgrade bilerek yok. Her derlemede bütün paketleri en yeni sürüme çekmek, çalışan bir kurulumu
+    # yeni bir paket sürümü yüzünden bozabiliyordu. Eksik olan kurulur, kurulu olan olduğu gibi kalır.
+    run([sys.executable, "-m", "pip", "install", "-q", "-r", "requirements.txt", "pyinstaller"])
+    say("[2/3] Tesseract kopyalanıyor…")
+    bt = os.path.join(HERE, "build_tess")
+    shutil.rmtree(bt, ignore_errors=True)
+    os.makedirs(os.path.join(bt, "tessdata"))
+    for f in [os.path.join(tess, "tesseract.exe")] + glob.glob(os.path.join(tess, "*.dll")):
+        shutil.copy2(f, bt)
+    shutil.copy2(os.path.join(tess, "tessdata", "eng.traineddata"), os.path.join(bt, "tessdata"))
+    if os.path.isdir(os.path.join(tess, "tessdata", "configs")):
+        shutil.copytree(os.path.join(tess, "tessdata", "configs"), os.path.join(bt, "tessdata", "configs"))
+    say("[3/3] KO_Takip.exe oluşturuluyor (birkaç dakika sürebilir)…")
+    run([sys.executable, "-m", "PyInstaller", "--noconfirm", "--clean", "--log-level", "WARN", "KO_Takip.spec"])
+    built = os.path.join(HERE, "dist", EXE)
+    if not os.path.exists(built):
+        die("dist\\%s oluşmadı (yukarıdaki çıktıya bak)" % EXE)
+    try:
+        shutil.copy2(built, os.path.join(HERE, EXE))     # çalışan exe'nin üzerine yazılamaz
+    except OSError as e:
+        die("%s değiştirilemedi (%s). KO Takip açıksa kapatıp yeniden dene; yeni exe dist\\%s olarak duruyor." % (EXE, e, EXE))
+    for d in ("build", "build_tess", "dist"):
+        shutil.rmtree(os.path.join(HERE, d), ignore_errors=True)
+    say("KO_Takip.exe hazır (%.0f MB)." % (os.path.getsize(os.path.join(HERE, EXE)) / 1048576.0))
 
 
 PRICES_FILE = "esyalar.varsayilan.json"
@@ -245,7 +285,7 @@ def step_manifest(version):
 
 def step_git(info):
     if subprocess.run(["git", "--version"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode != 0:
-        die("Git bulunamadı. https://git-scm.com/download/win adresinden kur, sonra Yayinla.bat'ı tekrar çalıştır.")
+        die("Git bulunamadı. https://git-scm.com/download/win adresinden kur, sonra yeniden dene.")
     url = opt("--depo", REPO_URL)
     if not os.path.isdir(os.path.join(HERE, ".git")):
         say("İlk yayın: Git deposu oluşturuluyor…")
@@ -292,12 +332,15 @@ def step_git(info):
             " - Depo var mı? git.uxidee.com'da 'ko_analiz' adında BOŞ ve HERKESE AÇIK bir depo oluştur (README ekleme).\n"
             " - Kullanıcı adı/şifre (ya da erişim anahtarı) doğru mu?\n"
             " - 'LFS' hatası varsa: sunucuda LFS kapalı olabilir; Claude'a yaz.\n"
-            "Sorunu giderince Yayinla.bat'ı tekrar çalıştır (derleme yeniden yapılmaz).")
+            "Sorunu giderince yeniden çalıştır (--derleme-yok ile derleme yeniden yapılmaz).")
 
 
 def main():
     say("KO Takip — yayınla")
     say("==================")
+    if "--sadece-derle" in ARGS:
+        build_exe()
+        return
     code_only = "--sadece-kod" in ARGS
     if not code_only and not YES and not opt("--surum"):
         say("1) Yeni sürüm: exe oluşturulur, arkadaşlarda güncelleme çıkar")

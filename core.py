@@ -6,7 +6,7 @@ import os, re, sys, json, time, difflib, datetime, html, collections, threading
 import numpy as np
 import cv2
 
-VERSION = "4.8"
+VERSION = "4.9"
 FROZEN = getattr(sys, "frozen", False)
 # Ayarlar, raporlar, geçmiş: exe'nin / betiğin yanında. Gömülü dosyalar (Tesseract): exe'nin içinde.
 APP_DIR = os.path.dirname(os.path.abspath(sys.executable if FROZEN else __file__))
@@ -143,7 +143,17 @@ DEFAULT_CONFIG = {
     "_gb": {},                  # son alınan GB fiyatı (açılışta hemen görünsün)
     "market_url": "https://www.enucuzgb.com/api/market/ares",
     "ui": "yeni",               # yeni = tarayıcı tabanlı arayüz | klasik = eski pencere
-    "mini_start": False, "scope": "me",
+    # pencereler: 'küçük pencere' = oyunun yanında duran özet (tarayıcı penceresi); 'mini' = oyunun ÜSTÜNDE duran,
+    # arka planı saydam gösterge (overlay.py). mini_start 4.9'a kadar bugünkü küçük pencereyi açardı (bkz. load_config).
+    "mini_start": False, "kucuk_start": False,
+    "overlay_pos": "sol-orta",      # sol-ust | sol-orta | sol-alt | sag-ust | sag-orta | sag-alt (oyun penceresine göre)
+    "overlay_size": "orta",         # kucuk | orta | buyuk
+    "overlay_alpha": 95,            # opaklık (%)
+    "overlay_game_only": True,      # yalnızca oyun (ya da KO Takip) öndeyken göster
+    "goal": 0,                      # oturum hedefi (coin); 0 = yok
+    "live_detail": False,           # Canlı sayfasında durum şeridinin altındaki ayrıntı kartları açık mı
+    "scope": "me",
+    "feed_filter": "all",       # Canlı sayfasındaki 'Son droplar': all = hepsi | items = yalnızca eşyalar | valuable = yalnızca değerli
     "sched_start": "", "sched_stop": "", "stop_after_h": 0,
     "spot": "",
     "spots": "",            # kayıtlı spot adları, virgülle
@@ -159,10 +169,6 @@ ITEM_VOCAB = [
     "Golden Pendant", "Urkthron's Essence", "Kekuri Ring", "Blessed Upgrade Scroll",
     "Upgrade Scroll", "Monster Stone", "Sword of Beast",
 ]
-
-# Eski teşhis betiği uyumluluğu için duruyor; artık kullanılmıyor (bkz. ocr_text).
-WHITELIST = None
-
 
 def _valid_box(v):
     return (isinstance(v, (list, tuple)) and len(v) == 4
@@ -181,6 +187,8 @@ def load_config(path):
         return cfg
     if "regions" in user and "regions_space" not in user:
         user["regions_space"] = "screen"        # v2.0 ve öncesi: ekran koordinatı
+    if "kucuk_start" not in user and user.get("mini_start") is True:
+        user["kucuk_start"], user["mini_start"] = True, False      # 4.9: eski 'mini' artık 'küçük pencere'
     ur = user.get("regions")
     if isinstance(ur, dict) and "self" not in ur and _valid_box(ur.get("hud")):
         h = [int(x) for x in ur["hud"]]         # 4.3 öncesi ayar: can/mana barları ad satırının hemen altında
@@ -206,7 +214,7 @@ def load_config(path):
 _LIMITS = {"self_hp_threshold": (1, 90), "freeze_sec": (15, 600), "inv_warn_min": (0, 120), "fps": (1, 6), "genie_minutes": (1, 120), "inv_free": (0, 20), "inv_cols": (1, 12), "inv_rows": (1, 10),
            "hp_threshold": (1, 99), "hp_seconds": (0, 120), "stop_after_h": (0, 48), "ref_party": (0, 8),
            "autosave_min": (1, 120), "market_minutes": (15, 240), "gb_minutes": (10, 1440),
-           "gb_coin": (1, 10 ** 12)}
+           "gb_coin": (1, 10 ** 12), "overlay_alpha": (30, 100), "goal": (0, 10 ** 13)}
 
 
 def fmt_tl(v):
@@ -239,6 +247,12 @@ def normalize_config(cfg):
         cfg["ui"] = "yeni"
     if cfg.get("scope") not in ("me", "party"):
         cfg["scope"] = "me"
+    if cfg.get("feed_filter") not in ("all", "items", "valuable"):
+        cfg["feed_filter"] = "all"
+    if cfg.get("overlay_pos") not in ("sol-ust", "sol-orta", "sol-alt", "sag-ust", "sag-orta", "sag-alt"):
+        cfg["overlay_pos"] = "sol-orta"
+    if cfg.get("overlay_size") not in ("kucuk", "orta", "buyuk"):
+        cfg["overlay_size"] = "orta"
     for k in ("sched_start", "sched_stop"):
         if not re.match(r"^([01]?\d|2[0-3]):[0-5]\d$", cfg.get(k) or ""):
             cfg[k] = ""
@@ -257,20 +271,6 @@ def save_config(path, cfg):
     with open(tmp, "w", encoding="utf-8") as f:
         json.dump(cfg, f, ensure_ascii=False, indent=2)
     os.replace(tmp, path)          # yarım yazılmış ayar dosyası kalmasın
-
-
-def load_items_txt(path=None):
-    path = path or os.path.join(HERE, "items.txt")
-    out = []
-    try:
-        with open(path, encoding="utf-8-sig") as f:
-            for line in f:
-                line = line.strip()
-                if line and not line.startswith("#"):
-                    out.append(line)
-    except OSError:
-        pass
-    return out
 
 
 def clamp_box(box, W, H, min_w=20, min_h=8):
@@ -538,6 +538,17 @@ def fmt_coin(n):
 
 def fmt_int(n):
     return format(int(n), ",").replace(",", ".")
+
+
+def fmt_short(n):
+    """Kısa tutar (arayüzdeki gibi): 13,78M · 912K · 8.540"""
+    n = int(round(n or 0))
+    a = abs(n)
+    if a >= 1000000:
+        return ("%.2f" % (n / 1e6)).replace(".", ",") + "M"
+    if a >= 10000:
+        return "%dK" % round(n / 1000.0)
+    return fmt_int(n)
 
 
 class Clusters(object):
@@ -913,6 +924,16 @@ def rates(s):
     return out
 
 
+def mob_stats(s):
+    """Kesilen mob: {"n": adet, "per_h": saatte (süre 2 dakikadan kısaysa 0), "coin_per": mob başına ortalama coin}.
+    Mob sayısı coin satırlarından gelir: her mobun kutusundan bir 'Picked up N Coins' satırı düşer."""
+    n = int(s.get("mobs", s.get("coin_lines", 0) + s.get("coin_bad", 0)) or 0)
+    sec = max(1, int(s.get("active_sec") or 0))
+    lines = int(s.get("coin_lines") or 0)
+    return {"n": n, "per_h": n * 3600.0 / sec if sec >= 120 else 0.0,
+            "coin_per": int(round(s.get("coins", 0) / float(lines))) if lines else 0}
+
+
 def _duration(s):
     if "active_sec" in s:                       # duraklatılan süre hariç
         return max(0, int(s["active_sec"]))
@@ -933,6 +954,8 @@ def _event_summary(s):
 def _notes(s):
     notes = ["Coin = yerden toplanan (brüt). 'Altın net' ise envanterdeki bakiyenin değişimi: Genie'nin pot alımı,"
              " tamir, ışınlanma gibi harcamalar düşülmüş hâlidir. Coin sadece kendi karakterin için görünür."]
+    if s.get("mobs") or s.get("coin_lines"):
+        notes.append("Kesilen mob = coin satırı sayısı (her mobun kutusundan bir coin satırı düşer).")
     if s.get("value_total"):
         notes.append("Tahmini kazanç = coin + (eşya adedi × Eşyalar sekmesindeki fiyat).")
     if s.get("track"):
@@ -979,6 +1002,15 @@ def build_report(t):
         tv = sum((s.get("track_value") or {}).values())
         if tv:
             lines.append("Kazanç dışı     : %s (kazanca katılmadı)" % fmt_coin(tv))
+    mb = mob_stats(dict(s, active_sec=dur))
+    if mb["n"]:
+        v = "Kesilen mob     : %s" % fmt_int(mb["n"])
+        extra = []
+        if dur >= 300:
+            extra.append("saatte ~%s" % fmt_int(round(mb["n"] * 3600.0 / dur)))
+        if mb["coin_per"]:
+            extra.append("mob başına ~%s coin" % fmt_int(mb["coin_per"]))
+        lines.append(v + ("  (%s)" % " · ".join(extra) if extra else ""))
     lines.append("")
     for n, total, value, rows in report_rows(s):
         head = n + ("   (%d eşya)" % total if total else "")
@@ -1025,9 +1057,12 @@ def build_html(t, base_dir=None):
              ".shots img{display:block;width:320px;border-radius:6px;border:1px solid #2a2f38}",
              "</style></head><body>"]
     title = "KO Takip Raporu" + (" · " + e(s["spot"]) if s.get("spot") else "")
-    parts.append("<h1>%s</h1><div class='meta'>%s – %s · süre %s</div>" % (
+    mb = mob_stats(dict(s, active_sec=dur))
+    parts.append("<h1>%s</h1><div class='meta'>%s – %s · süre %s%s</div>" % (
         title, e(datetime.datetime.fromtimestamp(s["started"]).strftime(fmt)),
-        e(datetime.datetime.fromtimestamp(s["ended"] or time.time()).strftime(fmt)), _hms(dur)))
+        e(datetime.datetime.fromtimestamp(s["ended"] or time.time()).strftime(fmt)), _hms(dur),
+        " · %s mob%s" % (fmt_int(mb["n"]), " (saatte ~%s)" % fmt_int(round(mb["n"] * 3600.0 / dur)) if dur >= 300 else "")
+        if mb["n"] else ""))
     if s.get("value_total"):
         me = s.get("value_me", s["value_total"])
         parts.append("<div class='big'>Tahmini kazancın: %s%s <small>(parti toplamı %s)</small></div>" % (

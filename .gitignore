@@ -25,3 +25,6 @@ ko_takip.kilit
 arayuz_teshis.txt
 cokme_kaydi.txt
 gb_yanit.json
+
+# --- Silinmeye aday dosyalar (gözden geçirilip elle silinir)
+to_delete/

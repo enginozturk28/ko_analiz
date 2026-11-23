@@ -1,7 +1,69 @@
-KO TAKIP v4.8 - kullanim
+KO TAKIP v4.9 - kullanim
 ========================
 
-4.8 YENILIKLER
+4.9 YENILIKLER
+- YENI TASARIM (butun sayfalar): her sayfa ayni duzende. En ustte gosterge karolari (kucuk etiket, buyuk sayi, altinda
+  tek satir aciklama), altinda ince cizgili kartlar ve sade tablolar. Parlama/neon efektleri kalkti, yazi tipi tek
+  (Inter). Sayfa degistirince liste en ustten baslar.
+  CANLI sayfasi yukaridan asagi: oturum cubugu (durum, Duraklat / Durdur, Ben | Parti) -> gosterge karolari (sure,
+  kazanc, TL karsiligi, saatte, kesilen mob) -> oturum hedefi -> solda Son droplar, sagda Degerli droplar ve Kazanc
+  egilimi -> durum seridi (can/mana, parti, envanter, baglanti; 'Ayrinti' ile eski kartlar acilir).
+- OTURUM HEDEFI: Canli -> 'Hedef belirle' (20m, 1.5m, 500k gibi yazilir). Ilerleme cubugu, yuzde ve 'bu hizla ne kadar
+  kaldi' tahmini gorunur; hedefe ulasilinca bir kez haber verilir (Olaylar + Telegram). Hedef, Ben | Parti secimine
+  gore hesaplanir ve sonraki oturumlarda da gecerlidir; kaldirmak icin 'Degistir' -> 'Hedefi kaldir'.
+- KAZANC EGILIMI: saatlik cubuklar yerine 10 dakikalik dilimlerle cizgi (saatlik hiza cevrilmis). Kesik cizgi, ayni
+  spotun gecmis ortalamasidir ('Ben' gorunumunde). Son nokta 'son 10 dakika'dir. Altinda saat saat toplamlar durur.
+- DEGERLI DROPLAR ZAMAN CIZGISI: oturum boyunca dusen degerli droplar bir cizgi uzerinde isaretlenir (uzerine gelince
+  esya, kisi, saat); altinda son uc tanesi listelenir.
+- DROP'LAR / OLAYLAR / ESYALAR / GECMIS: ustte ozet karolari. Drop'lar'da sagda 'En cok kazandiran' ve 'Kisilere gore'
+  dagilim, tabloda TL sutunu. Olaylar'da tur suzgeci (Uyarilar / Onemli / Bilgi). Esyalar'da 'Piyasa fiyatlari -> Simdi
+  guncelle' dugmesi sayfanin kendisinde. Gecmis'te toplam sure, toplam kazanc, ortalama saatlik ve en iyi spot.
+- AYARLAR: ustte arama kutusu ve bolum dugmeleri (tiklayinca o bolume gider).
+- KUCUK PENCERE (eski adi 'mini'): ustte duran ozet pencere kuculdu (410x236 -> 360x176) ve bosluklari atildi: sure,
+  kazanc, saatlik, TL, mob, envanter, parti, can ve son drop. Ustteki 'kucuk pencere' dugmesi ya da tepsi menusu.
+  Eski 'Acilista mini pencereyi ac' ayarin 'Acilista kucuk pencereyi ac' olarak tasinir.
+- MINI PENCERE (YENI, oyun ustu): oyunun USTUNDE duran, arka plani SAYDAM kucuk gosterge (oyun ici ses/sohbet katmanlari
+  gibi). Yalnizca kritik sayilar, satir satir: sure, kazanc, TL karsiligi, saatlik ortalama, kesilen mob; degerli drop
+  ya da uyari olunca en ustte bir satir. Tiklamalari oyuna gecirir ve odak almaz. Acip kapatmak: ustteki mini
+  dugmesi, tepsi menusu -> 'Mini pencere (oyun ustu)' ya da Ayarlar -> 'Kucuk ve mini pencere'.
+  Ayarlar: yeri (sol/sag - ust/orta/alt; oyun penceresine gore), yazi boyutu, opaklik, 'yalnizca oyun ondeyken goster'.
+  Oyun 'pencere' ya da 'kenarliksiz pencere' kipinde olmali; tam ekran (exclusive) kipte gorunmez.
+- YAYINLAMA SADELESTI: Yayinla.bat ve Exe_Olustur.bat kaldirildi; ikisinin isi yayinla.py icinde
+  (python yayinla.py --surum X --not "..." --evet; yalnizca exe icin --sadece-derle).
+- KESILEN MOB SAYACI: kac mob kestigin sayilir (Canli sayfasi -> Oturum karti: kesilen mob, saatte kac mob, mob
+  basina ortalama coin). Sayi coin satirlarindan gelir: her mobun kutusundan bir 'Picked up N Coins' satiri duser;
+  miktari okunamayan coin satiri da bir mob sayilir. Mini pencerede, raporda, Gecmis'te (Mob sutunu; spot
+  karsilastirmasinda Mob/sa), Telegram /durum yanitinda ve durum.json'da da gorunur. Onceki surumlerle kaydedilmis
+  oturumlarda bu bilgi yoktur ('-' gorunur).
+- SON DROPLAR TABLOSU (Canli sayfasi, eski 'Loot akisi'): Drop'lar sayfasinin sade hali. Sutunlar: saat, drop, kim,
+  adet, deger ve TL karsiligi (GB fiyati aliniyorsa). Art arda gelen ayni satirlar tek satirda toplanir
+  ('Coin x8  +24K'). Esyaya tiklayinca fiyat/tur penceresi acilir. 'Ben' gorunumunde Kim sutunu gizlenir.
+  Ustteki secici: Tumu / Esyalar / Degerli.
+    Degerli: yalnizca Esyalar'da 'Degerli' isaretli droplar gosterilir; ustte ozet (kac degerli drop, toplam
+    degeri, TL karsiligi, sonuncusu kac dk once). Oturumun butun degerli droplari listelenir.
+  Secim hatirlanir; mini penceredeki 'Son:' satiri da ayni secime uyar ('Son degerli: ...').
+- GB FIYATI - SUNUCU SECIMI ARAYUZDE: Canli sayfasindaki 'GB ... v' dugmesi sunucu penceresini acar: API'den gelen
+  sunucular alis/satis fiyatlariyla listelenir, tiklayarak secilir; 'Simdi cek' fiyati hemen sorar. Ayarlar -> GB
+  fiyati -> Sunucu alani da ayni listeyi acar. Sunucu, koduyla da adiyla da yazilabilir (or. CARNAC).
+  Istek artik yalnizca oyun koduyla yapilir (butun sunucular tek yanitta gelir), istenen sunucu yanittan secilir.
+  Fiyat, takip calismasa da pencere acikken ilk kez kendiliginden sorulur. Kazancin TL karsiligi artik saatlik
+  hizlarin yaninda buyuk gosterilir; saatlik kazanc ve 'en cok kazandiran' listesinde de TL gorunur.
+- GB FIYATI HATA MESAJI DUZELTILDI: site istegi API'ye ulasmadan guvenlik dogrulamasina (Cloudflare) takarsa
+  uygulama bunu 'anahtarin yetkisi yok' diye gosteriyordu. Artik dogru soyluyor: anahtar/sunucu hatasi degildir;
+  site o an herkesi dogruluyor ya da baglantiyi kisitlamistir. Uygulama dogrulamayi asmaya CALISMAZ; daha sonra
+  yeniden dener. Surerse EnUcuzGB'ye API isteklerinin dogrulamaya takildigini bildirmek gerekir.
+- DAHA AKICI ARAYUZ: Canli sayfasi bolumlere ayrildi; her bolum yalnizca kendi icerigi degisince yeniden cizilir.
+  Onceden saat her saniye degistigi icin butun sayfa saniyede bir bastan ciziliyordu: akisin kaydirma konumu
+  sifirlaniyor, yeni drop vurgusu yarida kesiliyor, tam o anda basilan dugme tiklamasi kaybolabiliyordu.
+- DAHA AZ ISLEMCI: arayuzun ~0,7 sn'de bir istedigi durum ozeti, butun drop gecmisini her seferinde birkac kez
+  dolasiyordu (uzun oturumda okuma is parcacigini bekletiyordu). Agir kisim artik yalnizca bir sey degisince
+  hesaplanir (12.000 dropluk oturumda cagri basina ~11 ms -> ~0,1 ms). Envanter her okundugunda arayuzun butun
+  esya listesini yeniden istemesi de giderildi.
+- TEMIZLIK: items.txt (esyalar.json'dan beri kullanilmiyordu), teshis.py / Teshis.bat (uygulamadaki Kurulum ->
+  'Test et' ile ayni isi yapiyordu) ve kullanilmayan Barlow Condensed yazi tipi dosyalari kaldirildi.
+
+
+4.8 YENILIKLER (4.9'da GB sunucusu listeden secilir oldu; yukariya bak)
 - PIYASA FIYATI ARTIK ELLE: degerli esyalarin pazar fiyati kendiliginden sorulmaz; yalnizca
   Ayarlar -> Piyasa fiyatlari -> 'Simdi guncelle' dugmesine bastiginda sorulur (takip calismasa da olur).
   Neden: site istekleri sinirliyor; 15 dakikada bir sormak engele takiliyordu. Yontem ayni (adi birebir ayni
@@ -94,7 +156,7 @@ KO TAKIP v4.8 - kullanim
 - OYUN DONDU UYARISI: oyun penceresi yanit vermiyorsa ya da su kadar saniyedir yeni goruntu gelmiyorsa uyarir.
 - ENVANTER TAHMINI: dolma hizindan 'yaklasik kac dk sonra dolar' hesaplanir; dolmadan N dk once Telegram'a
   bilgi gider (Ayarlar -> Envanter -> 'Dolmadan kac dk once haber versin').
-- MINI PENCERE: ustteki mini pencere dugmesi. Oyunun ustunde duran kucuk ozet (sure, kazanc, saatlik, envanter,
+- MINI PENCERE (4.9'da adi 'kucuk pencere' oldu; yukariya bak): ustteki dugme. Ustte duran kucuk ozet (sure, kazanc, saatlik, envanter,
   parti, can; degerli drop ve uyarida renk degistirir). Oyun 'pencere' ya da 'kenarliksiz pencere' kipinde
   olmali; tam ekran (exclusive) kipte hicbir pencere oyunun ustunde gorunmez.
 - TELEGRAM KOMUTLARI: /durum /goruntu /rapor /baslat /duraklat /durdur /guncelle. Ayrica her saat basi sessiz
@@ -121,7 +183,7 @@ KO TAKIP v4.8 - kullanim
   kendiliginden yeniden baslar). Eski exe KO_Takip.eski.exe olarak yedek kalir.
   Ayarlar -> Guncelleme: 'Yeni surumu denetle', 'Otomatik indir ve kur', depo adresi, 'Simdi denetle'.
   Ayarlar, esya listesi, gecmis ve raporlar guncellemeden etkilenmez.
-- YAYINLAMA (yazar): Yayinla.bat -> surum numarasi -> exe -> version.json -> git commit + push.
+- YAYINLAMA (yazar; 4.9'da yayinla.py): Yayinla.bat -> surum numarasi -> exe -> version.json -> git commit + push.
   Kisisel dosyalar (ko_takip.json / Telegram token, gecmis, esyalar, durum, Raporlar) depoya girmez.
 - EXE KUCULDU: Tesseract exe'ye iki kez giriyordu; tek kopya + gereksiz video eklentisi cikarildi.
 
@@ -221,8 +283,8 @@ KO TAKIP v4.8 - kullanim
 
 KURULUM
 - Python ile: Kur_ve_Baslat.bat'a cift tikla (eksik paketleri kurar, uygulamayi acar).
-- Tek exe: Exe_Olustur.bat'a BIR KEZ cift tikla -> ayni klasorde KO_Takip.exe olusur.
-  Bundan sonra sadece KO_Takip.exe'yi ac; Python/Tesseract gerekmez, baska PC'ye de kopyalanabilir.
+- Tek exe: depodaki KO_Takip.exe'yi indir ve ac; Python/Tesseract gerekmez, baska PC'ye de kopyalanabilir.
+  (Kaynak koddan kendin olusturmak icin: python yayinla.py --sadece-derle)
   (Windows Defender bazen yeni exe'leri ilk acilista sorabilir: "Ek bilgi > Yine de calistir".)
 
 ILK AYAR

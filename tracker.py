@@ -18,7 +18,7 @@ SHOT_SLUG = {"oyun": "oyun", "donma": "donma", "dead": "olum", "dc": "baglanti",
 
 
 def default_itemdb(path=None):
-    return ItemDB.load(path, core.ITEM_VOCAB + core.load_items_txt())
+    return ItemDB.load(path, core.ITEM_VOCAB)      # (esyalar.json yoksa) ilk açılışın yerleşik listesi
 
 
 class Tracker(object):
@@ -118,6 +118,12 @@ class Tracker(object):
             self.gold = {"start": None, "now": None, "t": None}
             self.drop_log = collections.deque(maxlen=30000)     # (zaman, kim, eşya)
             self.hourly_coin = collections.Counter()           # saat dilimi -> coin
+            self.hourly_mobs = collections.Counter()           # saat dilimi -> kesilen mob (coin satırı)
+            self.coin_b = collections.Counter()                # 10 dakikalık dilim -> coin (kazanç eğilimi çizgisi)
+            self.est_b = collections.Counter()                 # 10 dakikalık dilim -> diğer üyelerin tahmini coin'i
+            self._snap_key = None                              # snapshot() önbelleği (bkz. snapshot)
+            self._hv = 0                                       # 'ağır' veriler (eşya, coin, olay) değişince artar
+            self._snap_heavy = None
             self._gold_cand = None
             self._manual_str = None
             self._apply_manual()
@@ -167,6 +173,8 @@ class Tracker(object):
         if v != self._manual_str:
             self._manual_str = v
             self.names.set_manual([x.strip() for x in v.split(",") if x.strip()])
+            if hasattr(self, "version"):        # (ilk kurulumda sayaçlar henüz yok)
+                self._dirty()                   # kişi adlarının görünen yazımı değişmiş olabilir
 
     def merge_names(self, src_disp, dst_disp):
         """Drop listesinde 'Bu kişi aslında X': src'nin tüm droplarını dst'ye taşır ve yazımını öğrenir."""
@@ -181,7 +189,7 @@ class Tracker(object):
             # maxlen korunur (önceden 5000'e düşüyor, uzun oturumda eski droplar saatlik grafikten siliniyordu)
             self.drop_log = collections.deque(((t, dst_disp if w == src_disp else w, l) for t, w, l in self.drop_log),
                                               maxlen=self.drop_log.maxlen)
-            self.version += 1
+            self._dirty()
             self.log("bilgi", "'%s' → '%s' olarak birleştirildi" % (src_disp, dst_disp))
             return True
 
@@ -212,10 +220,16 @@ class Tracker(object):
     def on(self, key, default=True):
         return bool(self.cfg.get(key, default))
 
+    def _dirty(self):
+        """Eşya/coin/olay/ad verisi değişti: arayüz sürümünü ilerletir ve snapshot()'ın ağır önbelleğini geçersiz kılar.
+        (Can barı, envanter, altın gibi sık değişen hafif alanlar yalnızca self.version'ı artırır.)"""
+        self.version += 1
+        self._hv += 1
+
     def log(self, kind, text, level="info"):
         with self.lock:
             self.events.append([datetime.datetime.now().strftime("%H:%M:%S"), kind, text, level, None])
-            self.version += 1
+            self._dirty()
             if (level == "alarm" and self.on("shots_enabled")) or (level == "valuable" and self.on("shots_valuable")):
                 self.shot_requests.append(len(self.events) - 1)
         self.emit(kind, text, level)
@@ -247,7 +261,7 @@ class Tracker(object):
                     f.write(buf.tobytes())
                 with self.lock:
                     self.events[idx][4] = path
-                    self.version += 1
+                    self._dirty()
                 return path
         except Exception:
             pass
@@ -289,7 +303,7 @@ class Tracker(object):
 
     def _add_item(self, nk, ik):
         self.items[nk][ik] += 1
-        self.version += 1
+        self._dirty()
         is_me = nk in (MAIN, self.main_key)
         who = self.main_display() if is_me else self.names.display(nk)
         label = self.itemsb.display(ik)
@@ -312,14 +326,19 @@ class Tracker(object):
                 return
             kind = p[0]
             if kind == "coin":
-                self.hourly_coin[int((time.time() - self.started) // 3600)] += p[1]
+                h = int((time.time() - self.started) // 3600)
+                self.hourly_coin[h] += p[1]
+                self.hourly_mobs[h] += 1
+                self.coin_b[int((time.time() - self.started) // 600)] += p[1]
                 self._coin_for_party(p[1])
                 self.coin_log.append((time.time(), p[1]))
                 self.coins += p[1]
                 self.coin_lines += 1
-                self.version += 1
-            elif kind == "coin_bad":
+                self._dirty()
+            elif kind == "coin_bad":                # miktarı okunamadı: coin sayılamaz ama kesilen mob yine sayılır
+                self.hourly_mobs[int((time.time() - self.started) // 3600)] += 1
                 self.coin_bad += 1
+                self._dirty()
             elif kind == "pickup":
                 ik = self.itemsb.resolve(p[1])
                 if ik:
@@ -352,13 +371,16 @@ class Tracker(object):
         n_other = max(0, (self.party_now or self.ref or 1) - 1)
         names = [m["name"] for m in self.party_hp if m["name"] != main and m.get("known")]
         h = int((time.time() - self.started) // 3600)
+        b = int((time.time() - self.started) // 600)
         if names and len(names) >= n_other:
             for nm in names:
                 self.coin_est[nm] += amount
             self.hourly_coin_est[h] += amount * len(names)
+            self.est_b[b] += amount * len(names)
         elif n_other:
             self.coin_est[""] += amount * n_other          # adları bilinmiyor: pay olarak tutulur, sonra bölüştürülür
             self.hourly_coin_est[h] += amount * n_other
+            self.est_b[b] += amount * n_other
 
     def _flush_pending(self, now):
         """'Picked up X' satırının ardından '<ad> got X' gelmediyse (partisiz oyun) eşyayı sana yazar."""
@@ -396,7 +418,10 @@ class Tracker(object):
         r = self.inv_reader.read(frame)
         now = time.time()
         lim = int(self.cfg.get("inv_free", 0))
+        shown = lambda: (self.inv["visible"], self.inv["used"], self.inv["total"], self.inv["seen"],
+                         round(self.inv["eta"] / 60.0) if self.inv.get("eta") else None)
         with self.lock:
+            before = shown()
             if not r["visible"]:
                 self.inv["visible"] = False
                 self._inv_full_n = 0
@@ -404,7 +429,8 @@ class Tracker(object):
                 if self.inv["seen"] and not self._inv_hidden_logged and now - self._inv_hidden_since > 30:
                     self._inv_hidden_logged = True
                     self.log("envanter", "Envanter penceresi görünmüyor — envanter takibi yapılamıyor (oyunda envanteri aç)")
-                self.version += 1
+                if shown() != before:
+                    self.version += 1
                 return
             if self._inv_hidden_logged:
                 self.log("envanter", "Envanter penceresi yeniden görünüyor")
@@ -434,7 +460,8 @@ class Tracker(object):
                 if self.state["inv"] and self._inv_src == "slot":
                     self.state["inv"] = False
                     self.log("envanter", "Envanterde yer açıldı (%d boş slot)" % free)
-            self.version += 1
+            if shown() != before:
+                self.version += 1
 
     def _inv_eta(self, now, free):
         """Envanterin dolmasına kalan süre (sn) — son 30 dakikadaki net slot artışına göre; artmıyorsa None.
@@ -795,7 +822,7 @@ class Tracker(object):
         with self.lock:
             first = self.main_key is None
             self.main_key = self.names.add_main(nm)
-            self.version += 1
+            self._dirty()
         if first:
             self.log("bilgi", "Karakter: %s" % self.main_display())
 
@@ -821,7 +848,7 @@ class Tracker(object):
                 # zaman akışı ve saatlik kazanç da yeni adı (ve fiyatını) kullansın
                 self.drop_log = collections.deque(((t, w, renamed.get(l, l)) for t, w, l in self.drop_log),
                                                   maxlen=self.drop_log.maxlen)
-            self.version += 1
+            self._dirty()
 
     def finish(self):
         with self.lock:
@@ -840,8 +867,50 @@ class Tracker(object):
         with self.lock:
             return [txt for k, opt, txt in m if self.state.get(k) and self.on(opt)]
 
+    @property
+    def mobs(self):
+        """Kesilen mob sayısı. Her mobun kutusundan bir coin satırı gelir ('Picked up N Coins'); miktarı okunamayan
+        coin satırı da bir mobdur."""
+        return self.coin_lines + self.coin_bad
+
     def snapshot(self):
-        """Arayüz/rapor için kilit altında alınmış kopya."""
+        """Arayüz/rapor için kilit altında alınmış kopya.
+
+        Arayüz bunu ~0,7 sn'de bir çağırır (mini pencere açıksa iki katı). Ağır kısım (bütün drop geçmişini birkaç
+        kez dolaşan eşya/değer/saatlik hesapları) yalnızca eşya, coin, olay ya da ad verisi değişince (self._hv),
+        10 dakikalık dilim ilerleyince, eşya listesi değişince ya da oturum bitince yeniden hesaplanır; aradaki çağrılar hazır sonucu kullanır. Uzun oturumda (binlerce
+        drop) bu, okuma iş parçacığının aynı kilidi bekleyerek geçirdiği süreyi ortadan kaldırır.
+        Dönen sözlüğün üst düzeyi her çağrıda yenidir; içindeki listeler/sözlükler paylaşılır: DEĞİŞTİRME."""
+        with self.lock:
+            now = time.time()
+            key = (self._hv, int(((self.ended or now) - self.started) // 600), self.ended, id(self.itemdb))
+            if self._snap_key != key:
+                self._snap_heavy = self._snapshot_heavy()
+                self._snap_key = key
+            s = dict(self._snap_heavy)
+            cut = now - 1800
+            d30 = 0
+            for d in reversed(self.drop_log):                 # yalnızca son 30 dakikaya bakılır
+                if d[0] < cut:
+                    break
+                if not self.itemdb.junk(d[2]):
+                    d30 += 1
+            me = self.genie.get(s["main"])
+            s.update({
+                "version": self.version,
+                "state": dict(self.state), "active": self.active_alarms(), "dbg": dict(self.dbg),
+                "gaps": self.log_reader.gaps, "ended": self.ended, "spot": self.cfg.get("spot", ""),
+                "paused": self.paused, "active_sec": self.active_seconds(), "drops_30": d30,
+                "me": dict(self.me), "inv": dict(self.inv), "solo": not self.party_known(),
+                "party_now": self.party_now, "ref": self.ref, "party_hp": [dict(m) for m in self.party_hp],
+                "genie": {k: dict(v) for k, v in self.genie.items()}, "my_genie": dict(me) if me else None,
+                "gold_start": self.gold["start"], "gold_now": self.gold["now"],
+                "gold_net": (self.gold["now"] - self.gold["start"]) if self.gold["start"] is not None else None,
+            })
+            return s
+
+    def _snapshot_heavy(self):
+        """snapshot()'ın yalnızca değişiklikte yeniden hesaplanan kısmı (kilit altında çağrılır)."""
         with self.lock:
             main = self.main_display()
             items = collections.OrderedDict()
@@ -879,36 +948,30 @@ class Tracker(object):
             for n, c in coin_est.items():
                 value[n] = value.get(n, 0) + c
             seen_labels = {i for ctr in items.values() for i in ctr}
-            me = self.genie.get(main)
+            drops = [d for d in self.drop_log if not self.itemdb.junk(d[2])]
             return {
-                "version": self.version, "main": main, "coins": self.coins,
-                "coin_lines": self.coin_lines, "coin_bad": self.coin_bad,
+                "main": main, "coins": self.coins,
+                "coin_lines": self.coin_lines, "coin_bad": self.coin_bad, "mobs": self.mobs,
                 "items": items, "unknown": unknown, "prices": prices,
                 "track": sorted(track & seen_labels), "track_value": track_value,
                 "coin_est": dict(coin_est), "coins_party": self.coins + sum(coin_est.values()),
-                "me": dict(self.me), "hourly_split": self._hourly_split(prices, track, main),
+                "hourly_split": self._hourly_split(prices, track, main), "trend": self._trend(prices, track, main),
                 "coin_feed": list(self.coin_log)[-40:],
                 "value": value, "value_total": sum(value.values()), "value_me": value.get(main, 0),
-                "state": dict(self.state), "active": self.active_alarms(),
-                "party_now": self.party_now, "ref": self.ref, "party_hp": [dict(m) for m in self.party_hp],
-                "genie": {k: dict(v) for k, v in self.genie.items()}, "my_genie": dict(me) if me else None,
-                "events": [list(e) for e in self.events], "dbg": dict(self.dbg),
-                "gaps": self.log_reader.gaps, "started": self.started, "ended": self.ended,
-                "spot": self.cfg.get("spot", ""), "junk_hidden": junk,
-                "paused": self.paused, "active_sec": self.active_seconds(), "inv": dict(self.inv),
-                "solo": not self.party_known(),
-                "drops": [d for d in self.drop_log if not self.itemdb.junk(d[2])][-800:],
-                "drops_30": sum(1 for d in self.drop_log if d[0] >= time.time() - 1800 and not self.itemdb.junk(d[2])),
+                "events": [list(e) for e in self.events],
+                "started": self.started, "junk_hidden": junk,
+                "drops": drops[-800:],
+                # oturumun bütün değerli dropları (akışta 'sadece değerli' görünümü için; son 800'e sığmayabilir)
+                "drops_valuable": [d for d in drops if self.itemdb.valuable(d[2])][-200:],
                 "hourly": self._hourly(prices),
-                "gold_start": self.gold["start"], "gold_now": self.gold["now"],
-                "gold_net": (self.gold["now"] - self.gold["start"]) if self.gold["start"] is not None else None,
             }
 
     def hours_detail(self):
         """Geçmiş/Analiz için: oturumun her saati -> coin ve kişi bazında eşya adetleri (değersizler hariç)."""
         with self.lock:
             n = int(((self.ended or time.time()) - self.started) // 3600) + 1
-            hours = [{"coin": int(self.hourly_coin.get(i, 0)), "items": {}} for i in range(n)]
+            hours = [{"coin": int(self.hourly_coin.get(i, 0)), "mobs": int(self.hourly_mobs.get(i, 0)), "items": {}}
+                     for i in range(n)]
             for t, who, label in self.drop_log:
                 i = int((t - self.started) // 3600)
                 if 0 <= i < n and not self.itemdb.junk(label):
@@ -939,6 +1002,21 @@ class Tracker(object):
                     me[i][1] += v
         return {"me": me, "party": pa}
 
+    def _trend(self, prices, track, main):
+        """10 dakikalık dilimlerle kazanç (coin + eşya değeri; kazanç dışı ve değersiz eşyalar hariç):
+        {"me": [...], "party": [...]} — Canlı sayfasındaki kazanç eğilimi çizgisi bundan çizilir."""
+        n = min(2000, int(((self.ended or time.time()) - self.started) // 600) + 1)
+        me = [int(self.coin_b.get(i, 0)) for i in range(n)]
+        pa = [int(self.coin_b.get(i, 0) + self.est_b.get(i, 0)) for i in range(n)]
+        for t, who, label in self.drop_log:
+            i = int((t - self.started) // 600)
+            if 0 <= i < n and label not in track and not self.itemdb.junk(label):
+                v = prices.get(label, 0)
+                pa[i] += v
+                if who == main:
+                    me[i] += v
+        return {"me": me, "party": pa}
+
     def status_dict(self, running=True):
         """durum.json: dışarıdan (ör. Claude) okunabilen canlı durum."""
         s = self.snapshot()
@@ -950,7 +1028,7 @@ class Tracker(object):
             "uyari": s["dbg"].get("warn") or "",
             "oyun_kare_hizi": s["dbg"].get("fps_game", {}),
             "log_okuma": {k: self.log_reader.stats.get(k) for k in ("rows", "pitch", "align_fail", "late", "skipped", "ocr")},
-            "coin_satiri": self.coin_lines,
+            "coin_satiri": self.coin_lines, "kesilen_mob": s["mobs"],
             "baslangic": datetime.datetime.fromtimestamp(s["started"]).isoformat(timespec="seconds"),
             "sure_sn": s["active_sec"],
             "aktif_uyarilar": s["active"],

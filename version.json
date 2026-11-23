@@ -1,10 +1,10 @@
 {
-  "version": "4.8",
-  "date": "2026-11-23 20:40",
+  "version": "4.9",
+  "date": "2026-11-23 22:18",
   "exe": "KO_Takip.exe",
-  "size": 122802066,
-  "sha256": "dc9ffd14d6342e3deb6e1e68d52dd19af27dfaff76f10b2c603add068d673f25",
-  "notes": "",
+  "size": 122758434,
+  "sha256": "f2f22ffdf79d48d34a9102b1045bf8bb92716c37cd17f4b9817a13493e67a64d",
+  "notes": "Yeni tasarım, kesilen mob sayacı, oturum hedefi, kazanç eğilimi, oyun üstü saydam mini pencere, arayüzde GB sunucu seçimi, daha akıcı ve hafif arayüz",
   "prices": {
     "file": "esyalar.varsayilan.json",
     "sha256": "aff9487da092beffa1ae331083c2fc66a1827e2caa675f42d8d809ecc62aab63"
