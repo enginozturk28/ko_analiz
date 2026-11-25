@@ -616,8 +616,11 @@ function itemDialog(label, fromUnknown) {
   });
 }
 function personDialog(who) {
-  const others = ITEMS.map(p => p.who).filter(n => n !== who);
-  modal('<h2>' + esc(who) + '</h2><p class="mut">Bu ad yanlış okunmuş bir kişiyse dropları doğru kişiye taşınır ve bu yazım bir daha o kişiye bağlanır.</p>' +
+  const UNREAD = 'Okunamayan ad';                      // adı kimseye bağlanamayan dropların toplandığı satır (tracker.UNREAD_NAME)
+  const others = ITEMS.map(p => p.who).filter(n => n !== who && n !== UNREAD);
+  modal('<h2>' + esc(who) + '</h2><p class="mut">' + (who === UNREAD
+    ? 'Drop satırındaki adı okunamayan (hiçbir parti üyesine bağlanamayan) droplar burada toplanır. Kime ait olduklarını biliyorsan o kişiye taşıyabilirsin.'
+    : 'Bu ad yanlış okunmuş bir kişiyse dropları doğru kişiye taşınır ve bu yazım bir daha o kişiye bağlanır.') + '</p>' +
     (others.length ? '<label class="lbl" for="p-dst">Bu kişi aslında</label><select class="in" id="p-dst" style="width:100%;margin-top:4px">' + others.map(n => '<option>' + esc(n) + '</option>').join('') + '</select>' : '<p>Birleştirilecek başka kişi yok.</p>') +
     '<div style="display:flex;gap:8px;margin-top:16px">' + (others.length ? '<button class="btn gold" id="p-ok">Birleştir</button>' : '') + '<button class="btn ghost" data-act="close">Vazgeç</button></div>');
   if ($('#p-ok')) $('#p-ok').onclick = async () => { const r = await act('merge', { src: who, dst: $('#p-dst').value }); if (r) { closeModal(); iv = null; toast(r.ok ? 'Birleştirildi' : 'Birleştirilemedi'); } };

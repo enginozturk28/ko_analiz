@@ -6,7 +6,7 @@ import os, re, sys, json, time, difflib, datetime, html, collections, threading
 import numpy as np
 import cv2
 
-VERSION = "4.12"
+VERSION = "4.13"
 FROZEN = getattr(sys, "frozen", False)
 # Ayarlar, raporlar, geçmiş: exe'nin / betiğin yanında. Gömülü dosyalar (Tesseract): exe'nin içinde.
 APP_DIR = os.path.dirname(os.path.abspath(sys.executable if FROZEN else __file__))
@@ -512,7 +512,12 @@ def text_mask(bgr):
     return (mx.astype(np.int16) - bg.astype(np.int16) > 32) & (mx > 70)
 
 
-def segment_rows(mask, min_h=6, gap=2):
+def segment_runs(mask, min_h=6, gap=2):
+    """Yazı blokları: boş piksel satırlarıyla ayrılan aralıklar (en çok 'gap' boş satır birleştirilir).
+    Dönüş: (bloklar [(üst, alt)], piksel satırı başına yazı pikseli sayısı).
+    Alt uzantılı bir satırla (g, p, y) altındaki satır arasında boşluk kalmayabilir: böyle bitişik satırlar TEK blok
+    görünür; bu yüzden mesaj kutusu satırları bloklardan değil satır ızgarasından alınır (bkz. grid_rows).
+    Bloklar yalnızca satır aralığını ve ızgaranın konumunu ölçmek için kullanılır."""
     prof = mask.sum(axis=1)
     on = prof >= 2
     rows, start = [], None
@@ -530,7 +535,73 @@ def segment_rows(mask, min_h=6, gap=2):
             merged[-1][1] = r[1]
         else:
             merged.append(r)
-    merged = [(a, b) for a, b in merged if b - a >= min_h]
+    return [(a, b) for a, b in merged if b - a >= min_h], prof
+
+
+def pitch_estimate(runs, prof):
+    """Tek kareden satır aralığı tahmini (bulunamazsa None).
+    Blokların üst kenarları gerçek satır başlarıdır: bunlara en iyi oturan periyot aranır (tarak uydurma). Kutu
+    baştan sona bitişik satırlarla doluysa (blok sayısı az) aralık, yazı yoğunluğunun dikey periyodundan bulunur."""
+    H = len(prof)
+    starts = np.array([a for a, _b in runs if a > 0], np.float64)
+    hs = sorted(b - a for a, b in runs if a > 0 and b < H)
+    if len(starts) >= 5 and hs and hs[len(hs) // 4] >= 5:
+        h1 = hs[len(hs) // 4]                                 # tek satırlık blokların tipik yüksekliği (alt çeyrek)
+        cand = np.arange(h1 + 1.0, 2.0 * h1 + 2.0, 0.05)      # aralık, yazı yüksekliğinden büyük ve iki katından küçüktür
+        fit = np.abs(np.exp(1j * starts[None, :] * (2 * np.pi / cand[:, None])).sum(axis=1)) / len(starts)
+        i = int(fit.argmax())
+        return float(cand[i]) if fit[i] >= 0.75 else None
+    if H >= 60 and float(prof.sum()) > 0:
+        w = prof.astype(np.float64) - float(prof.mean())
+        cand = np.arange(10.0, min(40.0, H / 3.0) + 0.01, 0.1)
+        y = np.arange(H, dtype=np.float64)
+        fit = np.abs((w[None, :] * np.exp(-2j * np.pi * y[None, :] / cand[:, None])).sum(axis=1)) / max(1.0, float(np.abs(w).sum()))
+        i = int(fit.argmax())
+        return float(cand[i]) if fit[i] >= 0.35 else None
+    return None
+
+
+def line_phase(runs, pitch):
+    """Tek kareden ızgaranın konumu: satır başlarının satır aralığına göre yeri (0..pitch); bulunamazsa None.
+    (Blokların üst kenarlarının dairesel ortalaması; üst kenarda kesilmiş blok sayılmaz.)"""
+    starts = [a for a, _b in runs if a > 0]
+    if not starts:
+        return None
+    ang = np.array(starts, np.float64) * 2 * np.pi / float(pitch)
+    return float((np.arctan2(np.sin(ang).sum(), np.cos(ang).sum()) * pitch / (2 * np.pi)) % pitch)
+
+
+def grid_rows(prof, pitch, phase, min_h=6):
+    """Mesaj kutusunun satırları, satır ızgarasından: [(hücre, üst, alt, satır_başı)].
+
+    KO'da satırlar sabit aralıklıdır; k. hücrenin satırı 'phase + (k-1)*pitch' pikselinde başlar (hücre 0: üst kenarda
+    kesilmiş satır). Her hücrenin bandında yazı varsa satır vardır; (üst, alt) o banttaki yazının sınırlarıdır.
+
+    4.12'ye kadar satırlar aradaki BOŞLUKLARA göre ayrılıyor, birbirine değen satırlar 'ortanca satır yüksekliğine'
+    bölünüyordu. Kutuda kısa satırlar çoğalınca ('40 SP Used', '33 SP Recovered': alt uzantı yok, ~10 px) ortanca
+    küçülüyor, iki satırlık ~32 px'lik blok ÜÇE bölünüyordu: satırlar yarım okunuyor (anlamsız isimler: 'UsingThrust',
+    'ctomattack'), satır aralığı tahmini bozuluyor (16 yerine 14 px) ve aynı satır kutuda kayarken yeniden sayılıyordu
+    (tek değerli drop 3 kez yazıldı). Boşluğa dayalı bölme ayrıca kareden kareye değişebiliyordu (kutunun arkasından
+    parlak bir şey geçince satırlar bitişik görünür). Izgara ise karenin içeriğinden bağımsızdır: aynı satır her
+    karede aynı piksellerden okunur."""
+    H = len(prof)
+    P = int(round(pitch))
+    out = []
+    for k in range(int((H - phase) / pitch) + 2):
+        top = int(round(phase + (k - 1) * pitch))
+        y0, y1 = max(0, top - 1), min(H, top - 1 + P)
+        if y1 - y0 < 3:
+            continue
+        ink = np.nonzero(prof[y0:y1] >= 2)[0]
+        if len(ink) and ink[-1] + 1 - ink[0] >= min_h:
+            out.append((k, y0 + int(ink[0]), y0 + int(ink[-1]) + 1, top))
+    return out
+
+
+def segment_rows(mask, min_h=6, gap=2):
+    """Satır aralığı bilinmeden kaba satır bölme (bölge bulma ve ilk kareler için). Mesaj kutusu okuyucusu satır
+    aralığını öğrendikten sonra satırları ızgaradan alır (grid_rows)."""
+    merged, _prof = segment_runs(mask, min_h, gap)
     if not merged:
         return []
     hs = sorted(b - a for a, b in merged)
@@ -780,8 +851,10 @@ class NameBook(object):
             return ("p", sc[0][1]), b1
         return None, b1
 
-    def resolve(self, raw, party_only=False, strict=False):
+    def resolve(self, raw, party_only=False, strict=False, create=True):
         """party_only: partideyken drop satırları sadece parti üyelerinden gelir; en yakın üye seçilir.
+        create=False: bilinen kimseye bağlanamayan ad için YENİ KİŞİ AÇILMAZ, None döner; yeni kişi açıp açmamaya
+        çağıran karar verir (bkz. Tracker._owner: bozuk okunan her ad ayrı bir kişi olmasın).
         strict: parti panelinde adı bilinmeyen bir üye var ('Üye 6'). Bu durumda bilinen bir üyeye yalnızca gerçekten
         benzeyen (>= 0,8) ad bağlanır; orta benzerlikteki düzgün bir ad büyük olasılıkla O yeni üyedir.
         (4.9: listede olmayan NaughtyHunter'ın dropları, adı benzediği için NaughtyThief'e yazılabiliyordu.)"""
@@ -805,7 +878,11 @@ class NameBook(object):
                 k = self._clipped(nm)
                 if k is not None:
                     return ("p", k)             # başı kesik okunmuş ad: yeni (sahte) kişi açma, yazımı da öğrenme
+                if not create:
+                    return None
                 return ("p", self.party.add(nm))
+        if party_only and not create:
+            return None
         so = self.other.scores(nm)
         if so and so[0][0] >= 0.8:
             return ("o", self.other.add(nm, so[0][1]))
@@ -927,6 +1004,10 @@ def parse_line(text, name_score=None):
     sm = GOT_SPACED.search(raw)
     if sm:
         name, item = raw[:sm.start()], raw[sm.end():]
+        toks = name.split()                     # satır başındaki tek karakterlik OCR artığı ('_', '|', "'") ad değildir
+        while len(toks) > 1 and len(_clean_name(toks[0]).strip("_")) <= 1:
+            toks.pop(0)
+        name = "".join(toks)
         if len(_clean_name(name)) >= 3 and len(_ds(item)) >= 3:
             return ("item", _clean_name(name), item.strip(" .,:;"))
     # boşluksuz/bozuk metin: her 'got' adayını dene, ad kısmı parti adına en çok benzeyeni seç

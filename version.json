@@ -1,12 +1,12 @@
 {
-  "version": "4.12",
-  "date": "2026-11-24 00:52",
+  "version": "4.13",
+  "date": "2026-11-25 10:26",
   "exe": "KO_Takip.exe",
-  "size": 126155992,
-  "sha256": "c2cf2f6d7e766716cae63c3184750558c7c0224231553a0bc4ee951b171af9b3",
-  "notes": "İkinci Telegram hesabıyla telefon araması (yalnızca zil): açmazsan yeniden arar, görünce zil susar; CallMeBot seçenek olarak kaldı",
+  "size": 126163246,
+  "sha256": "83e7ba9e21978e5a0ececee4bca61f760b0f9de408c8fc168b1b03a5230a7f00",
+  "notes": "Mesaj kutusu okuma düzeltmesi: aynı satır artık yeniden sayılmıyor, bozuk okunan adlar yeni kişi açmıyor, mavi olmayan satırlar eksiksiz okunuyor",
   "prices": {
     "file": "esyalar.varsayilan.json",
-    "sha256": "575949b06ff0df082d236289b92387dd8b8a7727d23a9fd32f9dfa44b861a65b"
+    "sha256": "01afb29ec72b09b3f6969e3ef9136f0e5620f049ea8e5565d6015f3ffcd92f07"
   }
 }

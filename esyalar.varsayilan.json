@@ -636,8 +636,9 @@
    "aliases": [],
    "junk": false,
    "name": "Potion of Sagacity",
-   "price": 0,
+   "price": 2000,
    "track": true,
+   "use": "mp",
    "valuable": false
   },
   {

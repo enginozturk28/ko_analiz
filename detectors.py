@@ -23,15 +23,16 @@ class LineReader(object):
     Hizalama bulunamazsa birkaç kare beklenir; yine olmazsa görünen satırlar 'okundu' sayılıp devam edilir
     (çift saymaktansa nadiren bir satır kaçırmak)."""
     MAX_WAIT = 3
-    HIST = 4                        # önceki kaç karenin mavi satırlarıyla karşılaştırılır
+    HIST = 4                        # önceki kaç karenin satırlarıyla karşılaştırılır
 
     def __init__(self, crop_right=38):
         self.crop_right = crop_right
         self.prev = None                # (imzalar, mavi, okundu, satır_var)
-        self.blue_hist = collections.deque(maxlen=self.HIST)   # [(satır_no, imza)] son karelerin mavi satırları
+        self.blue_hist = collections.deque(maxlen=self.HIST)   # son karelerin satırları [(satır_no, imza)]
         self.recorder = None            # teşhis: fn(kare, karar_sözlüğü)
         self.pitches = collections.deque(maxlen=60)
         self._ph = None                 # [sin, cos] toplamı (faz için)
+        self._phase = None              # ızgaranın sabitlenmiş konumu (bkz. _grid)
         self.rows_avg = None
         self._skip_run = 0              # art arda atlanan kare sayısı
         self.fails = 0
@@ -52,25 +53,45 @@ class LineReader(object):
                 return t
         return None
 
-    def _grid(self, rows):
-        """Satır aralığı ve fazı (kareler boyunca kararlı tahmin)."""
-        starts = [a for a, _b in rows]
-        diffs = [y - x for x, y in zip(starts, starts[1:]) if 8 <= y - x <= 60]
-        if diffs:
-            base = sorted(diffs)[len(diffs) // 2]
-            for d in diffs:
-                k = int(round(d / float(base)))
-                if k >= 1 and abs(d / float(k) - base) <= 2.5:
-                    self.pitches.append(d / float(k))
+    def _pitch(self, runs, prof):
+        """Satır aralığı (kareler boyunca kararlı tahmin; ilk kareler için None).
+
+        Blokların üst kenarları gerçek satır başlarıdır; bunlara en iyi oturan periyot aranır (tarak uydurma).
+        4.12'ye kadar aralık, ardışık satır başlarının farkından çıkarılıyordu: yanlış bölünmüş bloklar (bkz.
+        core.grid_rows) 11-13 px'lik farklar ürettiği için 16 px'lik kutuda aralık 14 px sanılıyor, satırlar ızgaraya
+        yanlış oturuyor ve eski satırlar 'yeni' diye yeniden sayılıyordu.
+        Kutu baştan sona bitişik satırlarla doluysa (blok sayısı az) aralık, yazı yoğunluğunun dikey periyodundan
+        bulunur."""
+        est = core.pitch_estimate(runs, prof)
+        if est is not None:
+            self.pitches.append(est)
         if len(self.pitches) < 5:
             return None
         p = float(np.median(self.pitches))
-        ang = np.array(starts, np.float64) * 2 * np.pi / p
-        sc = np.array([np.sin(ang).sum(), np.cos(ang).sum()])
-        self._ph = sc if self._ph is None else 0.8 * self._ph + sc
-        phase = (np.arctan2(self._ph[0], self._ph[1]) * p / (2 * np.pi)) % p
+        if abs(p - round(p)) <= 0.15:                         # oyun satırları tam piksel aralıkla çizer; küçük sapma ölçüm payıdır
+            p = float(round(p))
         self.stats["pitch"] = round(p, 2)
-        return p, phase
+        return p
+
+    def _grid(self, runs, p):
+        """Izgaranın konumu (satır başlarının satır aralığına göre yeri); bulunamazsa None.
+        Ölçüm kareler boyunca yumuşatılır ve SABİT tutulur: yalnızca 0,75 pikselden fazla kayarsa (kutu taşındı)
+        yenilenir. Böylece aynı satır her karede aynı piksellerden okunur; ölçümdeki küçük oynama satır imzalarını
+        bir piksel kaydırıp hizalamayı bozamaz."""
+        starts = [a for a, _b in runs if a > 0]               # üst kenarda kesilmiş bloğun başı gerçek satır başı değildir
+        if starts:
+            ang = np.array(starts, np.float64) * 2 * np.pi / p
+            sc = np.array([np.sin(ang).sum(), np.cos(ang).sum()])
+            self._ph = sc if self._ph is None else 0.8 * self._ph + sc
+        if self._ph is None:
+            return None
+        ph = float((np.arctan2(self._ph[0], self._ph[1]) * p / (2 * np.pi)) % p)
+        if self._phase is None or self._phase >= p or min(abs(ph - self._phase), p - abs(ph - self._phase)) > 0.75:
+            if self._phase is not None:                       # ızgara kaydı: satır hafızası eski konuma göreydi
+                self.prev = None
+                self.blue_hist.clear()
+            self._phase = ph
+        return self._phase
 
     @classmethod
     def _align(cls, ps, pb, ph, cs, cb, ch):
@@ -103,20 +124,26 @@ class LineReader(object):
                 best, bests = ov, r
         return best
 
-    def _seen_before(self, cur_blue):
-        """Şimdiki mavi satırlardan, son karelerde zaten görünmüş olanlar (satır_no kümesi).
-        Bir satır kutuda sadece yukarı kayar: önceki karedeki konumu >= şimdiki konum. Aynı yazılı
-        satırlar bire bir eşlenir; böylece aynı metinli YENİ bir satır (en altta) eskisiyle karışmaz."""
+    def _seen_before(self, cur, cand):
+        """Aday (henüz 'okundu' işareti olmayan) satırlardan, son karelerde zaten görünmüş olanlar (satır_no kümesi).
+        cur: bu karenin bütün satırları [(satır_no, imza)]; cand: aday satır no'ları.
+        Bir satır kutuda sadece yukarı kayar: önceki karedeki konumu >= şimdiki konum. Aynı yazılı satırlar bire bir
+        eşlenir; böylece aynı metinli YENİ bir satır (en altta) eskisiyle karışmaz. Bire bir eşleme için adaylarla aynı
+        yazıyı taşıyan (okunmuş) satırlar da eşleştirmeye girer."""
+        if not cand or not self.blue_hist:
+            return set()
+        sig = dict(cur)
+        rel = [(i, sg) for i, sg in cur if any(i == c or _strict(sg, sig[c]) <= 8.0 for c in cand)]
         seen = set()
         for old in self.blue_hist:
             used = set()
-            for i, sig in sorted(cur_blue):
-                for j, osig in sorted(old):
-                    if j >= i and j not in used and _strict(sig, osig) <= 8.0:
+            for i, sg in rel:
+                for j, osig in old:
+                    if j >= i and j not in used and _strict(sg, osig) <= 8.0:
                         used.add(j)
                         seen.add(i)
                         break
-        return seen
+        return seen & set(cand)
 
     def read(self, frame, want):
         """want(mavi_mi) -> bool : o satır okunsun mu. Dönüş: [(mavi_mi, metin)]"""
@@ -124,7 +151,13 @@ class LineReader(object):
             frame = frame[:, :max(40, frame.shape[1] - self.crop_right)]
         H = frame.shape[0]
         mask = core.text_mask(frame)
-        rows = core.segment_rows(mask)
+        runs, prof = core.segment_runs(mask)
+        p = self._pitch(runs, prof)
+        phase = self._grid(runs, p) if p else None
+        if phase is None:                                     # ilk kareler: satır aralığı / ızgara henüz ölçülmedi
+            self.stats["rows"] = len(runs)
+            return []
+        rows = core.grid_rows(prof, p, phase)                 # [(hücre, üst, alt, satır_başı)]
         self.stats["rows"] = len(rows)
         # kutu bir anlığına örtülmüş (ipucu penceresi vb.): bu kareyi atla, hafızayı bozma
         if self.rows_avg and len(rows) < 0.6 * self.rows_avg:
@@ -140,24 +173,27 @@ class LineReader(object):
         self._skip_run = 0
         if rows:
             self.rows_avg = len(rows) if self.rows_avg is None else 0.9 * self.rows_avg + 0.1 * len(rows)
-        g = self._grid(rows)
-        if g is None:
-            return []
-        p, phase = g
         N = int((H - phase) / p) + 2
+        S = max(6, int(round(0.75 * p)))                      # imza penceresi: satır başından itibaren harf gövdesi
         empty = np.zeros((12, 128), np.float32)
-        sigs, blue, has, span = [empty] * N, [False] * N, [False] * N, [None] * N
-        for a, b in rows:
-            k = int(round((a - phase) / p)) + 1
-            if 0 <= k < N and not has[k]:
-                sigs[k] = core.row_sig(mask[a:b])
-                blue[k] = bool(core.row_is_blue(frame[a:b], mask[a:b]))
-                has[k], span[k] = True, (a, b)
+        sigs, blue, has, span, tops = [empty] * N, [False] * N, [False] * N, [None] * N, [0] * N
+        for k, a, b, top in rows:
+            if not 0 <= k < N:
+                continue
+            tops[k] = top
+            # İmza, yazının kendi sınırlarından değil ızgaradaki SABİT pencereden alınır: komşu satırın uzantısı ya da
+            # arkadan geçen parlaklık yazının sınırlarını oynatsa da aynı satırın imzası değişmez.
+            w0, w1 = max(0, top), min(H, max(0, top) + S)
+            if w1 - w0 < 3:
+                w0, w1 = a, b
+            sigs[k] = core.row_sig(mask[w0:w1])
+            blue[k] = bool(core.row_is_blue(frame[a:b], mask[a:b]))
+            has[k], span[k] = True, (a, b)
         self.stats["blue"] = sum(blue)
-        cur_blue0 = [(i, sigs[i]) for i in range(N) if has[i] and blue[i]]
+        cur = [(i, sigs[i]) for i in range(N) if has[i]]
         if self.prev is None or len(self.prev[0]) != N:
             self.prev = (sigs, blue, list(has), has)          # ilk kare: görünenler okunmuş sayılır
-            self.blue_hist.appendleft(cur_blue0)
+            self.blue_hist.appendleft(cur)
             return []
         psigs, pblue, pdone, phas = self.prev
         idx = self._align(psigs, pblue, phas, sigs, blue, has)
@@ -168,35 +204,41 @@ class LineReader(object):
             if self.fails <= self.MAX_WAIT:
                 return []                                     # eski hafızayla sonraki kareyi dene
             self.prev = (sigs, blue, list(has), has)          # vazgeç: görünenleri okunmuş say
-            self.blue_hist.appendleft(cur_blue0)
+            self.blue_hist.appendleft(cur)
             self.fails = 0
             return []
         self.fails = 0
         sft = N - idx
-        done = [pdone[i + sft] if i < idx and i + sft < N else False for i in range(N)]
-        cur_blue = cur_blue0
-        seen = self._seen_before(cur_blue)
+        # 'Okundu' işareti kutu kaydıkça satırla birlikte taşınır; işareti olmayan satır YENİDİR (mavi olsun olmasın).
+        # 4.12'ye kadar mavi olmayan satırlar 'kaymadan sonra en altta kalan hücreler' diye seçiliyordu; ızgaranın son
+        # hücresi boş kalan kutularda (kutu yüksekliği satır aralığının tam katı değilse) yeni gelen satırların çoğu
+        # hiç okunmuyordu ('Using Magic Hammer', iksir ve Genie satırları eksik sayılıyordu).
+        done = [pdone[i + sft] if i + sft < N else False for i in range(N)]
+        cand = [i for i in range(N) if has[i] and not done[i]]
+        seen = self._seen_before(cur, cand)
         out, todo = [], []
         dec = {"idx": idx, "N": N, "new_blue": [], "veto": []}
-        for i in range(N):
-            if not has[i]:
+        for i in cand:
+            if not want(blue[i]):
+                done[i] = True                                # istenmeyen satır: sonradan 'yeni' sanılmasın
+                continue
+            a, b = span[i]
+            if tops[i] < 0:                                   # üst kenarda kesik: kayıp giden ESKİ satırdır, yarım okunmaz
+                done[i] = True
+                continue
+            if b >= H and b - a < 0.6 * p:                    # alt kenarda yarım görünen yeni satır: tam görününce okunur
+                continue
+            if i in seen:                                     # hizalama yanılsa bile: bu satır zaten görülmüştü
+                done[i] = True
+                self.stats["veto"] += 1
+                dec["veto"].append(i)
                 continue
             if blue[i]:
-                if done[i] or not want(True):
-                    continue
-                if i in seen:                                 # hizalama yanılsa bile: bu satır zaten görülmüştü
-                    done[i] = True
-                    self.stats["veto"] += 1
-                    dec["veto"].append(i)
-                    continue
                 if i < idx:
-                    self.stats["late"] += 1                   # önceki karede soluk kalmış satır
+                    self.stats["late"] += 1                   # önceki karede soluk kalmış / yarım görünmüş satır
                 dec["new_blue"].append(i)
-            elif i < idx or not want(False):
-                continue
             text = None if blue[i] else self._cached(sigs[i])
             if text is None:
-                a, b = span[i]
                 todo.append((len(out), i, core.prep_for_ocr(frame[max(0, a - 2):b + 2], 4)))
             else:
                 self.stats["cached"] += 1
@@ -213,7 +255,7 @@ class LineReader(object):
         if out:
             self.stats["last"] = out[-1][1][:40]
         self.prev = (sigs, blue, done, has)
-        self.blue_hist.appendleft(cur_blue)
+        self.blue_hist.appendleft(cur)
         if self.recorder:
             dec["out"] = [t for b, t in out if b]
             self.recorder(frame, dec)

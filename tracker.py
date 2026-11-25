@@ -12,6 +12,8 @@ import detectors
 from itemdb import ItemDB
 
 MAIN = ("m", "")       # kendi karakterin (adı henüz bilinmiyorsa)
+UNREAD = ("o", "?")    # drop satırındaki adı kimseye bağlanamayan droplar: tek satırda toplanır (bkz. Tracker._owner)
+UNREAD_NAME = "Okunamayan ad"
 SHOT_DIR = os.path.join(core.APP_DIR, "Raporlar", "Goruntuler")
 SHOT_SLUG = {"oyun": "oyun", "donma": "donma", "dead": "olum", "dc": "baglanti", "parti": "parti", "genie": "genie", "envanter": "envanter",
              "can": "can", "degerli": "degerli"}
@@ -76,6 +78,12 @@ class Tracker(object):
             self.coin_lines = 0
             self.coin_bad = 0
             self.items = collections.defaultdict(collections.Counter)  # ad anahtarı -> {eşya anahtarı: adet}
+            # henüz kişi sayılmayan yeni adlar (aday): yazım kümeleri, bekleyen dropları ve o dropların zamanları
+            self._cand = core.Clusters(core._nk)
+            self._cand_items = collections.defaultdict(collections.Counter)
+            self._cand_ts = collections.defaultdict(list)
+            self.names.other.spell.setdefault(UNREAD[1], collections.Counter())
+            self.names.other.fixed[UNREAD[1]] = UNREAD_NAME
             self.pending = collections.deque()
             self.recent_got = collections.deque(maxlen=20)
             self.events = []             # [saat, tür, metin, seviye, görüntü_yolu]
@@ -184,11 +192,16 @@ class Tracker(object):
         with self.lock:
             src = self.names.find(src_disp)
             dst = self.main_key if dst_disp == self.main_display() and self.main_key else self.names.find(dst_disp)
-            if src is None or dst is None or src == dst:
+            if src is None or dst is None or src == dst or dst == UNREAD:
                 return False
             if src in self.items:
                 self.items[dst].update(self.items.pop(src))
-            self.names.merge(src, dst)
+            if src == UNREAD:                   # 'Okunamayan ad' bir yazım değildir: öğrenilmez; bekleyen adaylar da kapanır
+                self._cand = core.Clusters(core._nk)
+                self._cand_items.clear()
+                self._cand_ts.clear()
+            else:
+                self.names.merge(src, dst)
             # maxlen korunur (önceden 5000'e düşüyor, uzun oturumda eski droplar saatlik grafikten siliniyordu)
             self.drop_log = collections.deque(((t, dst_disp if w == src_disp else w, l) for t, w, l in self.drop_log),
                                               maxlen=self.drop_log.maxlen)
@@ -332,8 +345,9 @@ class Tracker(object):
         who = self.main_display() if is_me else self.names.display(nk)
         label = self.itemsb.display(ik)
         if ik[0] == "v" and self.itemdb.junk(label):
-            return                                  # değersiz: listede ve olaylarda görünmez
-        self.drop_log.append((time.time(), who, label))
+            return None                             # değersiz: listede ve olaylarda görünmez
+        t = time.time()
+        self.drop_log.append((t, who, label))
         self.emit("drop", "%s: %s" % (who, label), "info")
         if is_me and self.state["inv"] and self._inv_src == "msg" and time.time() - self._inv_t > 20:
             self.state["inv"] = False
@@ -342,6 +356,61 @@ class Tracker(object):
         if ik[0] == "v" and self.itemdb.valuable(label) and self.on("valuable_enabled") \
                 and (self.cfg.get("valuable_scope") != "me" or is_me):
             self.log("degerli", "DEĞERLİ DROP: %s → %s" % (who, label), "valuable")
+        return t
+
+    NEW_NAME_MIN = 2                 # listede olmayan bir ad kaç kez görülünce yeni kişi sayılır
+
+    def _owner(self, raw):
+        """'<ad> got <eşya>' satırındaki adın sahibi: (kişi anahtarı, aday anahtarı | None). Kilit altında çağrılır.
+
+        Partide drop satırları yalnızca parti üyelerinden gelir. Ad bilinen bir üyeye bağlanamıyorsa:
+          * Parti panelindeki herkes tanınıyorsa (adı bilinmeyen üye yok) bu ad yeni biri OLAMAZ, bozuk okunmuştur:
+            belirgin biçimde en yakın üyeye yazılır; o da yoksa 'Okunamayan ad' satırında toplanır.
+          * Panelde adı bilinmeyen üye varsa (ya da panel okunamıyorsa) ad ADAYDIR: drop 'Okunamayan ad'da bekler,
+            aynı ad ikinci kez görülünce (ya da paneldeki bilinmeyen üyenin adına benziyorsa hemen) kişi açılır ve
+            bekleyen dropları ona taşınır.
+        4.12'ye kadar bağlanamayan her ad anında yeni kişi oluyordu: okuma bozulduğu bir oturumda 4 kişilik parti
+        41 'kişi' görünmüştü."""
+        if not self.party_known():
+            return self.names.resolve(raw), None
+        strict = any(not m.get("known") for m in self.party_hp)
+        nk = self.names.resolve(raw, party_only=True, strict=strict, create=False)
+        if nk is not None:
+            return nk, None
+        nm = core._clean_name(raw)
+        if len(nm) < 3:
+            return None, None
+        if self.party_hp and not strict and len(self.party_hp) >= max(2, self.party_now or 0):
+            sc = self.names.party.scores(nm)
+            # eşikler gerçek bir oturumdaki bozuk okumalardan: 'achh' (shh) 0,57 bağlanır; 'UsingThrust' 0,52 bağlanmaz
+            if sc and sc[0][0] >= 0.55 and sc[0][0] - (sc[1][0] if len(sc) > 1 else 0.0) >= 0.12:
+                return ("p", sc[0][1]), None
+            return UNREAD, None
+        sc = self._cand.scores(nm)
+        key = self._cand.add(nm, sc[0][1] if sc and sc[0][0] >= 0.8 else None)
+        in_panel = any(not m.get("known") and core._ratio(core._nk(m["name"]), core._nk(nm)) >= 0.8 for m in self.party_hp)
+        if not in_panel and sum(self._cand.spell[key].values()) < self.NEW_NAME_MIN:
+            return UNREAD, key
+        disp = self._cand.display(key)
+        pk = ("p", self.names.party.add(disp))
+        for sp, c in self._cand.spell.pop(key).items():
+            if sp != disp:
+                self.names.party.spell[pk[1]][sp] += c
+        held = self._cand_items.pop(key, None)
+        ts = set(self._cand_ts.pop(key, ()))
+        if held:
+            for ik, c in held.items():
+                c = min(c, self.items[UNREAD].get(ik, 0))
+                if c > 0:
+                    self.items[UNREAD][ik] -= c
+                    self.items[pk][ik] += c
+            self.items[UNREAD] = +self.items[UNREAD]
+            if not self.items[UNREAD]:
+                del self.items[UNREAD]
+            self.drop_log = collections.deque(((t, disp if (w == UNREAD_NAME and t in ts) else w, l) for t, w, l in self.drop_log),
+                                              maxlen=self.drop_log.maxlen)
+        self._dirty()
+        return pk, None
 
     def handle_line(self, text):
         with self.lock:
@@ -373,12 +442,17 @@ class Tracker(object):
                             return
                     self.pending.append((now, ik))
             elif kind == "item":
-                nk = self.names.resolve(p[1], party_only=self.party_known(),
-                                        strict=any(not m.get("known") for m in self.party_hp))
                 ik = self.itemsb.resolve(p[2])
-                if nk is None or ik is None:
+                if ik is None:
                     return
-                self._add_item(nk, ik)
+                nk, cand = self._owner(p[1])
+                if nk is None:
+                    return
+                t = self._add_item(nk, ik)
+                if cand is not None:                    # aday ad: kişi açılırsa bu drop ona taşınacak
+                    self._cand_items[cand][ik] += 1
+                    if t is not None:
+                        self._cand_ts[cand].append(t)
                 for i, (_t, pk) in enumerate(self.pending):     # aynı eşyanın 'Picked up' satırı
                     if pk == ik:
                         del self.pending[i]
@@ -962,7 +1036,7 @@ class Tracker(object):
             # diğer üyelerin tahmini coin'i; adı bilinmeyen pay listede görünen diğer kişilere eşit bölünür
             coin_est = collections.Counter({k: v for k, v in self.coin_est.items() if k and k != main})
             pool = self.coin_est.get("", 0)
-            others = [n for n in items if n != main] or list(coin_est)
+            others = [n for n in items if n not in (main, UNREAD_NAME)] or list(coin_est)
             if pool and others:
                 for n in others:
                     coin_est[n] += pool // len(others)
@@ -1118,7 +1192,10 @@ def diagnose(frame, regions, cfg=None):
         elif k in ("log", "chat"):
             fr = crop[:, :max(40, crop.shape[1] - 38)] if k == "log" else crop
             mask = core.text_mask(fr)
-            rows = core.segment_rows(mask)
+            runs, prof = core.segment_runs(mask)
+            pitch = core.pitch_estimate(runs, prof)             # takipteki okuyucuyla aynı satırlar (ızgaradan)
+            ph = core.line_phase(runs, pitch) if pitch else None
+            rows = [(a, b) for _k, a, b, _t in core.grid_rows(prof, pitch, ph)] if ph is not None else core.segment_rows(mask)
             if k == "log":
                 sel = [(a, b) for a, b in rows if core.row_is_blue(fr[a:b], mask[a:b])]
                 lines.append("%d satır, %d mavi (drop/coin) satır" % (len(rows), len(sel)))

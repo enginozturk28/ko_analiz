@@ -1,5 +1,31 @@
-KO TAKIP v4.12 - kullanim
+KO TAKIP v4.13 - kullanim
 =========================
+
+4.13 DUZELTME (YANLIS ISIMLER VE CIFT SAYIM)
+- MESAJ KUTUSU YANLIS OKUNUYORDU: kutuda kisa satirlar cogalinca ('40 SP Used', '33 SP Recovered', 'Stop Attack' ...)
+  birbirine degen iki satir uce bolunuyor, satir araligi 16 px yerine 14 px saniliyordu. Sonuc:
+    * ayni satir kutuda kayarken yeniden sayiliyordu (tek dusen degerli drop 2-3 kez yazildi, coin fazla sayildi),
+    * satirlar yarim okundugu icin anlamsiz isimler olusuyordu ('UsingThrust', 'ctomattack', 'Beginnin' ...):
+      4 kisilik parti drop listesinde 41 kisi gorunuyordu,
+    * bazi coin satirlari hic okunamiyordu.
+  Artik satir araligi dogrudan olculur ve satirlar sabit bir izgaradan okunur (aradaki bosluklara bakilmaz). Ayni
+  satir her karede ayni piksellerden okundugu icin kutunun arkasindan parlak bir sey gecmesi de sayimi bozmaz.
+  Ayni oturumdan alinan karelerle sinandi: eski surum 852 coin'lik satiri 3, 656'lik satiri 4 kez saymis, 922'lik
+  satiri kacirmisti; yeni surum her satiri tam bir kez okuyor.
+- MAVI OLMAYAN SATIRLAR EKSIK OKUNUYORDU: 'Using Magic Hammer', iksir ve Genie satirlari gibi mavi olmayan yeni
+  satirlarin bir kismi (kutu yuksekligi satir araliginin tam kati degilse cogu) hic okunmuyordu; masraf sayaclari
+  (Magic Hammer, iksir) eksik sayiyordu. Artik her satir, rengi ne olursa olsun, tam bir kez okunur.
+- BOZUK OKUNAN AD ARTIK YENI KISI ACMIYOR: partide drop satirindaki ad bilinen bir uyeye baglanamiyorsa
+    * parti panelindeki herkes taniniyorsa: belirgin bicimde benzedigi uyeye yazilir, benzemiyorsa 'Okunamayan ad'
+      satirinda toplanir (yeni kisi acilmaz),
+    * panelde adi bilinmeyen uye varsa: drop 'Okunamayan ad'da bekler; ayni ad ikinci kez gorulunce (ya da paneldeki
+      ada benziyorsa hemen) kisi acilir ve bekleyen droplari ona tasinir.
+  'Okunamayan ad' satiri Droplar'daki 'Bu kisi aslinda ...' ile bir uyeye birlestirilebilir; parti toplamina dahildir.
+- Ust kenarda yarim gorunen (kutudan cikmakta olan) satirlar okunmaz; alt kenarda yarim gorunen yeni satir tam
+  gorununce okunur. Kurulum'daki 'Test Et' de satirlari takipteki gibi boler.
+- NOT: 4.12 ve oncesinde, mesaj kutusunda cok sayida kisa satir akan oturumlarin rakamlari (ozellikle degerli drop
+  adedi ve coin) oldugundan fazla cikmis olabilir. Envanterdeki altin okunuyorsa 'altin net' gercek kazanci gosterir.
+
 
 4.12 YENILIKLER (IKINCI TELEGRAM HESABIYLA ARAMA)
 - TELEFONU KENDI IKINCI TELEGRAM HESABIN CALDIRIR: CallMeBot'un ortak hatti yogunken aramayi atliyordu. Artik kritik
