@@ -1,12 +1,12 @@
 {
-  "version": "4.15",
-  "date": "2026-11-28 11:34",
+  "version": "4.16",
+  "date": "2026-11-29 01:36",
   "exe": "KO_Takip.exe",
-  "size": 126173397,
-  "sha256": "517469656d51626675545355f7498896158684eac7df81180dd77e1908f8d059",
-  "notes": "Oyunun arayüz ölçeği (UI scale) desteği: envanter, altın ve mesaj kutusu bölgeleri ölçeğe göre bulunur, ölçek değişince kendiliğinden yenilenir; mesaj kutusu okuması kararlı hale getirildi",
+  "size": 126183267,
+  "sha256": "1158f13cb217ec2ea7df87e5d61f638f3c8b2ba38bc5f2a7b4172e278aef9a4e",
+  "notes": "Kilitlenme düzeltmesi (uyarı ya da değerli drop anında ve takip yeniden başlatılırken uygulama donabiliyordu); değerli eşya fiyatları Pazar Fiyat API'sinden gelir (kendi API anahtarınla; EnUcuzGB kaldırıldı, GB fiyatı elle girilir); + seviyesi: droplar varsayılan seviyede sayılır (silah +1, takı +0), farklı düşen drop işaretlenir, eşyaya seviye fiyatları girilir; rapor uygulamanın içinde açılır",
   "prices": {
     "file": "esyalar.varsayilan.json",
-    "sha256": "115186d54ea484f8c60546729da0b2559e8be7a7c2b01b8ee7e6505183e37c06"
+    "sha256": "e6a6a7412199d7aaf4e33b1e206a1534792e8517609c7aa852754bd0f59e7004"
   }
 }

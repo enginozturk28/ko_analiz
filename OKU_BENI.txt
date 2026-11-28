@@ -1,5 +1,89 @@
-KO TAKIP v4.15 - kullanim
+KO TAKIP v4.16 - kullanim
 =========================
+
+4.16 DUZELTME (UYGULAMA KILITLENIYORDU)
+- BELIRTI: sekmeler arasinda gecince 'Yukleniyor' yazip kaliyor, sayilar ilerlemiyor, tepsideki 'Cikis' calismiyor.
+  Okuma arka planda suruyor (durum.json guncelleniyor) ama arayuz, otomatik kayit ve rapor duruyor; uygulama ancak
+  Gorev Yoneticisi'nden kapatilabiliyor ve o oturum Gecmis'e yazilmiyor.
+- NEDEN: uyari ya da degerli drop aninda uygulama, gorev cubugunda yanip sondurecegi pencereyi bulmak icin acik
+  pencerelerin basliklarini okuyordu. Windows'un baslik okuma cagrisi, pencere uygulamanin KENDI penceresiyse (mini
+  pencere, tepsi simgesi) o pencereye mesaj gonderip yanit bekler. O pencere de tam o sirada motorun kilidini
+  bekliyorsa (mini pencere satirlarini yeniliyor ya da tepsiden bir sey tiklanmis) ikisi birbirini sonsuza kadar
+  bekliyordu. Mini pencere acikken her uyarida / degerli dropta kucuk bir olasilikla olabiliyordu.
+- AYNI HATA 'TAKIBI BASLAT'TA DA VARDI: oyun penceresi aranirken de ayni basliklar okunuyor. Kayitlara gore 25 ve
+  26 Kasim'da uygulama, takip durdurulup (rapora bakildiktan sonra) yeniden baslatilirken 'oyundan kare aliniyor'
+  adiminda donmus. 'Rapora baktiktan sonra bozuluyor' izlenimi buradan: neden rapor / Edge penceresi degil, ardindan
+  gelen 'Takibi baslat'ti.
+- COZUM: basliklar artik pencereye mesaj gondermeden okunur; tepsi menusundeki islemler ayri bir is parcaciginda
+  calisir; mini pencere motoru beklemez (motor mesgulse son satirlari gosterir, bir sonraki turda yeniler).
+- BEKCI: motor 45 sn'den uzun ilerlemezse arayuz_teshis.txt'ye 'MOTOR TAKILDI' yazilir ve butun is parcaciklarinin
+  o an nerede bekledigi cokme_kaydi.txt'ye dokulur. Yeniden boyle bir sey olursa neden o dosyadan gorulur.
+
+4.16 DUZELTME (RAPOR ACINCA UYGULAMA 'EDGE' GIBI GORUNUYORDU)
+- Uygulamanin penceresi, Edge'in adres cubugu olmayan 'uygulama kipi' penceresidir. Gecmis -> 'Rapor' ve 'Ayrintili
+  rapor' raporu YENI PENCEREDE aciyordu; Edge bunu sekmeli, adres cubuklu normal bir tarayici penceresi olarak
+  actigi icin uygulama gorev cubugunda Edge gibi gorunuyor, o pencere uygulama kapaninca da acik kalip calismayan
+  bir sayfa gosteriyordu. Zararsizdi ama kafa karistiriyordu.
+- Rapor artik uygulamanin ICINDE acilir (ustte 'Raporun basi', 'Klasoru ac', 'Kapat'; Esc kapatir). Yeni pencere
+  acilmaz. Rapordaki olay goruntuleri de artik uygulamanin icinde gorunur (onceden bu yoldan acilinca cikmiyordu).
+  Eskiden kalma bir 'KO Takip Raporu' Edge penceresi aciksa bir kez elle kapat.
+
+4.16 YENILIK - + SEVIYESI (DROPU ISARETLEME VE SEVIYE FIYATLARI)
+- Oyunun mesajinda dusen esyanin + seviyesi yazmaz ('X got Raptor'). Bu yuzden her drop, esyanin VARSAYILAN
+  SEVIYESINDE sayilir ve Esyalar'daki 'Birim fiyat' o seviyenin fiyatidir:
+    * silah / zirh gibi esyalarda varsayilan +1,
+    * TAKILARDA varsayilan +0 (Kekuri Ring gibi; pazarda +0'in adinda ek yoktur: 'Kekuri Ring' = +0,
+      'Kekuri Ring (+1)' = yukseltilmis).
+  Degerli esyada varsayilan seviye pazardan kendiliginden ogrenilir: duz adli ilani olan esya +0'dir. Normal
+  esyada (ya da ogrenilen yanlissa) Esyalar -> esyayi ac -> '+ seviyesi' -> 'Dropta varsayilan seviye: +0 / +1'.
+- DROPU ISARETLEME: esya varsayilandan farkli bir + ile dustuyse o dropu kendin isaretlersin:
+    Canli -> Son droplar -> satira tikla -> 'Bu dropun + seviyesi' (+0 ... +10).
+  Isaretlenen drop 'Raptor (+7)' adiyla ayri bir satirda sayilir (Drop'lar, rapor, Gecmis, Telegram). Geri almak
+  icin ayni yerden varsayilan seviyeyi sec. Ayni satirda birden cok drop toplandiysa en sonuncusu isaretlenir.
+- SEVIYE FIYATLARI: Esyalar -> esyayi ac -> '+ seviyesi' altindaki alanlar (varsayilan disindaki seviyeler). NPC'ye
+  satilan normal esyalarin +2 / +3 / +4 fiyatlarini buraya girersin. Bos birakilan seviye varsayilan fiyatla
+  sayilir. Girilen fiyatlar Esyalar listesinde fiyatin altinda gorunur ('+2 90K - +3 120K').
+- DEGERLI ESYADA: bir dropu +7 diye isaretlersen 'Raptor (+7)' fiyati pazardan kendiliginden sorulur ve sonraki
+  'Simdi guncelle'lerde varsayilan seviyeyle birlikte yenilenir. Fiyat gelene kadar (ya da pazarda o seviye yoksa)
+  varsayilan seviyenin fiyati sayilir. Esyalar listesinde piyasa satiri fiyatin hangi seviyeden geldigini yazar
+  ('piyasa 01:22 - +0 - 16 ilan, 7 satici').
+- Seviye fiyatlari, guncellemeyle dagitilan fiyat listesine de girer (arkadaslarinin listesine de gelir).
+
+4.16 YENILIK - PIYASA FIYATLARI PAZAR FIYAT API'SINDEN (EnUcuzGB KALDIRILDI)
+- 'Degerli' isaretli esyalarin fiyati artik Pazar Fiyat API'sinden gelir (test.theai.com.tr). EnUcuzGB pazar
+  aramasi ve EnUcuzGB GB fiyati API'si kaldirildi; eski anahtar ve ayarlar ko_takip.json'dan kendiliginden silinir.
+- KURULUM: Ayarlar -> Fiyatlar -> 'Piyasa fiyatlari' -> 'API anahtari' alanina anahtarini yapistir, 'Ayarlari
+  kaydet', sonra 'Simdi guncelle' (Esyalar sayfasinda da ayni dugme var). Anahtar yalnizca bu bilgisayardaki
+  ko_takip.json dosyasinda durur; depoya, rapora ya da kayit dosyalarina yazilmaz ve guncellemeyle dagitilmaz:
+  uygulamayi kullanan herkes kendi anahtarini girer. Anahtar yoksa 'API anahtari girilmemis' yazar, istek atilmaz.
+- SUNUCU: CARNAC (butun kanallar) ya da CARNAC3 / CARNAC4 / CARNAC5.
+- SIRA (bu kaynagin onemli davranisi): servisin sorgu siniri yok; fiyatlari kendi kaydindan verir ve saatte bir
+  tazeler. Tazelenmesi gereken bir esya sorulunca istek serviste SIRAYA girer (servis asil kaynaga dakikada en cok
+  5 istek gonderebilir). Uygulama baglantiyi acik tutup beklemez: servis 'su kadar saniye sonra yeniden sor' der,
+  uygulama o kadar bekleyip yalnizca siradaki esyalari yeniden sorar. Ilerleme satirda gorunur:
+      'Piyasa: 12/27 hazir - 15 esya serviste sirada (~40 sn sonra yeniden sorulacak)'
+  Cok esya ilk kez soruluyorsa birkac dakika surebilir; bu sirada uygulama ve takip normal calisir.
+    * Servis bir esyayi tazeleyemezse elindeki ESKI fiyati verir: fiyat yine yazilir, Esyalar'da 'eski fiyat
+      (tarih): servis tazeleyemedi' diye isaretlenir.
+    * 15 dakika icinde hic yanit gelmeyen esya 'sirada kalan' diye yazilir ve fiyatina dokunulmaz; daha sonra
+      yeniden 'Simdi guncelle'.
+    * Anahtar gecersizse ilk yanitta durulur, kalan esyalar sorulmaz.
+- PAZARDA ADLAR + SEVIYESIYLE YAZILIR ('Raptor (+1)', 'Raptor (+7)'); +0'in adinda ek yoktur ('Kekuri Ring') ve hic
+  seviyesi olmayan esyalar da duz adla yazilir ('Blessed Upgrade Scroll'). Oyunun mesajinda seviye yazmadigi icin
+  listendeki 'Raptor' pazarda 'Raptor (+1)' ilanlariyla, 'Kekuri Ring' duz adli (+0) ilanlarla eslenir; hic + ekli
+  ilani olmayan esya duz adiyla eslenir (uygulama bunlari kendisi anlar; bkz. yukarida '+ SEVIYESI').
+  Her esya icin tek istek atilir; servis esyanin butun seviyelerini tek yanitta verir. 'Raptor: +1 ilani yok
+  (pazarda: +5, +7)' yaziyorsa o an +1 satan yok demektir; fiyata dokunulmaz.
+- FIYAT SECIMI: adi ve seviyesi birebir ayni olan satis ilanlari, her saticinin en ucuz ilani, en ucuz 5 saticinin
+  ortancasi. 'Bu adla satis ilani yok' yaziyorsa esyanin adini pazardaki adla ayni yap.
+- KENDILIGINDEN GUNCELLEME: Ayarlar -> Fiyatlar -> 'Takip surerken kendiliginden de guncelle' (varsayilan kapali;
+  aralik en az 15 dk, onerilen 60 dk: servis fiyatlari zaten saatte bir tazeler).
+- GB FIYATI ARTIK YALNIZCA ELLE: bu servis GB'nin TL fiyatini vermez (pazar ilanlari coin iledir). Coin tutarlarinin
+  TL karsiligi icin '1 GB kac TL' degerini Canli -> TL karosu ya da Ayarlar -> Fiyatlar -> 'GB fiyati'ndan gir.
+  Onceden elle girdigin fiyat korunur. Bos birakirsan TL karsiliklari gosterilmez. Canli'daki sunucu secme penceresi
+  ve 'Simdi cek' dugmesi kalkti.
+- Asagidaki eski surum notlarinda gecen EnUcuzGB / 'GB fiyati API' / 'sunucu secimi' anlatimlari artik gecerli degil.
+
 
 4.15 DUZELTME (OYUNUN ARAYUZ OLCEGI / UI SCALE)
 - OYUN AYARLARINDAKI ARAYUZ OLCEGI DEGISINCE BOLGELER KAYIYORDU: otomatik bulmadaki butun olculer olcek 1.0'a gore

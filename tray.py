@@ -1,5 +1,7 @@
 # -*- coding: utf-8 -*-
 """Sistem tepsisi simgesi (pystray). pystray yoksa ya da çalışmazsa sessizce devre dışı kalır."""
+import threading
+
 from PIL import Image, ImageDraw, ImageFont
 
 try:
@@ -29,9 +31,17 @@ def make_icon_image(size=64):
     return img
 
 
+def _bg(fn):
+    """Menü işini ayrı iş parçacığında çalıştırır. Tepsi simgesinin iş parçacığı Windows mesajlarını işler; bir menü işi
+    orada beklerse (ör. motorun kilidini) simge ve ona mesaj gönderen herkes takılır. (4.15'e kadar işler doğrudan o
+    iş parçacığında çalışıyordu: 'Çıkış' motoru beklerken uygulama kapanamıyordu.)"""
+    if fn:
+        threading.Thread(target=fn, name="tepsi-isi", daemon=True).start()
+
+
 class Tray(object):
-    """Menü: Göster, Başlat, Durdur ve Rapor, Çıkış. Geri çağrılar tepsi iş parçacığından gelir;
-    arayüzde çalıştırmak çağıranın işi (kuyruk üzerinden)."""
+    """Menü: Göster, Başlat, Durdur ve Rapor, Çıkış. Menü işleri ayrı iş parçacığında çalışır (bkz. _bg); durum
+    soruları (çalışıyor mu, duraklatıldı mı) tepsi iş parçacığında çağrılır ve BEKLEMEMELİDİR."""
 
     def __init__(self, on_show, on_start, on_stop, on_quit, is_running, on_pause=None, is_paused=lambda: False,
                  on_small=None, on_mini=None, mini_on=lambda: False):
@@ -40,17 +50,17 @@ class Tray(object):
             return
         try:
             menu = pystray.Menu(
-                pystray.MenuItem("Göster", lambda icon, item: on_show(), default=True),
-                pystray.MenuItem("Küçük pencere", lambda icon, item: on_small and on_small(), visible=on_small is not None),
-                pystray.MenuItem("Mini pencere (oyun üstü)", lambda icon, item: on_mini and on_mini(),
+                pystray.MenuItem("Göster", lambda icon, item: _bg(on_show), default=True),
+                pystray.MenuItem("Küçük pencere", lambda icon, item: _bg(on_small), visible=on_small is not None),
+                pystray.MenuItem("Mini pencere (oyun üstü)", lambda icon, item: _bg(on_mini),
                                  checked=lambda item: bool(mini_on()), visible=on_mini is not None),
                 pystray.Menu.SEPARATOR,
-                pystray.MenuItem("Başlat", lambda icon, item: on_start(), enabled=lambda item: not is_running()),
+                pystray.MenuItem("Başlat", lambda icon, item: _bg(on_start), enabled=lambda item: not is_running()),
                 pystray.MenuItem(lambda item: "Devam et" if is_paused() else "Duraklat",
-                                 lambda icon, item: on_pause and on_pause(), enabled=lambda item: is_running()),
-                pystray.MenuItem("Durdur ve Rapor", lambda icon, item: on_stop(), enabled=lambda item: is_running()),
+                                 lambda icon, item: _bg(on_pause), enabled=lambda item: is_running()),
+                pystray.MenuItem("Durdur ve Rapor", lambda icon, item: _bg(on_stop), enabled=lambda item: is_running()),
                 pystray.Menu.SEPARATOR,
-                pystray.MenuItem("Çıkış", lambda icon, item: on_quit()))
+                pystray.MenuItem("Çıkış", lambda icon, item: _bg(on_quit)))
             self.icon = pystray.Icon("ko_takip", make_icon_image(64), "KO Takip", menu)
             self.icon.run_detached()
         except Exception:

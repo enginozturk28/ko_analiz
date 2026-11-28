@@ -9,7 +9,7 @@ import cv2
 
 import core
 import detectors
-from itemdb import ItemDB
+from itemdb import ItemDB, grade_label, MAX_GRADE
 
 MAIN = ("m", "")       # kendi karakterin (adı henüz bilinmiyorsa)
 UNREAD = ("o", "?")    # drop satırındaki adı kimseye bağlanamayan droplar: tek satırda toplanır (bkz. Tracker._owner)
@@ -229,6 +229,39 @@ class Tracker(object):
             self._dirty()
             self.log("bilgi", "'%s' → '%s' olarak birleştirildi" % (src_disp, dst_disp))
             return True
+
+    def set_grade(self, ts, who, label, level):
+        """Bir dropun + seviyesini işaretler (oyun mesajında seviye yazmaz; işaretlenmeyen drop eşyanın varsayılan
+        seviyesinde sayılır: çoğu eşyada +1, takılarda +0). Drop, 'Ad (+N)' etiketine taşınır (varsayılan seviye:
+        ekisiz 'Ad'); fiyatı itemdb.price(etiket)'tir. Dönüş: yeni etiket.
+        ts / who / label: akıştaki dropun zamanı, kişisi ve o anki etiketi."""
+        with self.lock:
+            level = int(level)
+            if not 0 <= level <= MAX_GRADE:
+                raise ValueError("+ seviyesi 0 ile %d arasında olmalı" % MAX_GRADE)
+            base, _old = self.itemdb.resolve(label)
+            if base not in self.itemdb.items:
+                raise ValueError("Önce eşyayı listeye ekle: %s" % label)
+            new = grade_label(base, level, self.itemdb.base_grade(base))
+            idx = next((i for i in range(len(self.drop_log) - 1, -1, -1)
+                        if abs(self.drop_log[i][0] - float(ts)) < 1e-3 and self.drop_log[i][1] == who and self.drop_log[i][2] == label), None)
+            if idx is None:
+                raise ValueError("Bu drop bulunamadı (liste yenilenmiş olabilir); yeniden dene.")
+            if new == label:
+                return new
+            main = self.main_display()
+            nk = next((k for k in self.items if self.items[k].get(("v", label), 0) > 0
+                       and (main if k in (MAIN, self.main_key) else self.names.display(k)) == who), None)
+            if nk is None:
+                raise ValueError("Bu drop sayımda bulunamadı.")
+            ctr = self.items[nk]
+            ctr[("v", label)] -= 1
+            if ctr[("v", label)] <= 0:
+                del ctr[("v", label)]
+            ctr[("v", new)] += 1
+            self.drop_log[idx] = (self.drop_log[idx][0], who, new)
+            self._dirty()
+            return new
 
     def process_gold(self, frame):
         """Envanterdeki altını okur: net bakiye değişimi = şimdi - başlangıç (harcamalar dahil)."""
@@ -1068,8 +1101,15 @@ class Tracker(object):
                     d[label] += c
                     if ik[0] == "u":
                         unknown.add(label)
-            prices = {n: v["price"] for n, v in self.itemdb.items.items() if v.get("price")}
+            prices = self.itemdb.price_table()
             track = {n for n, v in self.itemdb.items.items() if v.get("track")}        # kazanç dışı eşyalar
+            for label in {i for c in items.values() for i in c}:        # + seviyesi işaretli droplar ('Ad (+N)')
+                if label not in self.itemdb.items and label not in unknown:
+                    p = self.itemdb.price(label)                        # seviye fiyatı tanımlı değilse +1 fiyatı
+                    if p:
+                        prices.setdefault(label, p)
+                    if self.itemdb.track(label):
+                        track.add(label)
             items = collections.OrderedDict((n, c) for n, c in items.items() if c or n == main)
             # diğer üyelerin tahmini coin'i; adı bilinmeyen pay listede görünen diğer kişilere eşit bölünür
             coin_est = collections.Counter({k: v for k, v in self.coin_est.items() if k and k != main})

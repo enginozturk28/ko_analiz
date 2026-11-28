@@ -6,7 +6,7 @@ import os, re, sys, json, time, difflib, datetime, html, collections, threading
 import numpy as np
 import cv2
 
-VERSION = "4.15"
+VERSION = "4.16"
 FROZEN = getattr(sys, "frozen", False)
 # Ayarlar, raporlar, geçmiş: exe'nin / betiğin yanında. Gömülü dosyalar (Tesseract): exe'nin içinde.
 APP_DIR = os.path.dirname(os.path.abspath(sys.executable if FROZEN else __file__))
@@ -135,14 +135,12 @@ DEFAULT_CONFIG = {
     "update_check": True, "update_auto": False,
     "update_repo": "https://git.uxidee.com/engin/ko_analiz", "update_branch": "main",
     "prices_auto": True, "prices_merged": "",      # depodaki varsayılan fiyat listesi (özet = son alınan)
-    # değerli eşyaların piyasa fiyatı (enucuzgb.com pazar ilanları): 4.8'den beri yalnızca 'Şimdi güncelle' ile;
-    # market_auto açılırsa takip sürerken market_minutes dakikada bir de sorulur (site istekleri sınırlıyor: önerilmez)
+    # değerli eşyaların piyasa fiyatı: Pazar Fiyat API (market.py). 'Şimdi güncelle' ile; market_auto açılırsa takip
+    # sürerken market_minutes dakikada bir de sorulur (servis fiyatları saatte bir tazeler; sorgu sınırı yoktur).
+    # Anahtar kişisel ayar dosyasında kalır, depoya girmez.
     "market_auto": False, "market_minutes": 60, "market_server": "CARNAC",
-    # GB'nin TL fiyatı: EnUcuzGB Fiyat Geçmişi API v1 (anahtar gerekir; kişisel dosyada kalır, depoya girmez)
-    "gb_enabled": False, "gb_api_key": "", "gb_game": "knight", "gb_server": "", "gb_source": "", "gb_minutes": 60,
-    "gb_coin": 100000000,       # 1 GB kaç coin eder
-    "_gb": {},                  # son alınan GB fiyatı (açılışta hemen görünsün)
-    "market_url": "https://www.enucuzgb.com/api/market/ares",
+    "market_url": "https://test.theai.com.tr", "market_api_key": "",
+    "gb_coin": 100000000,       # 1 GB kaç coin eder (TL karşılığı: gb_manual ile; bkz. gb_price)
     "ui": "yeni",               # yeni = tarayıcı tabanlı arayüz | klasik = eski pencere
     # pencereler: 'küçük pencere' = oyunun yanında duran özet (tarayıcı penceresi); 'mini' = oyunun ÜSTÜNDE duran,
     # arka planı saydam gösterge (overlay.py). mini_start 4.9'a kadar bugünkü küçük pencereyi açardı (bkz. load_config).
@@ -160,7 +158,7 @@ DEFAULT_CONFIG = {
     "cost_hammer": True, "hammer_cash": 99, "hammer_count": 30,    # 1 paket Magic Hammer: kaç Cash, kaç adet
     "cost_pots": True,
     "cost_party": True,             # parti görünümünde masraf: her üyenin benim kadar masraf yaptığı varsayılır (tahmini)
-    "gb_manual": "",                # GB fiyatı (TL) elle: API fiyat veremezse kullanılır
+    "gb_manual": "",                # GB fiyatı (TL): elle girilir; coin tutarlarının TL karşılığı bununla hesaplanır
     # kritik uyarıda telefon araması (Telegram araması olarak gelir)
     # call_method: userbot = kullanıcının İKİNCİ Telegram hesabı ana hesabını arar (ko_arama.py; yalnızca zil) |
     #              callmebot = CallMeBot'un ücretsiz ortak hattı (yoğunken aramayı atlar)
@@ -235,7 +233,7 @@ def load_config(path):
 
 _LIMITS = {"self_hp_threshold": (1, 90), "freeze_sec": (15, 600), "inv_warn_min": (0, 120), "fps": (1, 6), "genie_minutes": (1, 120), "inv_free": (0, 20), "inv_cols": (1, 12), "inv_rows": (1, 10),
            "hp_threshold": (1, 99), "hp_seconds": (0, 120), "stop_after_h": (0, 48), "ref_party": (0, 8),
-           "autosave_min": (1, 120), "market_minutes": (15, 240), "gb_minutes": (10, 1440),
+           "autosave_min": (1, 120), "market_minutes": (15, 240),
            "gb_coin": (1, 10 ** 12), "overlay_alpha": (30, 100), "goal": (0, 10 ** 13),
            "genie_cash": (0, 100000), "genie_hours": (1, 10000), "hammer_cash": (0, 100000), "hammer_count": (1, 10000),
            "call_repeat": (1, 5), "call_delay": (0, 900), "call_gap": (30, 3600), "call_per_hour": (1, 60),
@@ -265,17 +263,11 @@ def parse_dec(v, default=0.0):
 
 
 def gb_price(cfg):
-    """Kullanılacak GB fiyatı (TL): (fiyat ya da None, kaynak 'api' | 'elle' | '').
-    API'den alınan fiyat 12 saatten yeniyse o; değilse elle girilen; o da yoksa eski API fiyatı."""
-    g = cfg.get("_gb") if isinstance(cfg.get("_gb"), dict) else {}
-    api = g.get("buy") if cfg.get("gb_enabled") else None
+    """Kullanılacak GB fiyatı (TL): (fiyat ya da None, kaynak 'elle' | '').
+    4.16: fiyat yalnızca elle girilir (Ayarlar > Fiyatlar ya da Canlı'daki TL karosu). 4.15'e kadar EnUcuzGB'nin fiyat
+    API'sinden de alınabiliyordu; o bağlantı kaldırıldı."""
     man = parse_dec(cfg.get("gb_manual"), 0.0)
-    man = man if 0 < man < 1e7 else None
-    if api and (not man or time.time() - (g.get("at") or 0) < 12 * 3600):
-        return float(api), "api"
-    if man:
-        return man, "elle"
-    return None, ""
+    return (man, "elle") if 0 < man < 1e7 else (None, "")
 
 
 def costs(cfg, active_sec, hammers, uses, prices, use_kinds):
@@ -331,6 +323,8 @@ def normalize_config(cfg):
         cfg["capture"] = "auto"
     if cfg.get("regions_space") not in ("client", "screen"):
         cfg["regions_space"] = "screen"
+    if "enucuzgb" in str(cfg.get("market_url") or "").lower() or not str(cfg.get("market_url") or "").strip():
+        cfg["market_url"] = DEFAULT_CONFIG["market_url"]        # 4.16: piyasa fiyatları Pazar Fiyat API'sinden
     for k, (lo, hi) in _LIMITS.items():
         try:
             v = int(cfg.get(k, DEFAULT_CONFIG[k]))

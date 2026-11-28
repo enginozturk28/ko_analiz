@@ -33,8 +33,37 @@ def parse_price(s):
     return int(round(total))
 
 
+GRADE_RE = re.compile(r"^(.*?)\s*\(\+\s*(\d{1,2})\s*\)$")
+MAX_GRADE = 15
+EXTRA_KEYS = ("m", "mx", "use", "lv", "ml", "ng", "bg")    # set() ile yeniden yazılırken korunan ek alanlar
+
+
+def split_grade(label):
+    """'Raptor (+7)' -> ('Raptor', 7). '+' eki yoksa (ad, None)."""
+    s = re.sub(r"\s+", " ", str(label or "")).strip()
+    m = GRADE_RE.match(s)
+    if m and m.group(1).strip() and int(m.group(2)) <= MAX_GRADE:
+        return m.group(1).strip(), int(m.group(2))
+    return s, None
+
+
+def grade_label(base, level, bg=1):
+    """Bir eşyanın + seviyeli adı. Eşyanın varsayılan seviyesinin (bg: çoğu eşyada +1, takılarda +0) eki yazılmaz
+    ('Raptor'); diğerleri 'Raptor (+7)'."""
+    return base if level is None or int(level) == bg else "%s (+%d)" % (base, int(level))
+
+
 class ItemDB(object):
     """{ad: {"price": int, "valuable": bool, "junk": bool, "track": bool, "aliases": [OCR yazımları], "u": 0/1}}
+
+    + SEVİYESİ (4.16): oyunun mesajında eşyanın + seviyesi yazmaz; her drop eşyanın VARSAYILAN seviyesinde sayılır ve
+    'price' o seviyenin fiyatıdır. Varsayılan seviye "bg": çoğu eşyada +1 (alan yoksa +1), takılarda +0 (pazarda +0'ın
+    adında ek yoktur: 'Kekuri Ring'; yükseltilmişi 'Kekuri Ring (+1)'). "bg" pazardan kendiliğinden öğrenilir (düz adlı
+    ilanı olan dereceli eşya = +0) ya da eşya penceresinden seçilir.
+    Kullanıcı bir dropu farklı seviyeyle işaretlerse o drop 'Ad (+N)' etiketiyle sayılır (tracker.set_grade). Bu etiket
+    listede ayrı bir eşya DEĞİLDİR: türü asıl eşyanınkidir, fiyatı "lv": {"N": fiyat} içindeki seviye fiyatıdır
+    (tanımlı değilse varsayılan seviyenin fiyatı). "ml": {"N": piyasa bilgisi} seviye fiyatı piyasadan geldiyse;
+    "ng": 1 = eşyanın pazarda hiç + eki yok (ör. Blessed Upgrade Scroll).
 
     Türler (birbirini dışlar):
       normal   : sayılır, kazanca katılır
@@ -66,9 +95,11 @@ class ItemDB(object):
                     u = it.get("u", 1 if old and (it.get("price") or it.get("valuable") or it.get("junk")) else 0)
                     nm = db.set(it["name"], it.get("price", 0), it.get("valuable", False), it.get("aliases", []),
                                 junk=it.get("junk", False), track=it.get("track", False), user=bool(u))
-                    for k in ("m", "mx", "use"):           # piyasa bilgisi / 'piyasadan güncelleme' / kullanım (iksir)
+                    for k in EXTRA_KEYS:                   # piyasa bilgisi / 'piyasadan güncelleme' / kullanım / + seviyeleri
                         if k in it:
                             db.items[nm][k] = it[k]
+                    if "lv" in it:
+                        db.set_levels(nm, it["lv"])
         else:                                   # ilk açılış: yerleşik liste (core.ITEM_VOCAB)
             for n in seed_names:
                 db.set(n, 0, False)
@@ -104,26 +135,141 @@ class ItemDB(object):
         u = (prev or {}).get("u", 0) if user is None else int(bool(user))
         self.items[name] = {"price": max(0, price), "valuable": bool(valuable) and not junk and not track, "junk": junk,
                             "track": track, "aliases": [a for a in al if a and a != name], "u": u}
-        for k in ("m", "mx", "use"):                       # piyasa alanları ve kullanım türü düzenlemede kaybolmasın
+        for k in EXTRA_KEYS:                               # piyasa alanları, kullanım türü ve + seviyeleri düzenlemede kaybolmasın
             if prev and k in prev:
                 self.items[name][k] = prev[k]
         return name
 
-    # ---------------------------------------------------- piyasa fiyatı (market.py)
-    def market_names(self):
-        """Fiyatı piyasadan güncellenecek eşyalar: 'değerli' olanlar ('mx' işaretliler hariç)."""
-        return [n for n, v in self.items.items() if v.get("valuable") and not v.get("mx")]
+    # ---------------------------------------------------- + seviyesi
+    def resolve(self, label):
+        """Etiket -> (listedeki asıl ad, + seviyesi | None). 'Raptor (+7)' listede kendi adıyla yoksa 'Raptor'un 7.
+        seviyesidir; listede olmayan / eki olmayan etiket olduğu gibi döner."""
+        if label in self.items:
+            return label, None
+        base, lv = split_grade(label)
+        if lv is not None and base in self.items:
+            return base, lv
+        return label, None
 
-    def set_market(self, name, res, now):
-        """Piyasa sorgusunun sonucunu işler. Dönüş: (eski fiyat, yeni fiyat) fiyat değiştiyse, yoksa None."""
+    def base_grade(self, name):
+        """Eşyanın varsayılan (işaretsiz dropun sayıldığı) + seviyesi: 0 (takılar) ya da 1."""
+        return 0 if (self.items.get(name) or {}).get("bg") == 0 else 1
+
+    def set_base_grade(self, name, bg):
+        """Varsayılan seviyeyi seçer (0 / 1). O seviye artık 'price' alanıdır: seviye fiyatlarındaki karşılığı silinir."""
+        v = self.items.get(name)
+        if v is None or bg not in (0, 1):
+            return
+        v["bg"] = bg
+        for f in ("lv", "ml"):
+            if f in v:
+                v[f].pop(str(bg), None)
+                if not v[f]:
+                    del v[f]
+
+    def set_levels(self, name, levels):
+        """+ seviyesi fiyatları: {seviye: fiyat}. Varsayılan seviye 'price' alanıdır; 0 / boş fiyat = tanımsız (silinir)."""
+        v = self.items.get(name)
+        if v is None:
+            return
+        out, bg = {}, self.base_grade(name)
+        for k, p in (levels or {}).items() if isinstance(levels, dict) else ():
+            try:
+                k, p = int(k), int(p)
+            except (TypeError, ValueError):
+                continue
+            if 0 <= k <= MAX_GRADE and k != bg and p > 0:
+                out[str(k)] = p
+        if out:
+            v["lv"] = out
+        else:
+            v.pop("lv", None)
+        for k in [k for k in (v.get("ml") or {}) if k not in out and (v["ml"][k] or {}).get("p")]:
+            del v["ml"][k]                               # fiyatı silinen seviyenin piyasa bilgisi de kalmasın
+        if "ml" in v and not v["ml"]:
+            del v["ml"]
+
+    def level_price(self, label):
+        """'Ad (+N)' için TANIMLI seviye fiyatı; tanımlı değilse (ya da N varsayılan seviyeyse) None: o zaman 'price'."""
+        base, lv = self.resolve(label)
+        if lv is None or lv == self.base_grade(base):
+            return None
+        p = ((self.items.get(base) or {}).get("lv") or {}).get(str(lv))
+        return int(p) if p else None
+
+    def price_table(self):
+        """{etiket: fiyat}: eşyalar ve fiyatı tanımlı + seviyeleri ('Ad (+N)')."""
+        out = {}
+        for n, v in self.items.items():
+            if v.get("price"):
+                out[n] = v["price"]
+            for k, p in (v.get("lv") or {}).items():
+                if p:
+                    out["%s (+%d)" % (n, int(k))] = int(p)
+        return out
+
+    # ---------------------------------------------------- piyasa fiyatı (market.py)
+    def market_names(self, only=None):
+        """Fiyatı piyasadan güncellenecek etiketler: 'değerli' eşyalar ('mx' işaretliler hariç) ve bunların kullanılan
+        + seviyeleri ('Ad (+N)'). only: yalnızca bu eşya."""
+        out = []
+        for n, v in self.items.items():
+            if v.get("valuable") and not v.get("mx") and (only is None or n == only):
+                out.append(n)
+                if not v.get("ng"):
+                    ks, bg = set(v.get("lv") or {}) | set(v.get("ml") or {}), self.base_grade(n)
+                    out += ["%s (+%d)" % (n, k) for k in sorted(int(k) for k in ks if str(k).isdigit()) if k != bg]
+        return out
+
+    def base_grades(self):
+        """{ad: 0 | 1 | None}: piyasa sorgusu için varsayılan seviyeler (None = henüz bilinmiyor, pazardan öğrenilir)."""
+        return {n: v.get("bg") for n, v in self.items.items() if v.get("valuable")}
+
+    def want_level(self, name, level):
+        """Bir dropa işaretlenen seviyenin fiyatı da piyasadan sorulsun (değerli eşyada)."""
+        v = self.items.get(name)
+        if v is not None and level is not None and int(level) != self.base_grade(name):
+            v.setdefault("ml", {}).setdefault(str(int(level)), {})
+
+    @staticmethod
+    def _minfo(res, now):
+        m = {"p": int(res["price"]), "t": int(now), "n": int(res.get("count", 0)), "s": int(res.get("sellers", 0)),
+             "low": int(res.get("low", res["price"]))}
+        if res.get("stale"):                             # servis tazeleyemedi: eldeki ESKİ fiyat (arayüzde işaretlenir)
+            m.update(st=1, u=str(res.get("updated") or "")[:16])
+        return m
+
+    def set_market(self, label, res, now):
+        """Piyasa sorgusunun sonucunu işler (label: 'Ad' ya da 'Ad (+N)'). Dönüş: (eski fiyat, yeni fiyat) fiyat
+        değiştiyse, yoksa None."""
+        name, lv = self.resolve(label)
         v = self.items.get(name)
         if v is None:
             return None
+        if res.get("base") == 0 and res.get("form") == "plus" and "bg" not in v and lv is None:
+            self.set_base_grade(name, 0)                 # pazarda düz adlı (+0) ilanı olan dereceli eşya: takı; varsayılan +0
+        if lv is not None and lv != self.base_grade(name):   # bir + seviyesinin fiyatı
+            key = str(lv)
+            ml = v.setdefault("ml", {})
+            if not res.get("ok"):
+                ml[key] = dict(ml.get(key) or {}, t=int(now), err=str(res.get("error", ""))[:120])
+                return None
+            ml[key] = self._minfo(res, now)
+            old = int((v.get("lv") or {}).get(key) or 0)
+            v.setdefault("lv", {})[key] = ml[key]["p"]
+            return None if old == ml[key]["p"] else (old, ml[key]["p"])
+        if res.get("form") == "plain":                   # pazarda bu eşyanın + eki yok (ör. Blessed Upgrade Scroll)
+            v["ng"] = 1
+        elif res.get("form") == "plus":
+            v.pop("ng", None)
         if not res.get("ok"):
             v["m"] = dict(v.get("m") or {}, t=int(now), err=str(res.get("error", ""))[:120])
             return None
-        v["m"] = {"p": int(res["price"]), "t": int(now), "n": int(res.get("count", 0)), "s": int(res.get("sellers", 0)),
-                  "low": int(res.get("low", res["price"]))}
+        v["m"] = self._minfo(res, now)
+        if res.get("grades"):
+            v["m"]["g"] = [int(g) for g in res["grades"]][:16]     # pazarda ilanı olan + seviyeleri (0 = düz ad)
+        if res.get("base") in (0, 1) and res.get("form") == "plus":
+            v["m"]["b"] = res["base"]                              # bu fiyat hangi seviyenin (arayüzde gösterilir)
         old = int(v.get("price") or 0)
         if old == v["m"]["p"]:
             return None
@@ -134,8 +280,11 @@ class ItemDB(object):
         v = self.items.get(name, {})
         return self.set(name, v.get("price", 0), kind == "valuable", junk=kind == "junk", track=kind == "track", user=user)
 
+    def _base(self, label):
+        return self.items.get(self.resolve(label)[0]) or {}
+
     def kind(self, name):
-        v = self.items.get(name) or {}
+        v = self._base(name)
         return "valuable" if v.get("valuable") else "junk" if v.get("junk") else "track" if v.get("track") else "normal"
 
     def delete(self, name):
@@ -146,16 +295,21 @@ class ItemDB(object):
             self.items[name]["aliases"].append(alias)
 
     def price(self, name):
-        return self.items.get(name, {}).get("price", 0)
+        """Birim fiyat. 'Ad (+N)' için tanımlı seviye fiyatı; tanımlı değilse +1 fiyatı."""
+        v = self.items.get(name)
+        if v is not None:
+            return v.get("price", 0)
+        p = self.level_price(name)
+        return p if p is not None else self._base(name).get("price", 0)
 
     def valuable(self, name):
-        return self.items.get(name, {}).get("valuable", False)
+        return self._base(name).get("valuable", False)
 
     def junk(self, name):
-        return self.items.get(name, {}).get("junk", False)
+        return self._base(name).get("junk", False)
 
     def track(self, name):
-        return self.items.get(name, {}).get("track", False)
+        return self._base(name).get("track", False)
 
     # ---------------------------------------------------- kullanılan (masraf) eşyalar: iksirler
     USES = ("hp", "mp")                                   # can potu / mana potu
@@ -193,7 +347,8 @@ class ItemDB(object):
         """Yazarın listesinden dağıtılacak varsayılan liste (kişisel 'u' işareti olmadan)."""
         return {"v": self.SCHEMA, "items": [
             dict({"name": n, "price": v["price"], "valuable": v["valuable"], "junk": v["junk"], "track": v.get("track", False),
-                  "aliases": list(v.get("aliases", []))}, **({"use": v["use"]} if v.get("use") in self.USES else {}))
+                  "aliases": list(v.get("aliases", []))}, **({"use": v["use"]} if v.get("use") in self.USES else {}),
+                 **({"lv": dict(v["lv"])} if v.get("lv") else {}), **({"bg": v["bg"]} if v.get("bg") in (0, 1) else {}))
             for n, v in self.items.items()]}
 
     def merge_defaults(self, data):
@@ -215,6 +370,8 @@ class ItemDB(object):
                 nm = self.set(name, it.get("price", 0), it.get("valuable", False), al, junk=it.get("junk", False),
                               track=it.get("track", False), user=False)
                 self.set_use(nm, it.get("use"))
+                self.set_base_grade(nm, it.get("bg"))
+                self.set_levels(nm, it.get("lv"))
                 known[name.lower()] = name
                 added += 1
                 continue
@@ -225,9 +382,15 @@ class ItemDB(object):
                     known[a.lower()] = cur
             if not v.get("u"):
                 new = (int(it.get("price", 0) or 0), bool(it.get("valuable")), bool(it.get("junk")), bool(it.get("track")))
+                lv_new = {str(k): int(p) for k, p in (it.get("lv") or {}).items() if str(k).isdigit() and p} \
+                    if isinstance(it.get("lv"), dict) else {}
                 if new != (v["price"], v["valuable"], v["junk"], v.get("track", False)):
                     self.set(cur, new[0], new[1], junk=new[2], track=new[3], user=False)
                     updated += 1
+                if "bg" not in self.items[cur] and it.get("bg") in (0, 1):
+                    self.set_base_grade(cur, it["bg"])   # varsayılan seviye (takılar +0)
+                if lv_new and lv_new != (self.items[cur].get("lv") or {}) and not self.items[cur].get("ml"):
+                    self.set_levels(cur, lv_new)         # varsayılan listeyle gelen + seviyesi fiyatları (NPC fiyatları)
         return added, updated
 
 

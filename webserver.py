@@ -3,7 +3,7 @@
 
 Yalnızca bu bilgisayardan (127.0.0.1) erişilir; her istek, uygulama açılırken üretilen rastgele anahtarı taşımalıdır
 (başka bir site ya da program arayüzün komutlarını çağıramasın). Arayüz dosyaları 'webui' klasöründedir."""
-import os, json, time, secrets, threading, traceback, urllib.parse
+import os, re, json, html, time, secrets, threading, traceback, urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import core
@@ -87,7 +87,7 @@ class Server(object):
                         return self._file(os.path.join(kt.SHOT_DIR, os.path.basename(q.get("f") or "")), "image/jpeg")
                     if p == "/api/report":
                         path = e.report_path(q.get("id") or None)
-                        return self._file(path, "text/html; charset=utf-8") if path else self._send(404, "Rapor bulunamadı", "text/plain; charset=utf-8")
+                        return self._report(path) if path else self._send(404, "Rapor bulunamadı", "text/plain; charset=utf-8")
                     if p == "/api/report_text":
                         return self._json({"text": e.last_report[0] if e.last_report else "",
                                            "name": os.path.basename(e.last_report[1]) if e.last_report else ""})
@@ -112,6 +112,19 @@ class Server(object):
                         return self._send(200, f.read().replace("<title>KO Takip</title>", "<title>KO Takip küçük</title>"),
                                           MIME[ext])
                 self._file(path, MIME[ext])
+
+            def _report(self, path):
+                """Html rapor, uygulamanın içinde gösterilmek üzere. Dosyadaki olay görüntüleri rapor klasörüne göre
+                yazılıdır ('Goruntuler/ad.jpg'); sunucudan okununca açılmadıkları için /api/shot adresine çevrilir."""
+                try:
+                    with open(path, encoding="utf-8") as f:
+                        text = f.read()
+                except (OSError, ValueError):
+                    return self._send(404, "Rapor okunamadı", "text/plain; charset=utf-8")
+                key = urllib.parse.quote(srv.token)
+                text = re.sub(r"\b(href|src)='(?:\./)?Goruntuler/([^'/]+)'", lambda m: "%s='/api/shot?f=%s&amp;k=%s'" % (
+                    m.group(1), urllib.parse.quote(html.unescape(m.group(2))), key), text)
+                self._send(200, text, "text/html; charset=utf-8")
 
             def _file(self, path, ctype):
                 try:
@@ -173,13 +186,11 @@ class Server(object):
             e.save_cfg()
         elif a == "item_save":
             return {"name": e.item_save(b.get("name"), b.get("price", ""), b.get("kind"), b.get("old"), b.get("alias_of"),
-                                        b.get("alias"), b.get("mx"), b.get("use"))}
+                                        b.get("alias"), b.get("mx"), b.get("use"), b.get("lv"), b.get("bg"))}
+        elif a == "drop_grade":
+            return e.drop_grade(b.get("ts"), b.get("who"), b.get("item"), b.get("lv"))
         elif a == "market_now":
             return {"ok": e.market_update(manual=True)}
-        elif a == "gb_now":
-            return {"ok": e.gb_update(manual=True)}
-        elif a == "gb_server":
-            return {"server": e.gb_set_server(b.get("server"))}
         elif a == "feed_filter":
             return {"feed_filter": e.set_feed_filter(b.get("v"))}
         elif a == "item_delete":

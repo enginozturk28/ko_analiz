@@ -100,7 +100,7 @@
    "aliases": [],
    "junk": false,
    "name": "Blessed Elemental Scroll",
-   "price": 1000000,
+   "price": 999999,
    "track": false,
    "valuable": true
   },
@@ -118,7 +118,7 @@
    "aliases": [],
    "junk": false,
    "name": "Blessed Upgrade Scroll",
-   "price": 2350000,
+   "price": 2374999,
    "track": false,
    "valuable": true
   },
@@ -478,7 +478,7 @@
    "aliases": [],
    "junk": false,
    "name": "Iron Bow",
-   "price": 2100000,
+   "price": 2699999,
    "track": false,
    "valuable": true
   },
@@ -486,7 +486,7 @@
    "aliases": [],
    "junk": false,
    "name": "Iron Impact",
-   "price": 2900000,
+   "price": 1889999,
    "track": false,
    "valuable": true
   },
@@ -500,9 +500,10 @@
   },
   {
    "aliases": [],
+   "bg": 0,
    "junk": false,
    "name": "Kekuri Ring",
-   "price": 13999998,
+   "price": 13999999,
    "track": false,
    "valuable": true
   },
@@ -607,6 +608,14 @@
    "junk": false,
    "name": "Mage Staff",
    "price": 33000,
+   "track": false,
+   "valuable": false
+  },
+  {
+   "aliases": [],
+   "junk": false,
+   "name": "Mail Breaker",
+   "price": 0,
    "track": false,
    "valuable": false
   },
@@ -833,7 +842,7 @@
    "aliases": [],
    "junk": false,
    "name": "Raptor",
-   "price": 7000000,
+   "price": 5995000,
    "track": false,
    "valuable": true
   },
@@ -905,7 +914,7 @@
    "aliases": [],
    "junk": false,
    "name": "Shard",
-   "price": 0,
+   "price": 12999999,
    "track": false,
    "valuable": true
   },

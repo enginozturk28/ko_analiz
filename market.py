@@ -1,79 +1,109 @@
 # -*- coding: utf-8 -*-
-"""KO Takip — değerli eşyaların piyasa fiyatı (enucuzgb.com pazar araması).
+"""KO Takip — değerli eşyaların piyasa fiyatı: Pazar Fiyat API (https://test.theai.com.tr/docs).
 
-Adres (GET):  <market_url>?query=<eşya adı>&minPrice=&maxPrice=&server=<sunucu>&grade=&type=sell&priceshort=asc&stats=
-Yanıt (JSON): {"success": true, "items": [{"ItemName", "ItemPrice", "strUserName", "strServerName", ...}], "total_count": N}
+İstek (GET):  <market_url>/api/v1/market?item=<eşyanın TEMEL adı>&server=<CARNAC | CARNAC4 ...>&side=sell
+              &match=contains&limit=1000&wait=false                              başlık: X-API-Key: <anahtar>
+Yanıt (JSON): {"cache":   {"status": "HIT" | "MISS" | "STALE", "refreshing", "retry_after_seconds", "refresh_error"},
+               "summary": {"total", "total_quantity", "returned", "best_price", "price_updated_at"},
+               "items":   [{"item_name", "item_price", "quantity", "user_name", "server_name", ...}]}
+
++ SEVİYESİ (derece eki): pazarda eşyanın adı derecesiyle yazılır ('Raptor (+1)', 'Raptor (+7)'); +0'ın adında ek yoktur
+('Kekuri Ring' = +0, 'Kekuri Ring (+1)' = yükseltilmiş) ve hiç derecesi olmayan eşyalar da düz adla yazılır ('Blessed
+Upgrade Scroll'). Servis aramayı temel adla yapar; 'match=contains' bir eşyanın BÜTÜN derecelerini tek yanıtta verir.
+Bu yüzden her eşya için temel adla TEK istek atılır ve istenen etiketler yanıttan seçilir:
+  'Raptor'       -> eşyanın varsayılan seviyesi (oyun mesajında derece yazmaz): silah / zırhta '(+1)' ilanları,
+                    düz adlı ilanı olan eşyada (takılar) düz adlı = +0 ilanlar; bkz. estimate, itemdb 'bg'
+  'Raptor (+7)'  -> yalnızca 'Raptor (+7)' ilanları (kullanıcının +7 diye işaretlediği drop için)
+(4.16'nın ilk derlemesinde düz adla 'match=exact' soruluyordu: dereceli eşyaların hepsi 'ilan yok' dönüyordu.)
+
+KUYRUK (bu kaynağın en önemli davranışı): servis fiyatları kendi veritabanından sunar ve saatte bir tazeler. Tazelemek
+için asıl veri kaynağına dakikada en çok 5 istek gider; önbellekte olmayan / eskimiş bir eşya sorulunca istek SIRAYA
+girer. Uygulamanın kendi sorgu sınırı yoktur. 'wait=false' ile sorulur: bağlantı hemen kapanır ve
+  * 200 + status HIT / MISS            -> fiyat güncel, bitti
+  * 200 + status STALE + refreshing    -> eldeki ESKİ fiyat döner, tazeleme arka planda sürüyor
+  * 202                                -> hiç kayıt yok, tazeleme başladı
+  * 200 + status STALE, refreshing yok -> tazelenemedi (cache.refresh_error); eski fiyat 'eski' diye işaretlenir
+Sırada bekleyenler için 'Retry-After' başlığı / cache.retry_after_seconds kaç saniye sonra yeniden sorulacağını söyler;
+o süre beklenip aynı istek yinelenir (aynı eşya için üst üste gelen istekler tek tazeleme başlatır, sırayı şişirmez).
+429 gelirse yine 'Retry-After' kadar beklenir. Böylece hiçbir istek uzun süre açık kalmaz ve arayüz ilerlemeyi gösterir.
+(wait=true ile bağlantı 150 sn'ye kadar açık kalırdı.)
 
 Fiyat nasıl seçilir (estimate):
-  - Yalnızca adı eşyanın adıyla BİREBİR aynı olan ilanlar sayılır (arama metni başka eşyaları da getirebilir).
+  - Yalnızca adı (ve derecesi) istenen etiketle BİREBİR aynı olan ilanlar sayılır.
   - Her satıcının en ucuz ilanı alınır; aynı satıcının 12 ilanı fiyatı 12 kez etkilemez.
-  - En ucuz 5 satıcının ORTANCA fiyatı kullanılır: tek bir yanlış/kandırmaca ucuz ilan da, 46 milyonluk şaka ilanlar
-    da sonucu bozmaz. 2 satıcı varsa ikisinin ortalaması, tek satıcı varsa onun fiyatı.
-Pazar sorgusu yalnızca kullanıcı 'Şimdi güncelle' dediğinde yapılır (4.8); istekler arasında beklenir. Site isteği
-reddederse (403/429) hemen durulur ve yeniden denenmez: engeli aşmaya çalışılmaz.
+  - En ucuz 5 satıcının ORTANCA fiyatı kullanılır: tek bir yanlış/kandırmaca ucuz ilan da, şaka ilanlar da sonucu
+    bozmaz. 2 satıcı varsa ikisinin ortalaması, tek satıcı varsa onun fiyatı.
 
-GB fiyatı (TL) ayrı ve resmî bir servisten gelir: EnUcuzGB Fiyat Geçmişi API v1 (https://www.enucuzgb.com/api/docs/prices)
-  GET https://www.enucuzgb.com/api/v1/prices/current?game=knight&server=<sunucu kodu>     başlık: X-API-Key: <anahtar>
-  Kayıt alanları: game, server (ör. server1), source, buy_price / sell_price ("375.0000" gibi yazı).
-  Oyun kodları: knight, rise, risemobile. Limit anahtar başına, uç nokta başına dakikalıktır (varsayılan 60/dk);
-  aşılırsa 429 döner. Uygulama en sık 10 dakikada bir sorar; 429'da API'nin söylediği süre kadar bekler.
-  4.9: istek yalnızca oyun koduyla yapılır (oyunun BÜTÜN sunucuları tek yanıtta gelir); istenen sunucu yanıttan
-  seçilir. Böylece arayüzde sunucu listesi gösterilebilir ve sunucu, kodu ya da adıyla (CARNAC) yazılabilir.
-  Site isteği API'ye ulaşmadan güvenlik doğrulamasına (Cloudflare) takarsa bu ayrı bildirilir: anahtar/sunucu
-  hatası değildir ve aşılmaya çalışılmaz."""
-import re, json, time, urllib.request, urllib.parse, urllib.error
+GB'nin TL fiyatı bu servisten gelmez (pazar ilanları coin iledir); Ayarlar > Fiyatlar'da elle girilir (core.gb_price).
+4.15'e kadar kullanılan EnUcuzGB bağlantıları (pazar araması ve GB fiyatı API'si) 4.16'da kaldırıldı."""
+import re, json, time, collections, urllib.request, urllib.parse, urllib.error
 
-DEFAULT_URL = "https://www.enucuzgb.com/api/market/ares"
-GAP = 6.5                  # iki istek arası bekleme (sn): kuyruk dakikada en çok ~9 istek yollar (sınır: 10)
-GB_URL = "https://www.enucuzgb.com/api/v1/prices/current"
+from itemdb import split_grade
+
+DEFAULT_URL = "https://test.theai.com.tr"
 TOP_SELLERS = 5
+GAP = 0.15                 # iki istek arası kısa nefes (sn); sorgu sınırı yok, kuyruğu servis kendisi yönetir
+MAX_WAIT = 900             # sırada bekleyen eşyalar için en çok bu kadar saniye beklenir
+PAGE = 1000                # bir yanıttaki en çok ilan (servisin üst sınırı)
+MAX_PAGES = 5              # bir eşyanın bütün dereceleri bu kadar sayfayı aşarsa kalanı okunmaz
+ERRORS = {"E-AUTH": "API anahtarı eksik ya da geçersiz", "E-RATE": "istek sınırı aşıldı", "E-TIMEOUT": "veri kaynağı zaman aşımına uğradı",
+          "E-FORMAT": "veri kaynağından beklenmeyen yanıt geldi", "E-HTTP": "veri kaynağına ulaşılamadı", "E-QUEUE": "kuyruk dolu"}
 
 
 def _norm(s):
     return re.sub(r"\s+", " ", str(s or "")).strip().lower()
 
 
-def query_url(cfg, name):
-    base = str(cfg.get("market_url") or DEFAULT_URL).strip()
+def base_url(cfg):
+    base = str(cfg.get("market_url") or DEFAULT_URL).strip().rstrip("/")
     if not base.lower().startswith("https://"):
         raise ValueError("Piyasa adresi https:// ile başlamalı")
-    q = urllib.parse.urlencode([("query", _norm(name)), ("minPrice", ""), ("maxPrice", ""),
-                                ("server", str(cfg.get("market_server") or "").strip()), ("grade", ""),
-                                ("type", "sell"), ("priceshort", "asc"), ("stats", "")])
-    return base + "?" + q
+    return base
 
 
-def http_get(url, timeout=12):
-    rq = urllib.request.Request(url, headers={
-        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) KO-Takip",
-        "Accept": "application/json, text/plain, */*", "Accept-Language": "tr,en;q=0.8"})
-    with urllib.request.urlopen(rq, timeout=timeout) as r:
-        return r.read(4 * 1024 * 1024).decode("utf-8", "replace")
+def query_url(cfg, name, offset=0):
+    """Bir eşyanın (temel adıyla) bütün derecelerini soran adres. name dereceli verilse de temel ad sorulur."""
+    q = [("item", split_grade(name)[0]), ("server", str(cfg.get("market_server") or "CARNAC").strip() or "CARNAC"),
+         ("side", "sell"), ("match", "contains"), ("limit", str(PAGE))]
+    if offset:
+        q.append(("offset", str(int(offset))))
+    return base_url(cfg) + "/api/v1/market?" + urllib.parse.urlencode(q + [("wait", "false")])
 
 
-def estimate(items, name):
-    """İlan listesinden piyasa fiyatı. Dönüş: (fiyat ya da None, bilgi sözlüğü)."""
-    want = _norm(name)
-    per_seller, count, others = {}, 0, set()
-    for it in items or []:
-        if not isinstance(it, dict):
-            continue
-        nm = _norm(it.get("ItemName"))
+def _get(url, key, timeout=25):
+    """Tek istek. Dönüş: (http kodu, başlıklar, gövde metni). HTTP hata kodları istisna DEĞİLDİR; ağ hatasında
+    OSError / URLError fırlatır."""
+    rq = urllib.request.Request(url, headers={"User-Agent": "pazar-fiyat-istemcisi/1.0", "Accept": "application/json",
+                                              "X-API-Key": str(key or "").strip()})
+    try:
+        with urllib.request.urlopen(rq, timeout=timeout) as r:
+            return r.status, dict(r.headers), r.read(16 * 1024 * 1024).decode("utf-8", "replace")
+    except urllib.error.HTTPError as e:
         try:
-            price = int(it.get("ItemPrice") or 0)
+            body = e.read(64 * 1024).decode("utf-8", "replace")
+        except Exception:
+            body = ""
+        return e.code, dict(e.headers or {}), body
+
+
+def _price_of(rows):
+    """Aynı eşyanın (aynı derecenin) ilanlarından fiyat: (fiyat | None, bilgi)."""
+    per_seller, count = {}, 0
+    for it in rows:
+        try:
+            price = int(it.get("item_price") or 0)
         except (TypeError, ValueError):
-            continue
-        if nm != want:
-            if nm:
-                others.add(str(it.get("ItemName")).strip())
             continue
         if price <= 0:
             continue
-        count += 1
-        seller = str(it.get("strUserName") or "?") + "@" + str(it.get("strServerName") or "")
+        try:
+            count += max(1, int(it.get("quantity") or 1))
+        except (TypeError, ValueError):
+            count += 1
+        seller = str(it.get("user_name") or "?") + "@" + str(it.get("server_name") or "")
         if seller not in per_seller or price < per_seller[seller]:
             per_seller[seller] = price
-    info = {"count": count, "sellers": len(per_seller), "others": sorted(others)[:6]}
+    info = {"count": count, "sellers": len(per_seller)}
     if not per_seller:
         return None, info
     lows = sorted(per_seller.values())
@@ -86,261 +116,256 @@ def estimate(items, name):
     return int(price), info
 
 
-def fetch(cfg, name):
-    """Bir eşyanın piyasa fiyatını sorar. Dönüş: {"ok", "price", "count", "sellers", "low"} ya da {"ok": False, "error"}."""
+def estimate(items, label, base_grade=None):
+    """İlan listesinden 'label' için piyasa fiyatı. Dönüş: (fiyat ya da None, bilgi sözlüğü).
+    Pazarda +0'ın adında ek yoktur ('Kekuri Ring'); bu yüzden düz adlı ilanlar 0. derecedir.
+    label 'Raptor (+7)' ise yalnızca +7 ilanları. label ekisiz ('Raptor') ise eşyanın VARSAYILAN seviyesi:
+      base_grade 0 / 1 -> o seviye;  None (bilinmiyor) -> düz adlı ilan varsa +0 (takılar), yoksa +1 (silah / zırh).
+    Hiç dereceli ilanı olmayan eşya (ör. Blessed Upgrade Scroll) her durumda düz adıyla eşleşir.
+    bilgi: count, sellers, low, used, grades (ilanı olan dereceler; 0 = düz ad), form ('plus': dereceli eşya |
+    'plain': + eki olmayan eşya | ''), base (ekisiz etiket için kullanılan derece), others (benzer adlar)."""
+    base, lv = split_grade(label)
+    want = _norm(base)
+    by, others = collections.defaultdict(list), set()
+    for it in items or []:
+        if not isinstance(it, dict):
+            continue
+        b, g = split_grade(it.get("item_name"))
+        if _norm(b) != want:
+            if b:
+                others.add(str(it.get("item_name")).strip())
+            continue
+        by[g or 0].append(it)
+    grades = sorted(by)
+    only_plain = grades == [0]
+    use = lv
+    if lv is None:
+        use = 0 if only_plain else base_grade if base_grade in (0, 1) else (0 if 0 in by else 1)
+    price, info = _price_of(by.get(use, []))
+    info.update(grades=grades, form="plain" if only_plain else ("plus" if grades else ""), others=sorted(others)[:6])
+    if lv is None:
+        info["base"] = use
+    return price, info
+
+
+def _retry_after(headers, cache=None, default=10):
+    """Kaç saniye sonra yeniden sorulacağı: gövdedeki cache.retry_after_seconds, yoksa Retry-After başlığı."""
+    for v in ((cache or {}).get("retry_after_seconds"), next((v for k, v in (headers or {}).items() if k.lower() == "retry-after"), None)):
+        try:
+            if v is not None and float(v) >= 0:
+                return max(2, min(180, int(float(v)) + 1))
+        except (TypeError, ValueError):
+            pass
+    return default
+
+
+def _detail(body):
     try:
-        data = json.loads(http_get(query_url(cfg, name)))
-    except urllib.error.HTTPError as e:
-        if e.code in (403, 429):
-            return {"ok": False, "blocked": True,
-                    "error": "site isteği reddetti (%d): istek sınırı ya da erişim engeli; daha sonra yeniden dene" % e.code}
-        return {"ok": False, "error": "site %d yanıtı verdi" % e.code}
-    except (urllib.error.URLError, OSError) as e:
-        return {"ok": False, "error": "siteye ulaşılamadı (%s)" % str(getattr(e, "reason", e))[:60]}
+        d = json.loads(body).get("detail")
+    except (ValueError, AttributeError):
+        return ""
+    if isinstance(d, str):
+        return ERRORS.get(d.strip(), d.strip())[:140]
+    if isinstance(d, list) and d and isinstance(d[0], dict):                 # 422: doğrulama hatası
+        return ("%s: %s" % (".".join(str(x) for x in d[0].get("loc", [])[1:]), d[0].get("msg", "")))[:140]
+    return ""
+
+
+def _more_pages(cfg, name, key, items, total):
+    """İlk sayfaya sığmayan ilanlar (çok dereceli / çok ilanlı eşya): kayıt önbellekte olduğu için hemen döner."""
+    for _ in range(MAX_PAGES - 1):
+        if len(items) >= total:
+            break
+        try:
+            code, _h, body = _get(query_url(cfg, name, offset=len(items)), key)
+            more = json.loads(body).get("items") if code == 200 else None
+        except (ValueError, AttributeError, urllib.error.URLError, OSError):
+            more = None
+        if not isinstance(more, list) or not more:
+            break
+        items.extend(more)
+    return items
+
+
+def ask_base(cfg, name):
+    """Bir eşyanın bütün derecelerinin ilanlarını bir kez sorar (beklemeden). Dönüş, üç biçimden biri:
+      {"ok": True, "items": [...], "stale": bool, "updated": metin[, "note"]}                ilanlar hazır
+      {"pending": True, "retry": sn, "have": <eski ilanlarla 'ok' sonucu> | None, "why"}      sırada: sonra yeniden sor
+      {"ok": False, "error": metin, "fatal"?: True, "net"?: True}                             olmadı (fatal: hepsini durdur)"""
+    key = str(cfg.get("market_api_key") or "").strip()
+    if not key:
+        return {"ok": False, "fatal": True, "error": "API anahtarı girilmemiş (Ayarlar → Fiyatlar)"}
+    try:
+        code, headers, body = _get(query_url(cfg, name), key)
     except ValueError as e:
-        return {"ok": False, "error": str(e) if "https" in str(e) else "yanıt okunamadı (JSON değil)"}
-    if not isinstance(data, dict) or not data.get("success", True) or not isinstance(data.get("items"), list):
-        return {"ok": False, "error": "beklenmeyen yanıt"}
-    price, info = estimate(data["items"], name)
+        return {"ok": False, "fatal": True, "error": str(e)}
+    except (urllib.error.URLError, OSError) as e:
+        return {"ok": False, "net": True, "error": "servise ulaşılamadı (%s)" % str(getattr(e, "reason", e))[:60]}
+    if code in (401, 403):
+        return {"ok": False, "fatal": True, "error": "API anahtarı eksik ya da geçersiz (Ayarlar → Fiyatlar)"}
+    if code == 422:
+        return {"ok": False, "fatal": True, "error": "istek kabul edilmedi (%s) — sunucu adını denetle" % (_detail(body) or "422")}
+    if code == 429:
+        return {"pending": True, "retry": _retry_after(headers, default=30), "have": None, "why": "istek sınırı"}
+    if code == 202:
+        try:
+            cache = json.loads(body).get("cache") or {}
+        except (ValueError, AttributeError):
+            cache = {}
+        return {"pending": True, "retry": _retry_after(headers, cache), "have": None, "why": "sırada"}
+    if code == 503:                                          # tazelenemedi ve yerel kayıt yok: biraz sonra yeniden denenir
+        return {"pending": True, "retry": _retry_after(headers, default=20), "have": None, "soft": True,
+                "why": _detail(body) or "veri kaynağı şu an yanıt vermiyor"}
+    if code != 200:
+        return {"ok": False, "error": "servis %d yanıtı verdi%s" % (code, (": " + _detail(body)) if _detail(body) else "")}
+    try:
+        data = json.loads(body)
+        cache, items = data.get("cache") or {}, data["items"]
+        if not isinstance(items, list):
+            raise ValueError
+    except (ValueError, KeyError, AttributeError, TypeError):
+        return {"ok": False, "error": "beklenmeyen yanıt (JSON değil ya da 'items' yok)"}
+    summ = data.get("summary") or {}
+    try:
+        total = int(summ.get("total") or 0)
+    except (TypeError, ValueError):
+        total = 0
+    if total > len(items) and len(items) >= 100:
+        items = _more_pages(cfg, name, key, list(items), total)
+    stale = str(cache.get("status") or "").upper() == "STALE"
+    res = {"ok": True, "items": items, "stale": stale, "updated": str(summ.get("price_updated_at") or "")[:19].replace("T", " ")}
+    if stale and cache.get("refresh_error"):
+        res["note"] = ERRORS.get(str(cache["refresh_error"]), str(cache["refresh_error"]))[:80]
+    if cache.get("refreshing"):                              # eski kayıt + tazeleme sürüyor: birazdan yeniden sor
+        return {"pending": True, "retry": _retry_after(headers, cache), "have": res if items else None, "why": "tazeleniyor"}
+    return res
+
+
+def _grades_text(grades):
+    return ", ".join("+%d" % g for g in grades[:10])
+
+
+def label_result(r, label, base_grade=None):
+    """ask_base sonucundan bir etiketin ('Ad' / 'Ad (+N)') sonucu (base_grade: eşyanın varsayılan seviyesi, bkz. estimate):
+      {"ok": True, "price", "count", "sellers", "low", "grades", "form", "base"?, "stale", "updated"[, "note"]}
+      {"ok": False, "error", "empty"?: True, "grades", "form", "base"?}"""
+    if not r.get("ok"):
+        return {k: v for k, v in r.items() if k != "items"}
+    price, info = estimate(r["items"], label, base_grade)
     if price is None:
-        other = (" (benzer adlar: %s)" % ", ".join(info["others"])) if info["others"] else ""
-        return {"ok": False, "error": "bu adla satış ilanı yok" + other, "empty": True}
-    return dict(info, ok=True, price=price)
+        lv = split_grade(label)[1]
+        if info["form"] == "plus":
+            err = "+%d ilanı yok (pazarda: %s)" % (lv if lv is not None else info.get("base", 1), _grades_text(info["grades"]))
+        elif lv is not None and info["form"] == "plain":
+            err = "bu eşyanın pazarda + seviyesi yok"
+        else:
+            err = "bu adla satış ilanı yok" + ((" (benzer adlar: %s)" % ", ".join(info["others"])) if info["others"] else "")
+        return dict({"ok": False, "empty": True, "error": err, "grades": info["grades"], "form": info["form"]},
+                    **({"base": info["base"]} if "base" in info else {}))
+    res = dict(info, ok=True, price=price, stale=bool(r.get("stale")), updated=r.get("updated") or "")
+    if r.get("note"):
+        res["note"] = r["note"]
+    return res
 
 
-def fetch_many(cfg, names, stop=None):
-    """Sırayla sorar (aralarında bekleyerek). Dönüş: {ad: sonuç}. stop(): True dönerse yarıda kesilir."""
-    out = {}
-    for i, n in enumerate(names):
-        if stop and stop():
+def ask(cfg, label, base_grade=None):
+    """Tek etiketi bir kez sorar (beklemeden): label_result biçiminde sonuç ya da
+    {"pending": True, "retry": sn, "have": <eski fiyatla sonuç> | None, "why"}."""
+    r = ask_base(cfg, label)
+    if r.get("pending"):
+        have = label_result(r["have"], label, base_grade) if r.get("have") else None
+        return dict(r, have=have if have and have.get("ok") else None)
+    return label_result(r, label, base_grade)
+
+
+def fetch_many(cfg, names, stop=None, progress=None, max_wait=MAX_WAIT, base_grades=None):
+    """Etiketleri ('Ad' / 'Ad (+N)') sorar; her eşya (temel ad) için TEK istek atılır, sıraya girenler servisin
+    söylediği süre kadar beklenip yeniden sorulur. Dönüş: {etiket: sonuç}.
+    stop(): True dönerse yarıda kesilir. progress({"done", "total", "queued", "wait"}): ilerleme bildirimi (etiket sayısı).
+    base_grades: {temel ad: 0 | 1 | None} eşyaların varsayılan seviyesi (ekisiz etiket hangi dereceyle eşleşecek).
+    Sırada bekleme toplamda max_wait saniyeyi aşarsa kalanlar için eldeki eski fiyat ('eski' işaretli) kullanılır;
+    o da yoksa 'yanıt gelmedi' denir."""
+    bgs = base_grades or {}
+    groups = collections.OrderedDict()                       # temel ad -> etiketler
+    for n in names:
+        groups.setdefault(split_grade(n)[0], []).append(n)
+    bases = list(groups)
+    got, pend = {}, {}                                       # got: temel ad -> ask_base sonucu; pend: temel ad -> [zaman, eski sonuç, neden, deneme]
+    stopped = lambda: bool(stop and stop())
+    count = lambda keys: sum(len(groups[b]) for b in keys)
+
+    def tell(wait=0):
+        if progress:
+            try:
+                progress({"done": count(got), "total": len(names), "queued": count(pend), "wait": int(max(0, wait))})
+            except Exception:
+                pass
+
+    def take(b, r, tries=0):
+        """Yanıtı işler. Dönüş: hepsini durduracak hata metni ya da None."""
+        if r.get("pending"):
+            if r.get("soft") and tries >= 3:                 # art arda 'veri yok' yanıtı: daha fazla beklenmez
+                pend.pop(b, None)
+                got[b] = {"ok": False, "error": r.get("why") or "veri kaynağı yanıt vermiyor"}
+                return None
+            pend[b] = [time.time() + r["retry"], r.get("have") or (pend.get(b) or [0, None])[1], r.get("why") or "sırada", tries + 1]
+            return None
+        pend.pop(b, None)
+        got[b] = r
+        return r["error"] if r.get("fatal") else None
+
+    fatal = None
+    for i, b in enumerate(bases):                            # 1. tur: hepsi bir kez sorulur (beklemeden)
+        if stopped():
             break
         if i:
             time.sleep(GAP)
-        out[n] = fetch(cfg, n)
-        if out[n].get("blocked") or (not out[n]["ok"] and not out[n].get("empty") and i == 0):
-            break                              # site reddediyor / yanıt vermiyor: kalanları sorma
+        r = ask_base(cfg, b)
+        fatal = take(b, r)
+        if fatal or (r.get("net") and i == 0):               # anahtar hatası / servise hiç ulaşılamıyor: kalanları sorma
+            fatal = fatal or r["error"]
+            break
+        tell()
+    if fatal:
+        return {n: {"ok": False, "error": fatal} for n in names}
+    deadline = time.time() + max_wait
+    while pend and not stopped() and time.time() < deadline: # 2. tur: sıradakiler, süreleri doldukça yeniden sorulur
+        due = min(v[0] for v in pend.values())
+        tell(due - time.time())
+        while time.time() < min(due, deadline) and not stopped():
+            time.sleep(min(0.5, max(0.05, due - time.time())))
+        for b in [k for k, v in pend.items() if v[0] <= time.time()]:
+            if stopped():
+                break
+            fatal = take(b, ask_base(cfg, b), pend[b][3])
+            if fatal:
+                break
+            time.sleep(GAP)
+        if fatal:
+            break
+    out = {}
+    for b, labels in groups.items():
+        if b in got:
+            for n in labels:
+                out[n] = label_result(got[b], n, bgs.get(b))
+        elif b in pend:                                      # süre doldu / durduruldu: eldeki eski fiyat varsa o kullanılır
+            _t, have, why, _k = pend[b]
+            for n in labels:
+                r = label_result(have, n, bgs.get(b)) if have else None
+                if r and r.get("ok"):
+                    out[n] = dict(r, stale=True, note="tazelenemedi (%s)" % why)
+                elif r:                                      # eski kayıt var ama bu etiketin ilanı yok
+                    out[n] = r
+                else:
+                    out[n] = {"ok": False, "queued": True, "error": "servis sırada bekletiyor (%s): yanıt gelmedi, daha sonra yeniden dene" % why}
+    tell()
     return out
 
 
-# ====================================================================== GB fiyatı (TL) — Fiyat Geçmişi API v1
-_F = {"server": ("server", "server_code", "sunucu"), "name": ("server_name", "server_title", "sunucu_adi"),
-      "source": ("source", "source_name", "kaynak", "site"), "game": ("game", "game_code", "oyun")}
-_SIDE = {"buy": (("buy_price", "buy", "alis", "alış", "buyprice", "alis_fiyat"), ("buy", "alis", "alış")),
-         "sell": (("sell_price", "sell", "satis", "satış", "sellprice", "satis_fiyat"), ("sell", "satis", "satış"))}
-_NOT_PRICE = ("change", "prev", "old", "min", "max", "avg", "diff", "percent", "pct", "_at", "date", "time", "count",
-              "url", "_id", "volume", "open", "close", "high", "low")
-
-
-def _num(v):
-    """Fiyat değeri: sayı ya da sayı gibi yazı ('375.0000', '1.250,50'). 'Stok yok' gibi yazılar None.
-    Tek nokta ondalık ayırıcıdır (API böyle yazar); nokta ancak virgülle birlikteyse ya da birden çoksa binliktir."""
-    if isinstance(v, bool):
-        return None
-    if isinstance(v, (int, float)):
-        return float(v) if 0 < v < 1e7 else None
-    if isinstance(v, dict):
-        for k in ("price", "value", "fiyat", "amount", "last", "current"):
-            if k in v:
-                return _num(v[k])
-        return None
-    s = str(v or "").strip().replace("₺", "").replace("TL", "").replace(" ", "")
-    if "," in s or s.count(".") > 1:
-        s = s.replace(".", "").replace(",", ".")
+def servers(cfg, timeout=10):
+    """Servisin bildirdiği sunucu listesi: [{"value", "label"}] (anahtar gerekmez); alınamazsa []."""
     try:
-        f = float(s)
-        return f if 0 < f < 1e7 else None
-    except ValueError:
-        return None
-
-
-def gb_records(data):
-    """/prices/current yanıtındaki fiyat kayıtları: [{"game", "server", "name", "source", "buy", "sell"}].
-    Yanıtın sarmalına bağlı kalmaz (liste, {"data": [...]}, iç içe sözlükler); üstteki oyun/sunucu bilgisi
-    alttaki kayıtlara taşınır."""
-    out = []
-
-    def walk(o, ctx):
-        if isinstance(o, list):
-            for x in o:
-                walk(x, ctx)
-            return
-        if not isinstance(o, dict):
-            return
-        low = {str(k).lower(): v for k, v in o.items()}
-        ctx = dict(ctx)
-        for f, keys in _F.items():
-            for k in keys:
-                v = low.get(k)
-                if isinstance(v, (str, int)) and not isinstance(v, bool) and str(v).strip():
-                    ctx[f] = str(v).strip()
-                    break
-        rec = {}
-        typ = _norm(low.get("type") or low.get("side") or "")
-        if typ and any(k in low for k in ("price", "fiyat")):          # {type: buy|sell, price: ...}
-            side = next((s for s, (_, parts) in _SIDE.items() if any(p in typ for p in parts)), None)
-            v = _num(low.get("price", low.get("fiyat")))
-            if side and v:
-                rec[side] = v
-        for side, (exact, parts) in _SIDE.items():
-            if side in rec:
-                continue
-            v = next((_num(low[k]) for k in exact if k in low and _num(low[k])), None)
-            if v is None:
-                v = next((_num(x) for k, x in low.items() if any(p in k for p in parts) and not isinstance(x, list)
-                          and not any(b in k for b in _NOT_PRICE) and _num(x)), None)
-            if v:
-                rec[side] = v
-        if rec:
-            out.append({"game": ctx.get("game", ""), "server": ctx.get("server", ""), "name": ctx.get("name", ""),
-                        "source": ctx.get("source", ""), "buy": rec.get("buy"), "sell": rec.get("sell")})
-        for k, v in o.items():
-            if isinstance(v, (list, dict)) and not (rec and str(k).lower() in _SIDE["buy"][0] + _SIDE["sell"][0]):
-                walk(v, ctx)
-    walk(data, {})
-    return out
-
-
-def gb_pick(recs, server="", source=""):
-    """Kayıtlardan istenen sunucuyu (ve varsa kaynağı) seçer.
-    Dönüş: {"ok": True, "buy", "buy_src", "sell", "sell_src", "n", "server"} ya da
-           {"ok": False, "error", "choose": [(kod, ad, alış, satış)]}  (sunucu seçilmemiş, yanıtta birden çok sunucu var)."""
-    def best(rs):
-        b = [(r["buy"], r["source"]) for r in rs if r["buy"]]
-        s = [(r["sell"], r["source"]) for r in rs if r["sell"]]
-        return (max(b) if b else (None, "")), (min(s) if s else (None, ""))   # satarken en iyi alış, alırken en ucuz satış
-
-    if source:
-        w = _norm(source)
-        m = [r for r in recs if w == _norm(r["source"])] or [r for r in recs if w in _norm(r["source"])]
-        if not m:
-            return {"ok": False, "error": "yanıtta '%s' kaynağı yok; gelen kaynaklar: %s" % (
-                source, ", ".join(sorted({r["source"] or "?" for r in recs}))[:160])}
-        recs = m
-    order = []
-    for r in recs:
-        if r["server"] not in order:
-            order.append(r["server"])
-    if server:
-        w = _norm(server)
-        m = [r for r in recs if w in (_norm(r["server"]), _norm(r["name"]))] or \
-            [r for r in recs if w in _norm(r["server"]) or w in _norm(r["name"])]
-        if not m and len(order) <= 1:
-            m = recs                           # API sunucuya göre süzdü; kayıtta sunucu adı yok ya da farklı yazılmış
-        if not m:
-            return {"ok": False, "error": "yanıtta '%s' sunucusu yok; gelenler: %s" % (server, ", ".join(order)[:160])}
-    elif len(order) > 1:
-        ch = []
-        for code in order[:16]:
-            rs = [r for r in recs if r["server"] == code]
-            (b, _), (s, _) = best(rs)
-            ch.append((code, next((r["name"] for r in rs if r["name"]), ""), b, s))
-        return {"ok": False, "choose": ch, "error": "yanıtta %d sunucu var; Sunucu kodu alanına birini yaz" % len(order)}
-    else:
-        m = recs
-    (b, bs), (s, ss) = best(m)
-    return {"ok": True, "buy": b, "buy_src": bs, "sell": s, "sell_src": ss, "n": len(m),
-            "server": next((r["server"] for r in m if r["server"]), "")}
-
-
-def gb_servers(recs):
-    """Yanıttaki sunucular (arayüzdeki liste için): [{"code", "name", "buy", "sell"}] — alış en yüksek, satış en düşük."""
-    out, seen = [], {}
-    for r in recs:
-        code = r["server"] or r["name"]
-        if not code:
-            continue
-        o = seen.get(code)
-        if o is None:
-            o = seen[code] = {"code": code, "name": r["name"] if r["name"] and r["name"] != code else "",
-                              "buy": None, "sell": None}
-            out.append(o)
-        if r["buy"] and (o["buy"] is None or r["buy"] > o["buy"]):
-            o["buy"] = r["buy"]
-        if r["sell"] and (o["sell"] is None or r["sell"] < o["sell"]):
-            o["sell"] = r["sell"]
-    return out[:60]
-
-
-def _challenge(code, headers, raw):
-    """Yanıt API'den değil, sitenin önündeki güvenlik doğrulamasından (Cloudflare) mı geldi?"""
-    try:
-        if str(headers.get("cf-mitigated") or "").lower() == "challenge":
-            return True
-        ctype = str(headers.get("Content-Type") or "").lower()
+        code, _h, body = _get(base_url(cfg) + "/api/v1/meta", "", timeout)
+        return [s for s in (json.loads(body).get("servers") or []) if isinstance(s, dict) and s.get("value")] if code == 200 else []
     except Exception:
-        ctype = ""
-    head = (raw or "")[:600].lower()
-    return code in (403, 503) and "html" in (ctype or head) and (
-        "just a moment" in head or "challenge" in head or "cloudflare" in head or "<!doctype html" in head)
-
-
-def _gb_get(key, params):
-    """Tek istek. Dönüş: (http kodu, başlıklar, gövde metni); ağ hatasında OSError/URLError fırlatır."""
-    q = [p for p in params if p[1]]
-    url = GB_URL + ("?" + urllib.parse.urlencode(q) if q else "")
-    rq = urllib.request.Request(url, headers={"X-API-Key": key, "Accept": "application/json", "User-Agent": "KO-Takip"})
-    try:
-        with urllib.request.urlopen(rq, timeout=15) as r:
-            return r.status, r.headers, r.read(4 * 1024 * 1024).decode("utf-8", "replace")
-    except urllib.error.HTTPError as e:
-        try:
-            raw = e.read(256 * 1024).decode("utf-8", "replace")
-        except Exception:
-            raw = ""
-        return e.code, e.headers, raw
-
-
-def gb_fetch(cfg):
-    """GB'nin TL fiyatını sorar. Dönüş: gb_pick sonucu + "servers" (yanıttaki sunucular) + "raw" (yanıt metni);
-    hata durumunda {"ok": False, "error", "limited": bool, "retry": sn, "blocked": bool, "raw"}.
-    Anahtar hiçbir çıktıya/kayda yazılmaz."""
-    key = str(cfg.get("gb_api_key") or "").strip()
-    if not key:
-        return {"ok": False, "error": "API anahtarı girilmemiş (Ayarlar → GB fiyatı)"}
-    game = str(cfg.get("gb_game") or "").strip()
-    server = str(cfg.get("gb_server") or "").strip()
-    try:
-        code, headers, raw = _gb_get(key, [("game", game)])
-        if code in (400, 404, 422) and server and not _challenge(code, headers, raw):
-            code, headers, raw = _gb_get(key, [("game", game), ("server", server)])   # API sunucusuz isteği kabul etmedi
-    except (urllib.error.URLError, OSError) as e:
-        return {"ok": False, "error": "API'ye ulaşılamadı (%s)" % str(getattr(e, "reason", e))[:60]}
-    if _challenge(code, headers, raw):
-        note = {"not": "API yanıtı değil: sitenin güvenlik doğrulaması (Cloudflare) sayfası döndü", "http": code}
-        return {"ok": False, "blocked": True, "http": code, "raw": json.dumps(note, ensure_ascii=False),
-                "error": "site isteği güvenlik doğrulamasına (Cloudflare) taktı, API'ye ulaşmadı (HTTP %d). Anahtar ya da "
-                         "sunucu hatası değil: site o an herkesi doğruluyor ya da bu bağlantıyı (IP) kısıtlamış olabilir. "
-                         "Daha sonra yeniden dene; sürerse EnUcuzGB'ye API isteklerinin doğrulamaya takıldığını bildir" % code}
-    if code >= 400:
-        try:
-            err = json.loads(raw).get("error")
-            msg = str(err.get("message", "") if isinstance(err, dict) else err or "")[:100]
-        except Exception:
-            msg = ""
-        if code == 429:
-            try:
-                retry = min(3600, max(30, int(float(headers.get("Retry-After") or 60))))
-            except (TypeError, ValueError, AttributeError):
-                retry = 60
-            return {"ok": False, "limited": True, "retry": retry, "raw": raw,
-                    "error": "istek sınırı aşıldı (429); %d sn sonra yeniden denenebilir" % retry}
-        hint = {401: "API anahtarı kabul edilmedi", 403: "bu anahtarın bu oyun/sunucu için yetkisi yok",
-                404: "oyun ya da sunucu kodu bulunamadı", 400: "oyun ya da sunucu kodu geçersiz",
-                422: "oyun ya da sunucu kodu geçersiz"}.get(code, "")
-        return {"ok": False, "raw": raw, "error": "API %d yanıtı verdi%s%s" % (
-            code, (": " + msg) if msg else "", (" — " + hint) if hint else "")}
-    try:
-        data = json.loads(raw)
-    except ValueError:
-        return {"ok": False, "raw": raw[:2000], "error": "yanıt okunamadı (JSON değil)"}
-    if isinstance(data, dict) and data.get("success") is False:
-        err = data.get("error")
-        return {"ok": False, "raw": raw, "error": "API hata döndü: %s" % str(
-            err.get("message", "") if isinstance(err, dict) else err or "")[:100]}
-    recs = gb_records(data)
-    if not recs:
-        return {"ok": False, "raw": raw, "error": "yanıtta fiyat yok (oyun kodunu denetle; yanıt gb_yanit.json dosyasında)"}
-    res = gb_pick(recs, server, str(cfg.get("gb_source") or "").strip())
-    res["servers"] = gb_servers(recs)
-    res["raw"] = raw
-    return res
+        return []

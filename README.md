@@ -4,7 +4,8 @@ Knight Online için farm takip uygulaması (Windows). Sadece oyun görüntüsün
 oyuna dokunmaz, oyun belleğini okumaz.
 
 - Drop ve coin sayımı (kişi bazında), tahmini kazanç; saatlik hız "coin + drop" ve "sadece coin" olarak ayrı ayrı
-- Kesilen mob sayacı (saatte kaç mob, mob başına coin); kazancın TL karşılığı (GB fiyatı, sunucu seçimi arayüzde)
+- Kesilen mob sayacı (saatte kaç mob, mob başına coin); kazancın TL karşılığı (GB fiyatı elle girilir)
+- Değerli eşyaların piyasa fiyatı Pazar Fiyat API'sinden (kendi API anahtarınla; *Ayarlar → Fiyatlar*)
 - Ben / Parti görünümü (parti kazancında diğer üyeler için coin tahmini)
 - Ölüm, bağlantı kopması, oyun donması, parti, envanter, Genie ve can uyarıları (ses, şerit, Telegram)
 - Bölgelerin otomatik bulunması; oyunun üstünde saydam mini pencere (kritik sayılar) ve üstte duran küçük pencere
@@ -12,6 +13,7 @@ oyuna dokunmaz, oyun belleğini okumaz.
 - Masraf ve net kazanç (Genie, Magic Hammer, iksirler); Telegram'da düğmeli menü; isteğe bağlı telefon araması
   (kritik uyarıda ikinci Telegram hesabın ana hesabını arar; görürsen iptal olur)
 - Eşya türleri: normal, değerli, kazanç dışı (sayılır ama kazanca katılmaz), değersiz
+- + seviyesi: her drop +1 sayılır; farklı düşen drop elle işaretlenir, eşyaya + seviyesine göre fiyat girilebilir
 - Oturum raporları, geçmiş, spot karşılaştırması
 - Uygulama içinden güncelleme; fiyat listesi güncellemeyle birlikte gelir
 

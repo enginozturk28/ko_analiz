@@ -60,6 +60,7 @@ if IS_WIN:
 
     _sig(user32.EnumWindows, [WNDENUMPROC, wintypes.LPARAM], wintypes.BOOL)
     _sig(user32.IsWindow, [wintypes.HWND], wintypes.BOOL)
+    _sig(user32.InternalGetWindowText, [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int], ctypes.c_int)
     _sig(user32.IsWindowVisible, [wintypes.HWND], wintypes.BOOL)
     _sig(user32.IsIconic, [wintypes.HWND], wintypes.BOOL)
     _sig(user32.IsHungAppWindow, [wintypes.HWND], wintypes.BOOL)
@@ -112,9 +113,13 @@ if IS_WIN:
         return name
 
     def _title(hwnd):
-        n = user32.GetWindowTextLengthW(hwnd)
-        buf = ctypes.create_unicode_buffer(n + 1)
-        user32.GetWindowTextW(hwnd, buf, n + 1)
+        """Pencere başlığı — pencereye MESAJ GÖNDERMEDEN (InternalGetWindowText).
+        GetWindowText, pencere KENDİ sürecimize aitse (tepsi simgesinin gizli penceresi, mini pencere) o pencerenin iş
+        parçacığına WM_GETTEXT gönderir ve yanıtını bekler. O iş parçacığı o sırada motorun kilidini bekliyorsa, kilidi
+        tutan iş parçacığı da burada onun yanıtını beklediği için uygulama kilitleniyordu (4.15'e kadar: mini pencere
+        açıkken gelen bir uyarıda ya da tepsi menüsüne tıklanırken; sekmeler 'yükleniyor'da kalıyor, çıkış da çalışmıyordu)."""
+        buf = ctypes.create_unicode_buffer(512)
+        user32.InternalGetWindowText(hwnd, buf, 512)
         return buf.value
 
     def _class(hwnd):
