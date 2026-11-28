@@ -354,9 +354,11 @@ PAGES.canli = {
     const co = x.cost || {}, k6 = $('#lv-k6');                // masraf (Genie, Magic Hammer, iksirler) ve net kazanç
     k6.style.display = co.on ? '' : 'none';
     if (co.on) {
-      const net = co.coin != null ? r.total - co.coin : null;
-      put(k6, '<button type="button" class="tile" data-act="costdlg" title="Masraf dökümü ve net kazanç"><div class="k">Masraf</div><div class="v">≈ ' + fTL(co.tl) + ' ₺' + (co.partial ? '<small> + iksir</small>' : '') + '</div><div class="s">' +
-        (net != null && tlOn ? 'net ≈ <b class="' + (net >= 0 ? 'good' : 'bad') + '" style="font-weight:600">' + (net < 0 ? '−' : '') + fTL(Math.abs(tlOf(net))) + ' ₺</b>' : co.rows.map(q => q.label).join(' · ')) + ' ▾</div></button>');
+      // Parti görünümünde masraf tahminidir: her üyenin senin kadar masraf yaptığı varsayılır (co.party = masrafın × üye sayısı)
+      const pc = !mine() && co.party ? co.party : null, cc = pc || co;
+      const net = cc.coin != null ? r.total - cc.coin : null;
+      put(k6, '<button type="button" class="tile" data-act="costdlg" title="Masraf dökümü ve net kazanç' + (pc ? ' · parti masrafı tahminidir: senin masrafın × ' + fK(pc.k) + ' üye' : '') + '"><div class="k">' + (pc ? 'Parti masrafı' : 'Masraf') + '</div><div class="v">≈ ' + fTL(cc.tl) + ' ₺' + (co.partial ? '<small> + iksir</small>' : '') + '</div><div class="s">' +
+        (net != null && tlOn ? 'net ≈ <b class="' + (net >= 0 ? 'good' : 'bad') + '" style="font-weight:600">' + (net < 0 ? '−' : '') + fTL(Math.abs(tlOf(net))) + ' ₺</b>' : co.rows.map(q => q.label).join(' · ')) + (pc ? ' · ×' + fK(pc.k) : '') + ' ▾</div></button>');
     }
     // ---- ek bilgiler
     let h = '';
@@ -445,6 +447,7 @@ PAGES.canli = {
   }
 };
 
+const fK = k => String(Math.round(k * 10) / 10).replace('.', ',');      // üye sayısı çarpanı: 5,8
 // Masraf dökümü ve net kazanç (Canlı sayfasındaki Masraf karosu)
 function costDialog() {
   modal('<h2>Masraf ve net kazanç</h2><div id="co-body"></div><div style="display:flex;flex-wrap:wrap;gap:8px;margin-top:16px"><button class="btn gold" data-act="close">Tamam</button><div class="grow"></div><button class="btn ghost" data-act="goto" data-v="ayarlar">Masraf ayarları</button></div>', true);
@@ -453,14 +456,16 @@ function costDialog() {
     if (!el) return;
     if (!co || !co.on) return put(el, '<p class="mut">Masraf hesabı kapalı (Ayarlar → Masraf).</p>');
     const r = x.rates[mine() ? 'me' : 'party'], tlOn = tlOf(1) != null;
+    const pc = !mine() && co.party ? co.party : null, cc = pc || co;      // parti görünümü: tahmini parti masrafı
     let h = '<table class="t"><thead><tr><th>Kalem</th><th class="r">Miktar</th><th class="r">Birim</th><th class="r">Coin</th><th class="r">TL</th></tr></thead><tbody>';
     for (const q of co.rows) h += '<tr><td>' + q.label + (q.items ? '<div class="mut" style="font-size:12px">' + Object.entries(q.items).map(([n, c]) => esc(n) + ' ×' + c).join(', ') + '</div>' : '') + '</td><td class="r num">' + (q.k === 'genie' ? hms(q.n) : fInt(q.n) + ' adet') +
       '</td><td class="r num mut">' + (q.unit != null ? fTL(q.unit) + ' ₺' + (q.k === 'genie' ? '/sa' : '') : '') + '</td><td class="r num mut">' + (q.coin != null ? fCoin(q.coin) : '') + '</td><td class="r num">' + (q.tl != null ? fTL(q.tl) + ' ₺' : '—') + '</td></tr>';
-    h += '<tr class="who"><td>Toplam masraf</td><td></td><td></td><td class="r num">' + (co.coin != null ? fCoin(co.coin) : '') + '</td><td class="r num">≈ ' + fTL(co.tl) + ' ₺' + (co.partial ? ' + iksir' : '') + '</td></tr>';
+    h += '<tr class="who"><td>' + (pc ? 'Senin masrafın' : 'Toplam masraf') + '</td><td></td><td></td><td class="r num">' + (co.coin != null ? fCoin(co.coin) : '') + '</td><td class="r num">≈ ' + fTL(co.tl) + ' ₺' + (co.partial ? ' + iksir' : '') + '</td></tr>';
+    if (pc) h += '<tr class="who"><td>Parti masrafı <span class="mut" style="font-weight:400">(tahmini)</span></td><td class="r num mut">× ' + fK(pc.k) + ' üye</td><td></td><td class="r num">' + (pc.coin != null ? fCoin(pc.coin) : '') + '</td><td class="r num">≈ ' + fTL(pc.tl) + ' ₺' + (co.partial ? ' + iksir' : '') + '</td></tr>';
     h += '<tr><td>' + (mine() ? 'Tahmini kazancın' : 'Partinin kazancı') + '</td><td></td><td></td><td class="r num">' + fCoin(r.total) + '</td><td class="r num">' + (tlOn ? '≈ ' + fTL(tlOf(r.total)) + ' ₺' : '—') + '</td></tr>';
-    if (co.coin != null) { const net = r.total - co.coin; h += '<tr class="who"><td>Net kazanç</td><td></td><td></td><td class="r num ' + (net >= 0 ? 'good' : 'bad') + '">' + (net < 0 ? '−' : '') + fCoin(Math.abs(net)) + '</td><td class="r num ' + (net >= 0 ? 'good' : 'bad') + '">' + (tlOn ? (net < 0 ? '−' : '') + '≈ ' + fTL(Math.abs(tlOf(net))) + ' ₺' : '—') + '</td></tr>'; }
+    if (cc.coin != null) { const net = r.total - cc.coin; h += '<tr class="who"><td>Net kazanç</td><td></td><td></td><td class="r num ' + (net >= 0 ? 'good' : 'bad') + '">' + (net < 0 ? '−' : '') + fCoin(Math.abs(net)) + '</td><td class="r num ' + (net >= 0 ? 'good' : 'bad') + '">' + (tlOn ? (net < 0 ? '−' : '') + '≈ ' + fTL(Math.abs(tlOf(net))) + ' ₺' : '—') + '</td></tr>'; }
     h += '</tbody></table><p class="mut" style="font-size:12.5px;margin:12px 0 0">Genie masrafı takip süresinden hesaplanır. Magic Hammer ve iksirler mesaj kutusundaki “Using …” satırlarından sayılır. Bir iksirin sayılması için Eşyalar’da o eşyaya fiyat ver ve <b>Kullanım</b>: “Can potu / Mana potu” seç.' +
-      (mine() ? '' : ' Parti görünümünde yalnızca senin masrafın düşülür.') + (tlOn ? '' : ' <span class="warn">GB fiyatı olmadığı için coin ↔ TL çevrilemiyor; TL karosundan elle fiyat girebilirsin.</span>') + '</p>';
+      (mine() ? '' : pc ? ' <b>Parti masrafı tahminidir:</b> oyun diğer üyelerin harcamasını göstermez; coin tahminindeki gibi her üyenin senin kadar masraf yaptığı varsayılır (senin masrafın × üye sayısı). Ayarlar → Masraf’tan kapatılabilir.' : ' Parti görünümünde yalnızca senin masrafın düşülür.') + (tlOn ? '' : ' <span class="warn">GB fiyatı olmadığı için coin ↔ TL çevrilemiyor; TL karosundan elle fiyat girebilirsin.</span>') + '</p>';
     put(el, h);
   };
   delete html['co-body'];
@@ -764,7 +769,8 @@ const SET = [
   ['Masraf', 'Genie, Magic Hammer ve iksirler', [
     ['Masraf hesabı', [
       ['cost_enabled', 'Masrafı hesapla', 'Canlı sayfasında masraf ve net kazanç görünür', 'bool'],
-      ['cash_tl', '1 Cash kaç TL', 'örn. 0,5875', 'text']], 'cost'],
+      ['cash_tl', '1 Cash kaç TL', 'örn. 0,5875', 'text'],
+      ['cost_party', 'Parti görünümünde masrafı üye sayısıyla çarp', 'tahmini: her üyenin senin kadar masraf yaptığı varsayılır', 'bool']], 'cost'],
     ['Genie', [
       ['cost_genie', 'Genie masrafını say', 'süreden: takip süresi boyunca çalıştığı varsayılır', 'bool'],
       ['genie_cash', '1 paket Genie kaç Cash', '', 'int'], ['genie_hours', '1 paket kaç saat çalışır', '', 'int']]],

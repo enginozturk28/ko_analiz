@@ -1,5 +1,32 @@
-KO TAKIP v4.13 - kullanim
+KO TAKIP v4.14 - kullanim
 =========================
+
+4.14 YENILIK - PARTI MASRAFI (TAHMINI)
+- Parti gorunumunde kazanc ve saatlik hiz partiye gore gosteriliyor, ama masraf yalnizca seninkiydi (net = parti
+  kazanci - senin masrafin; parti neti oldugundan iyi gorunuyordu). Artik coin tahminindeki gibi HER UYENIN SENIN
+  KADAR masraf yaptigi varsayilir: parti masrafi = senin masrafin x uye sayisi. Uye sayisi coin tahminindeki
+  ortalamadir (uye girip ciktikca degisir). Canli'daki Masraf karosu parti gorunumunde 'Parti masrafi ... x5' yazar;
+  dokumde 'Senin masrafin' ve 'Parti masrafi (tahmini)' ayri satirlardir. Mini pencere, Telegram durumu ve rapor da
+  ayni hesabi kullanir. 'Ben' gorunumu degismedi. Ayarlar -> Masraf -> 'Parti gorunumunde masrafi uye sayisiyla
+  carp' ile kapatilabilir.
+
+4.14 DUZELTME (YARIM GORUNEN SON SATIR, ORTULEN KUTU)
+- EN YENI SATIR YARIM GORUNUNCE OKUNAMIYORDU: mesaj kutusunun yuksekligi satir araliginin tam kati degilse oyun en
+  alttaki (en yeni) satiri yarim cizer; harflerin alt uzantisi gorunmez ('Picked up' -> 'Picked un', 'got' -> 'aot').
+  Bu satirlarin bir kismi taninmadigi icin coin ve drop eksik sayiliyordu (21 satirlik bir kutuda sayilan coin, altin
+  artisinin %17 altinda kalmisti). Artik yarim gorunen satir, ardindan yeni satir gelip tam gorunene kadar bekletilir
+  (akis durduysa ~2 sn sonra oldugu gibi okunur); 'Picked un' ve 'aot' okunuslari da taninir.
+- KUTUNUN USTU ORTULUNCE SATIR KACIYORDU: beceri penceresi, ipucu kutusu gibi bir pencere mesaj kutusunun ust
+  bolumunu ortunce kareler eslestirilemiyor ('hizalanamayan'), birkac kare sonra vazgecilip o sirada gelen satirlar
+  kaciriliyordu. Artik kutunun alt bolumu gorunuyorsa kayma oradan bulunur ve yeni satirlar okunmaya devam eder.
+- DONEN SATIRLAR: hep ayni uc satirin dondugu kutularda ('Using Minor Healing / 100 SP Used / 60 HP Recovered')
+  4.13'teki cift sayim emniyeti yeni gelen satirlarin bir kismini 'goruldu' sayip atliyordu (iksir/beceri sayaclari
+  eksik kalabiliyordu). Emniyet artik yalnizca kutuda tek olan satirlara uygulanir.
+- Yanlis kayma secimi sikilastirildi: en az 4 satir ortusmeli ve ortusen bolumun en alt satiri eslesmeli.
+- TESHIS: durum satirinda 'hizalanamayan N (vazgecilen M)' yazar. 'Vazgecilen' = art arda eslesmeyince gorunen
+  satirlarin okundu sayildigi olaylar (asil satir kaybi bunlardadir). Her olayda kutunun onceki ve o anki goruntusu
+  Raporlar\teshis_hizalama klasorune kaydedilir (en cok 20 olay, dakikada en cok bir); neden oldugu sonradan gorulur.
+
 
 4.13 DUZELTME (YANLIS ISIMLER VE CIFT SAYIM)
 - MESAJ KUTUSU YANLIS OKUNUYORDU: kutuda kisa satirlar cogalinca ('40 SP Used', '33 SP Recovered', 'Stop Attack' ...)

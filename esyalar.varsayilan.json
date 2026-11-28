@@ -105,12 +105,30 @@
    "valuable": true
   },
   {
+   "aliases": [
+    "Blessed Enchant Scroll(HP"
+   ],
+   "junk": false,
+   "name": "Blessed Enchant Scroll(HP)",
+   "price": 200000,
+   "track": false,
+   "valuable": false
+  },
+  {
    "aliases": [],
    "junk": false,
    "name": "Blessed Upgrade Scroll",
    "price": 2350000,
    "track": false,
    "valuable": true
+  },
+  {
+   "aliases": [],
+   "junk": false,
+   "name": "Bone of Dragon tooth",
+   "price": 15000,
+   "track": false,
+   "valuable": false
   },
   {
    "aliases": [],
@@ -291,6 +309,14 @@
   {
    "aliases": [],
    "junk": false,
+   "name": "Flame Resistance Potion",
+   "price": 650,
+   "track": false,
+   "valuable": false
+  },
+  {
+   "aliases": [],
+   "junk": false,
    "name": "Flame Sword",
    "price": 16135,
    "track": false,
@@ -426,6 +452,14 @@
   },
   {
    "aliases": [],
+   "junk": true,
+   "name": "Hell Hound's Teeth",
+   "price": 0,
+   "track": false,
+   "valuable": false
+  },
+  {
+   "aliases": [],
    "junk": false,
    "name": "Horn Bow",
    "price": 9460,
@@ -517,6 +551,14 @@
    "junk": false,
    "name": "Long Spear",
    "price": 147851,
+   "track": false,
+   "valuable": false
+  },
+  {
+   "aliases": [],
+   "junk": false,
+   "name": "Low Quality Gem",
+   "price": 5000,
    "track": false,
    "valuable": false
   },
@@ -662,6 +704,14 @@
   {
    "aliases": [],
    "junk": false,
+   "name": "Prayer of grace",
+   "price": 0,
+   "track": false,
+   "valuable": false
+  },
+  {
+   "aliases": [],
+   "junk": false,
    "name": "Priest Bone crasher",
    "price": 444450,
    "track": false,
@@ -783,7 +833,7 @@
    "aliases": [],
    "junk": false,
    "name": "Raptor",
-   "price": 11300000,
+   "price": 7000000,
    "track": false,
    "valuable": true
   },
@@ -878,6 +928,14 @@
   {
    "aliases": [],
    "junk": false,
+   "name": "Spell of life",
+   "price": 5000,
+   "track": false,
+   "valuable": false
+  },
+  {
+   "aliases": [],
+   "junk": false,
    "name": "Spetum",
    "price": 33000,
    "track": false,
@@ -902,6 +960,14 @@
   {
    "aliases": [],
    "junk": false,
+   "name": "Stone of life",
+   "price": 5000,
+   "track": false,
+   "valuable": false
+  },
+  {
+   "aliases": [],
+   "junk": false,
    "name": "Sword Breaker",
    "price": 101000,
    "track": false,
@@ -920,6 +986,14 @@
    "junk": false,
    "name": "Tabar",
    "price": 0,
+   "track": false,
+   "valuable": false
+  },
+  {
+   "aliases": [],
+   "junk": false,
+   "name": "Talisman of Destruction",
+   "price": 2500,
    "track": false,
    "valuable": false
   },

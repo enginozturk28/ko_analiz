@@ -13,6 +13,19 @@ def _strict(a, b):
     return float(np.abs(a - b).reshape(12, 16, 8).mean(axis=(0, 2)).max())
 
 
+def _loose(a, b):
+    """Gevşek karşılaştırma (arkadan geçen parlaklık, kaydırma çubuğu gibi lekelere dayanıklı): yazı bulunan blokların
+    en iyi dörtte üçünün ortalama farkı. Boş bloklar sayılmaz: core.sig_dist bütün 16 bloğun en iyi 12'sine bakar ve
+    kısa satırlarda (16 bloğun 4'ü yazı) birbirinden farklı iki satırı 'aynı' sayar; bu yüzden yanlış kaymalar
+    seçilebiliyordu."""
+    d = np.abs(a - b).reshape(12, 16, 8).mean(axis=(0, 2))
+    ink = np.maximum(a, b).reshape(12, 16, 8).mean(axis=(0, 2)) >= 6.0
+    d = np.sort(d[ink])
+    if len(d) == 0:
+        return 0.0
+    return float(d[:max(1, int(np.ceil(len(d) * 0.75)))].mean())
+
+
 class LineReader(object):
     """Kayan bir yazı kutusundan (mesaj kutusu, sohbet) yalnızca YENİ satırları okur.
 
@@ -24,6 +37,8 @@ class LineReader(object):
     (çift saymaktansa nadiren bir satır kaçırmak)."""
     MAX_WAIT = 3
     HIST = 4                        # önceki kaç karenin satırlarıyla karşılaştırılır
+    RUN_MIN = 4                     # kısmi hizalama: kutunun dibinden yukarı art arda en az bu kadar satır birebir eşleşmeli
+    HOLD_MAX = 8                    # altta yarım görünen satır en çok bu kadar kare bekletilir (sonra olduğu gibi okunur)
 
     def __init__(self, crop_right=38):
         self.crop_right = crop_right
@@ -39,7 +54,10 @@ class LineReader(object):
         self.gaps = 0
         self.cache = collections.deque(maxlen=300)        # (imza, metin)
         self.stats = {"rows": 0, "blue": 0, "ocr": 0, "align_fail": 0, "last": "", "cached": 0,
-                      "skipped": 0, "late": 0, "pitch": 0.0, "veto": 0}
+                      "skipped": 0, "late": 0, "pitch": 0.0, "veto": 0, "giveup": 0, "partial": 0, "held": 0}
+        self._hold = None               # altta yarım görünen, bekletilen satır: [imza, kaç karedir]
+        self._ok_frame = None           # son hizalanan kare (teşhis için)
+        self.on_giveup = None           # teşhis: fn(son_hizalanan_kare, şimdiki_kare) — hizalamadan vazgeçildiğinde
 
     def reset(self):
         self.prev = None
@@ -93,31 +111,65 @@ class LineReader(object):
             self._phase = ph
         return self._phase
 
-    @classmethod
-    def _align(cls, ps, pb, ph, cs, cb, ch):
-        """Önce piksel-sıkı karşılaştırma (hasar sayıları farklı satırlar karışmaz), olmazsa gevşek."""
-        r = cls._align1(ps, pb, ph, cs, cb, ch, lambda a, b: _strict(a, b) <= 10.0)
-        if r is None:
-            r = cls._align1(ps, pb, ph, cs, cb, ch, lambda a, b: core.sig_dist(a, b) <= 22.0)
-        return r
+    def _shift(self, ps, pb, ph, cs, cb, ch, whole=True):
+        """Kutunun bir önceki kareye göre kaç satır kaydığı (None: bulunamadı).
+        1) Piksel-sıkı karşılaştırma (hasar sayıları farklı satırlar karışmaz): iki karede de görünen satırların en az
+           %85'i eşleşmeli.
+        2) Kısmi hizalama: kutunun ÜST bölümü başka bir pencereyle örtülmüşse (beceri penceresi, ipucu kutusu) satırların
+           çoğu eşleşmez. Yeni satırlar alttan geldiği için alt bölümün görünmesi yeter: kutunun dibinden yukarı doğru
+           art arda en az RUN_MIN satır birebir eşleşiyorsa kayma oradan bulunur; en uzun eşleşme, eşitlikte en az
+           kayma seçilir. (4.13'e kadar böyle karelerde hizalamadan vazgeçiliyor, o sırada gelen satırlar kaçıyordu.)
+        3) Son çare: gevşek karşılaştırma (yine en az %85)."""
+        N = len(cs)
+        r = self._align1(ps, pb, ph, cs, cb, ch, lambda a, b: _strict(a, b) <= 10.0)
+        if r is not None:
+            return N - r
+        best, bestn = None, 0
+        for sft in range(0, N):
+            n = 0
+            for i in range(N - sft - 1, -1, -1):              # örtüşen bölgenin dibinden yukarı
+                j = i + sft
+                if not (ph[j] and ch[i]):
+                    continue                                  # boş hücre koşuyu bölmez
+                if pb[j] == cb[i] and _strict(ps[j], cs[i]) <= 10.0:
+                    n += 1
+                else:
+                    break
+            if n >= self.RUN_MIN and n > bestn:               # eşitlikte daha az kayma
+                best, bestn = sft, n
+        if best is not None:
+            self.stats["partial"] += 1
+            return best
+        # (kesirli satır aralığında satırlar kareden kareye bir piksel oynar: orada eski, daha hoşgörülü ölçü kullanılır)
+        same = (lambda a, b: _loose(a, b) <= 22.0) if whole else (lambda a, b: core.sig_dist(a, b) <= 22.0)
+        r = self._align1(ps, pb, ph, cs, cb, ch, same)
+        return None if r is None else N - r
 
     @staticmethod
     def _align1(ps, pb, ph, cs, cb, ch, same, min_ratio=0.85):
         """Izgara satırlarında kayma miktarı -> yeni satırların başladığı indeks (None: bulunamadı).
-        Sadece iki karede de görünen satırlar karşılaştırılır; eşitlikte daha az kayma seçilir."""
+        Sadece iki karede de görünen satırlar karşılaştırılır; eşitlikte daha az kayma seçilir.
+        İki koşul daha aranır (4.14): (a) en az 4 satır karşılaştırılabilmeli — 2-3 satırlık örtüşmede dönen satırlar
+        ('100 SP Used' ...) yüzünden kutu 14 satır kaymış sanılıp eski satırlar yeniden okunabiliyordu; (b) örtüşen
+        bölgenin EN ALT satırı eşleşmeli — satırlar yerinde değişmez, yalnızca yukarı kayar: en alttaki eski satır
+        yeni yerinde durmuyorsa o kayma yanlıştır (kutunun üstünü örten duran bir pencere 'kayma yok' diye oy veriyor,
+        en alta gelen yeni satır okunmadan 'okundu' sayılıyordu)."""
         N = len(cs)
+        need = 4 if N >= 8 else 2
         best, bests = None, 0.0
         for sft in range(0, N):
             ov = N - sft
             ok = n = 0
+            last = False
             for i in range(ov):
                 j = i + sft
                 if not (ph[j] and ch[i]):
                     continue
                 n += 1
-                if pb[j] == cb[i] and same(ps[j], cs[i]):
+                last = pb[j] == cb[i] and same(ps[j], cs[i])
+                if last:
                     ok += 1
-            if n < min(4, max(2, ov // 3)):
+            if n < need or not last:
                 continue
             r = ok / float(n)
             if r >= min_ratio and r > bests + 1e-9:
@@ -127,23 +179,37 @@ class LineReader(object):
     def _seen_before(self, cur, cand):
         """Aday (henüz 'okundu' işareti olmayan) satırlardan, son karelerde zaten görünmüş olanlar (satır_no kümesi).
         cur: bu karenin bütün satırları [(satır_no, imza)]; cand: aday satır no'ları.
-        Bir satır kutuda sadece yukarı kayar: önceki karedeki konumu >= şimdiki konum. Aynı yazılı satırlar bire bir
-        eşlenir; böylece aynı metinli YENİ bir satır (en altta) eskisiyle karışmaz. Bire bir eşleme için adaylarla aynı
-        yazıyı taşıyan (okunmuş) satırlar da eşleştirmeye girer."""
+        Hizalama yanılsa bile aynı satırın yeniden sayılmasını önleyen emniyettir. Bir satır kutuda sadece yukarı
+        kayar: son karelerde AYNI ya da DAHA AŞAĞI bir konumda birebir aynı satır varsa aday zaten görülmüştür.
+        Yalnızca kutuda TEK olan satırlara uygulanır: aynı yazı kutuda birden çok kez geçiyorsa ('Using Minor Healing /
+        100 SP Used / 60 HP Recovered' döngüsü, art arda aynı tutarda coin) eskisiyle yenisi ayırt edilemez; orada
+        hizalamaya güvenilir. (4.13'te bu emniyet, dönen satırların yeni gelenlerini de 'görüldü' sayıp atlıyordu.)"""
         if not cand or not self.blue_hist:
             return set()
         sig = dict(cur)
-        rel = [(i, sg) for i, sg in cur if any(i == c or _strict(sg, sig[c]) <= 8.0 for c in cand)]
         seen = set()
-        for old in self.blue_hist:
-            used = set()
-            for i, sg in rel:
-                for j, osig in old:
-                    if j >= i and j not in used and _strict(sg, osig) <= 8.0:
-                        used.add(j)
-                        seen.add(i)
-                        break
-        return seen & set(cand)
+        for c in cand:
+            if any(i != c and _strict(sg, sig[c]) <= 8.0 for i, sg in cur):
+                continue
+            for old in self.blue_hist:
+                hit = [j for j, osig in old if _strict(sig[c], osig) <= 8.0]
+                if len(hit) == 1 and hit[0] >= c:             # o karede de tekti ve aynı yerde / daha aşağıdaydı
+                    seen.add(c)
+                    break
+        return seen
+
+    def _held(self, sig):
+        """Altta yarım görünen satır bekletilsin mi? Aynı satır HOLD_MAX kareden uzun bekliyorsa (kutu kaymıyor:
+        ardından yeni satır gelmedi) artık bekletilmez, olduğu gibi okunur."""
+        h = self._hold
+        if h is not None and _strict(h[0], sig) <= 8.0:
+            h[1] += 1
+        else:
+            self._hold = h = [sig, 1]
+        if h[1] > self.HOLD_MAX:
+            self._hold = None
+            return False
+        return True
 
     def read(self, frame, want):
         """want(mavi_mi) -> bool : o satır okunsun mu. Dönüş: [(mavi_mi, metin)]"""
@@ -177,6 +243,8 @@ class LineReader(object):
         S = max(6, int(round(0.75 * p)))                      # imza penceresi: satır başından itibaren harf gövdesi
         empty = np.zeros((12, 128), np.float32)
         sigs, blue, has, span, tops = [empty] * N, [False] * N, [False] * N, [None] * N, [0] * N
+        P = int(round(p))
+        cmpf = [False] * N                                    # hizalamada karşılaştırılabilir: imza penceresi kutunun içinde
         for k, a, b, top in rows:
             if not 0 <= k < N:
                 continue
@@ -187,28 +255,37 @@ class LineReader(object):
             if w1 - w0 < 3:
                 w0, w1 = a, b
             sigs[k] = core.row_sig(mask[w0:w1])
+            cmpf[k] = w1 - w0 >= S
             blue[k] = bool(core.row_is_blue(frame[a:b], mask[a:b]))
             has[k], span[k] = True, (a, b)
         self.stats["blue"] = sum(blue)
         cur = [(i, sigs[i]) for i in range(N) if has[i]]
         if self.prev is None or len(self.prev[0]) != N:
-            self.prev = (sigs, blue, list(has), has)          # ilk kare: görünenler okunmuş sayılır
+            self.prev = (sigs, blue, list(has), cmpf)         # ilk kare: görünenler okunmuş sayılır
             self.blue_hist.appendleft(cur)
+            self._ok_frame = frame
             return []
-        psigs, pblue, pdone, phas = self.prev
-        idx = self._align(psigs, pblue, phas, sigs, blue, has)
-        if idx is None:
+        psigs, pblue, pdone, pcmp = self.prev
+        sft = self._shift(psigs, pblue, pcmp, sigs, blue, cmpf, whole=abs(p - round(p)) <= 0.15)
+        if sft is None:
             self.stats["align_fail"] += 1
             self.gaps += 1
             self.fails += 1
             if self.fails <= self.MAX_WAIT:
                 return []                                     # eski hafızayla sonraki kareyi dene
-            self.prev = (sigs, blue, list(has), has)          # vazgeç: görünenleri okunmuş say
+            self.stats["giveup"] += 1
+            if self.on_giveup:
+                try:
+                    self.on_giveup(self._ok_frame, frame)
+                except Exception:
+                    pass
+            self.prev = (sigs, blue, list(has), cmpf)         # vazgeç: görünenleri okunmuş say
             self.blue_hist.appendleft(cur)
+            self._ok_frame = frame
             self.fails = 0
             return []
         self.fails = 0
-        sft = N - idx
+        idx = N - sft
         # 'Okundu' işareti kutu kaydıkça satırla birlikte taşınır; işareti olmayan satır YENİDİR (mavi olsun olmasın).
         # 4.12'ye kadar mavi olmayan satırlar 'kaymadan sonra en altta kalan hücreler' diye seçiliyordu; ızgaranın son
         # hücresi boş kalan kutularda (kutu yüksekliği satır aralığının tam katı değilse) yeni gelen satırların çoğu
@@ -216,7 +293,7 @@ class LineReader(object):
         done = [pdone[i + sft] if i + sft < N else False for i in range(N)]
         cand = [i for i in range(N) if has[i] and not done[i]]
         seen = self._seen_before(cur, cand)
-        out, todo = [], []
+        out, todo, held = [], [], set()
         dec = {"idx": idx, "N": N, "new_blue": [], "veto": []}
         for i in cand:
             if not want(blue[i]):
@@ -226,7 +303,13 @@ class LineReader(object):
             if tops[i] < 0:                                   # üst kenarda kesik: kayıp giden ESKİ satırdır, yarım okunmaz
                 done[i] = True
                 continue
-            if b >= H and b - a < 0.6 * p:                    # alt kenarda yarım görünen yeni satır: tam görününce okunur
+            # Altta yarım görünen yeni satır: oyun, kutunun yüksekliği satır aralığının tam katı değilse EN YENİ satırı
+            # yarım çizer (alt uzantılar kesik: 'Picked up' -> 'Picked un', 'got' -> 'aot' okunur ve satır sayılmaz).
+            # Bir sonraki satır gelince yukarı kayıp tam görünür; o zaman okunur. Kutu kaymıyorsa HOLD_MAX kare sonra
+            # olduğu gibi okunur.
+            if b >= H - 1 and tops[i] - 1 + P > H and self._held(sigs[i]):
+                self.stats["held"] += 1
+                held.add(i)
                 continue
             if i in seen:                                     # hizalama yanılsa bile: bu satır zaten görülmüştü
                 done[i] = True
@@ -254,7 +337,10 @@ class LineReader(object):
                 out[pos] = (blue[i], text)
         if out:
             self.stats["last"] = out[-1][1][:40]
-        self.prev = (sigs, blue, done, has)
+        self.prev = (sigs, blue, done, cmpf)
+        self._ok_frame = frame
+        if held:                                              # bekletilen satır henüz okunmadı: 'görüldü' geçmişine girmez
+            cur = [(i, sg) for i, sg in cur if i not in held]
         self.blue_hist.appendleft(cur)
         if self.recorder:
             dec["out"] = [t for b, t in out if b]

@@ -520,8 +520,11 @@ class Engine(object):
                     "inv": s["inv"], "state": st, "active": s["active"], "genie": s.get("my_genie"),
                     "genie_on": bool(self.cfg.get("genie_enabled")), "inv_on": bool(self.cfg.get("inv_enabled")),
                     "src": d.get("source"), "warn": d.get("warn") or "", "last": d.get("last") or "",
-                    "dbg": "tur %d · %d ms · log %d satır (%d mavi) · okunan %d · hizalanamayan %d · hata %d" % (
-                        d["ticks"], d["ms"], d["rows"], d["blue"], d["ocr"], d["align_fail"], d["errors"]),
+                    # hizalanamayan: mesaj kutusunun bir önceki kareyle eşleştirilemediği kare sayısı (çoğu bir sonraki
+                    # karede düzelir); vazgeçilen: art arda eşleşmeyince görünen satırların 'okundu' sayıldığı olaylar
+                    # (o sırada gelen satırlar kaçmış olabilir; kutunun görüntüsü Raporlar/teshis_hizalama'ya kaydedilir)
+                    "dbg": "tur %d · %d ms · log %d satır (%d mavi) · okunan %d · hizalanamayan %d (vazgeçilen %d) · hata %d" % (
+                        d["ticks"], d["ms"], d["rows"], d["blue"], d["ocr"], d["align_fail"], d.get("giveup", 0), d["errors"]),
                     "hourly": s.get("hourly_split"), "bench": self.bench(s), "drops30": s.get("drops_30", 0),
                     "est_on": bool(s.get("coin_est")), "mobs": core.mob_stats(s),
                     "started": s["started"], "ended": s.get("ended"), "now": time.time(), "trend": s.get("trend"),
@@ -770,6 +773,7 @@ class Engine(object):
             per_gb, buy = int(self.cfg.get("gb_coin") or 0), core.gb_price(self.cfg)[0]
             tl = (lambda c: core.fmt_tl(round(c / float(per_gb) * buy, 2 if abs(c / float(per_gb) * buy) < 100 else 0))) if per_gb and buy else None
             co, mb, inv, me, st = s.get("cost") or {}, core.mob_stats(s), s.get("inv") or {}, s.get("me") or {}, s["state"]
+            cc = co.get("party") if self.cfg.get("scope") == "party" and co.get("party") else co   # parti görünümü: tahmini parti masrafı
             want = [f.strip() for f in str(self.cfg.get("overlay_fields") or "").split(",")]
             for f in core.OVERLAY_FIELDS:
                 if f not in want:
@@ -790,9 +794,9 @@ class Engine(object):
                 elif f == "mob":
                     rows.append(("mob", core.fmt_int(mb["n"]) + (" · %s/sa" % core.fmt_int(round(mb["per_h"])) if mb["per_h"] else ""), "fg"))
                 elif f == "masraf" and co.get("on"):
-                    rows.append(("masraf", "≈ %s ₺" % core.fmt_tl(round(co["tl"], 2)), "amber"))
-                elif f == "net" and co.get("on") and co.get("coin") is not None:
-                    rows.append(("net", core.fmt_short(r["total"] - co["coin"]) + (" · ≈ %s ₺" % tl(r["total"] - co["coin"]) if tl else ""), "green"))
+                    rows.append(("masraf", "≈ %s ₺" % core.fmt_tl(round(cc["tl"], 2)), "amber"))
+                elif f == "net" and co.get("on") and cc.get("coin") is not None:
+                    rows.append(("net", core.fmt_short(r["total"] - cc["coin"]) + (" · ≈ %s ₺" % tl(r["total"] - cc["coin"]) if tl else ""), "green"))
                 elif f == "hedef" and int(self.cfg.get("goal") or 0) > 0:
                     g = int(self.cfg["goal"])
                     rows.append(("hedef", "%%%d · %s" % (min(100, r["total"] * 100 // g), core.fmt_short(g)), "gold" if r["total"] < g else "green"))
@@ -1341,6 +1345,12 @@ class Engine(object):
             L.append("Saatlik: ~%s (sadece coin ~%s)" % (core.fmt_coin(r["me"]["total_h"]), core.fmt_coin(r["me"]["coin_h"])))
         if not s.get("solo"):
             L.append("Parti toplamı: %s%s" % (core.fmt_coin(r["party"]["total"]), " (coin tahmini dahil)" if s.get("coin_est") else ""))
+            pc = co.get("party") if co.get("on") else None
+            if pc:
+                pnet = ""
+                if pc.get("coin") is not None and gbp and per_gb:
+                    pnet = " · net ≈ %s ₺" % core.fmt_tl(round((r["party"]["total"] - pc["coin"]) / float(per_gb) * gbp, 2))
+                L.append("Parti masrafı (tahmini, ×%s): ≈ %s ₺%s" % (("%.1f" % pc["k"]).replace(".", ","), core.fmt_tl(round(pc["tl"], 2)), pnet))
         b = self.bench(s)
         if b and b.get("pct") is not None:
             L.append("Spot ortalamasına göre: %s%%%d (ort. ~%s/sa, %d oturum)" % ("+" if b["pct"] >= 0 else "−", abs(b["pct"]),

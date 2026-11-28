@@ -1,12 +1,12 @@
 {
-  "version": "4.13",
-  "date": "2026-11-25 10:26",
+  "version": "4.14",
+  "date": "2026-11-28 09:21",
   "exe": "KO_Takip.exe",
-  "size": 126163246,
-  "sha256": "83e7ba9e21978e5a0ececee4bca61f760b0f9de408c8fc168b1b03a5230a7f00",
-  "notes": "Mesaj kutusu okuma düzeltmesi: aynı satır artık yeniden sayılmıyor, bozuk okunan adlar yeni kişi açmıyor, mavi olmayan satırlar eksiksiz okunuyor",
+  "size": 126168846,
+  "sha256": "75543ae3e8d4d02f95ee90574d1e68d6475a77e0e14a3e6f84a4dfc8922a8e79",
+  "notes": "Parti görünümünde tahmini parti masrafı; yarım görünen son satır ve üstü örtülen mesaj kutusu artık doğru okunuyor (eksik coin/drop sayımı düzeltildi)",
   "prices": {
     "file": "esyalar.varsayilan.json",
-    "sha256": "01afb29ec72b09b3f6969e3ef9136f0e5620f049ea8e5565d6015f3ffcd92f07"
+    "sha256": "c0f1ba5cb678b3ec8523e2f181a8102c3b5d6620ca9bd7dd57f95ba4c2d506e5"
   }
 }

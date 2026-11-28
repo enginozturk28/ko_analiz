@@ -6,7 +6,7 @@ import os, re, sys, json, time, difflib, datetime, html, collections, threading
 import numpy as np
 import cv2
 
-VERSION = "4.13"
+VERSION = "4.14"
 FROZEN = getattr(sys, "frozen", False)
 # Ayarlar, raporlar, geçmiş: exe'nin / betiğin yanında. Gömülü dosyalar (Tesseract): exe'nin içinde.
 APP_DIR = os.path.dirname(os.path.abspath(sys.executable if FROZEN else __file__))
@@ -158,6 +158,7 @@ DEFAULT_CONFIG = {
     "cost_genie": True, "genie_cash": 149, "genie_hours": 20,      # 1 paket Genie: kaç Cash, kaç saat çalışır
     "cost_hammer": True, "hammer_cash": 99, "hammer_count": 30,    # 1 paket Magic Hammer: kaç Cash, kaç adet
     "cost_pots": True,
+    "cost_party": True,             # parti görünümünde masraf: her üyenin benim kadar masraf yaptığı varsayılır (tahmini)
     "gb_manual": "",                # GB fiyatı (TL) elle: API fiyat veremezse kullanılır
     # kritik uyarıda telefon araması (Telegram araması olarak gelir)
     # call_method: userbot = kullanıcının İKİNCİ Telegram hesabı ana hesabını arar (ko_arama.py; yalnızca zil) |
@@ -965,9 +966,10 @@ class ItemBook(object):
 _DIGIT_FIX = str.maketrans({"O": "0", "o": "0", "D": "0", "Q": "0", "I": "1", "l": "1", "|": "1",
                             "i": "1", "Z": "2", "z": "2", "S": "5", "s": "5", "B": "8", "G": "6",
                             "g": "9", "q": "9"})
-PICK_RE = re.compile(r"^[^A-Za-z]{0,3}[Pp][il1|][cs]\w{0,4}\s*u[pq]\s*(.*)$")
+# ('un': satırın altı kesik görünürken 'p'nin kuyruğu okunmaz; 'aot': aynı durumda 'got')
+PICK_RE = re.compile(r"^[^A-Za-z]{0,3}[Pp][il1|][cs]\w{0,4}\s*u[pqn]\s*(.*)$")
 COINNUM_RE = re.compile(r"^([0-9ODQIl|iZzSsBGgq.,]{1,12})[^A-Za-z0-9]{0,3}([A-Za-z]{2,6})")
-GOT_SPACED = re.compile(r"\s[gq][o0]t\s", re.I)
+GOT_SPACED = re.compile(r"\s[gqa][o0]t\s", re.I)
 GOT_ANY = re.compile(r"[gq][o0]t", re.I)
 
 
@@ -1168,6 +1170,9 @@ def _notes(s):
     if s.get("coin_est"):
         notes.append("Parti toplamında diğer üyelerin coin'i TAHMİNİDİR: her üyeye, partide olduğu sürede senin "
                      "topladığın kadar coin yazılır (oyun başkasının topladığı coin'i göstermez).")
+    if (s.get("cost") or {}).get("party"):
+        notes.append("Parti masrafı TAHMİNİDİR: her üyenin senin kadar masraf yaptığı varsayılır "
+                     "(senin masrafın × üye sayısı).")
     if s["coin_bad"]:
         notes.append("%d coin satırının miktarı okunamadı; toplam coin biraz eksik olabilir." % s["coin_bad"])
     if s["gaps"]:
@@ -1224,6 +1229,14 @@ def build_report(t):
             per_gb_tl = co["gb"]
             lines.append("Net kazancın    : %s coin%s" % (
                 fmt_coin(me - co["coin"]), "  (~%s TL)" % fmt_tl(round((me - co["coin"]) * per_gb_tl / float(max(1, s.get("gb_coin") or 100000000)), 2))))
+        pc = co.get("party")
+        if pc:
+            lines.append("Parti masrafı   : ~%s TL  (senin masrafın × %s üye; tahmini)" % (
+                fmt_tl(round(pc["tl"], 2)), ("%.1f" % pc["k"]).replace(".", ",")))
+            if pc.get("coin") is not None and co.get("gb") and s.get("value_total"):
+                pn = s["value_total"] - pc["coin"]
+                lines.append("Parti neti      : %s coin  (~%s TL)" % (
+                    fmt_coin(pn), fmt_tl(round(pn * co["gb"] / float(max(1, s.get("gb_coin") or 100000000)), 2))))
     mb = mob_stats(dict(s, active_sec=dur))
     if mb["n"]:
         v = "Kesilen mob     : %s" % fmt_int(mb["n"])

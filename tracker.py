@@ -35,6 +35,8 @@ class Tracker(object):
         self.itemsb = core.ItemBook(self.itemdb.vocab())
         self.useb = core.ItemBook(self.itemdb.use_vocab())      # 'Using <iksir>' satırları yalnızca bunlarla eşlenir
         self.log_reader = detectors.LineReader(crop_right=38)
+        self.log_reader.on_giveup = self._save_giveup
+        self._giveup_t = 0.0
         self.chat_reader = detectors.LineReader(crop_right=0)
         self.hp = detectors.PartyHP()
         self.inv_reader = detectors.InventoryReader()
@@ -48,6 +50,25 @@ class Tracker(object):
             self.log_reader.recorder = self._record_log
 
     REC_MAX = 900                    # ~5 dk (3 kare/sn)
+    GIVEUP_KEEP = 20                 # hizalama teşhisi: saklanan olay sayısı (olay başına iki küçük PNG)
+
+    def _save_giveup(self, before, now_frame):
+        """Teşhis: mesaj kutusu bir önceki kareyle hizalanamayıp vazgeçildiğinde (o sırada gelen satırlar kaçmış olabilir)
+        kutunun son hizalanan karesi ile şimdiki karesi saklanır: Raporlar/teshis_hizalama. Dakikada en çok bir olay,
+        en çok GIVEUP_KEEP olay tutulur (eskiler silinir); böylece 'neden hizalanamadı' sonradan görülebilir."""
+        t = time.time()
+        if t - self._giveup_t < 60:
+            return
+        self._giveup_t = t
+        d = os.path.join(core.APP_DIR, "Raporlar", "teshis_hizalama")
+        os.makedirs(d, exist_ok=True)
+        stamp = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
+        if before is not None:
+            cv2.imwrite(os.path.join(d, stamp + "_once.png"), before)
+        cv2.imwrite(os.path.join(d, stamp + "_simdi.png"), now_frame)
+        files = sorted(f for f in os.listdir(d) if f.endswith(".png"))
+        for f in files[:max(0, len(files) - 2 * self.GIVEUP_KEEP)]:
+            os.remove(os.path.join(d, f))
 
     def _record_log(self, frame, dec):
         """Teşhis: log kutusunun kayıpsız karesi + okuyucunun kararı (Raporlar/teshis_log). Oturum başında sıfırlanır."""
@@ -145,7 +166,7 @@ class Tracker(object):
             self.ended = None
             self.version = 0
             self.dbg = {"ticks": 0, "ms": 0, "rows": 0, "blue": 0, "ocr": 0, "last": "",
-                        "align_fail": 0, "board": -1, "stage": "-", "errors": 0, "warn": "", "source": "-",
+                        "align_fail": 0, "giveup": 0, "board": -1, "stage": "-", "errors": 0, "warn": "", "source": "-",
                         "chat": 0}
 
     def pause(self):
@@ -305,7 +326,8 @@ class Tracker(object):
         only_blue = self.on("only_blue")
         lines = self.log_reader.read(frame, lambda blue: blue or want_all or not only_blue)
         st = self.log_reader.stats
-        self.dbg.update(rows=st["rows"], blue=st["blue"], ocr=st["ocr"], last=st["last"], align_fail=st["align_fail"])
+        self.dbg.update(rows=st["rows"], blue=st["blue"], ocr=st["ocr"], last=st["last"], align_fail=st["align_fail"],
+                        giveup=st["giveup"])
         self._save_lines("log", [t for _b, t in lines])
         now = time.time()
         with self.lock:
@@ -319,6 +341,23 @@ class Tracker(object):
                 if g:
                     self._genie(g[0], g[1], now)
             self._flush_pending(now)
+
+    def _cost(self, prices):
+        """Oturumun masrafı (core.costs) + parti tahmini.
+        Oyun diğer üyelerin ne harcadığını göstermez. Parti kazancı gösterilirken yalnızca benim masrafım düşülürse
+        parti neti olduğundan iyi görünür; bu yüzden coin tahminindeki gibi HER ÜYENİN BENİM KADAR masraf yaptığı
+        varsayılır: parti masrafı = benim masrafım × üye sayısı. Üye sayısı, coin tahminindeki ortalamadır (coin
+        toplandığı anda partide olan üyeler; üye girip çıktıkça değişir); coin tahmini kapalıysa şimdiki üye sayısı.
+        Dönen sözlüğe "party": {"k": üye sayısı, "tl", "coin", "cash_tl"} eklenir (solo ise ya da ayar kapalıysa yok)."""
+        co = core.costs(self.cfg, self.active_seconds(), self.hammers, self.uses, prices, self.itemdb.use_kinds())
+        if not co.get("on") or not self.on("cost_party", True) or not self.party_known():
+            return co
+        est = sum(self.coin_est.values())
+        k = 1.0 + est / float(self.coins) if self.coins > 0 and est > 0 else float(max(1, self.party_now or self.ref or 1))
+        if k > 1.0:
+            co["party"] = {"k": round(k, 2), "tl": co["tl"] * k, "cash_tl": co["cash_tl"] * k,
+                           "coin": int(co["coin"] * k) if co.get("coin") is not None else None}
+        return co
 
     def _check_use(self, text):
         """'Using Magic Hammer' ve 'Using <iksir>' satırları: masraf sayaçları (kilit altında çağrılır).
@@ -998,8 +1037,7 @@ class Tracker(object):
             me = self.genie.get(s["main"])
             s.update({
                 "version": self.version,
-                "cost": core.costs(self.cfg, self.active_seconds(), self.hammers, self.uses, s["prices"],
-                                   self.itemdb.use_kinds()),
+                "cost": self._cost(s["prices"]),
                 "gb_coin": int(self.cfg.get("gb_coin") or 0),
                 "state": dict(self.state), "active": self.active_alarms(), "dbg": dict(self.dbg),
                 "gaps": self.log_reader.gaps, "ended": self.ended, "spot": self.cfg.get("spot", ""),
@@ -1131,7 +1169,8 @@ class Tracker(object):
             "kaynak": s["dbg"].get("source"), "yakalama": s["dbg"].get("capture", ""),
             "uyari": s["dbg"].get("warn") or "",
             "oyun_kare_hizi": s["dbg"].get("fps_game", {}),
-            "log_okuma": {k: self.log_reader.stats.get(k) for k in ("rows", "pitch", "align_fail", "late", "skipped", "ocr")},
+            "log_okuma": {k: self.log_reader.stats.get(k) for k in ("rows", "pitch", "align_fail", "giveup", "partial", "held",
+                                                                    "late", "veto", "skipped", "ocr")},
             "coin_satiri": self.coin_lines, "kesilen_mob": s["mobs"],
             "baslangic": datetime.datetime.fromtimestamp(s["started"]).isoformat(timespec="seconds"),
             "sure_sn": s["active_sec"],
