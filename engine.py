@@ -1250,6 +1250,9 @@ class Engine(object):
                     cur[k] = [int(round(v)) for v in b]
             self.cfg["regions"] = cur
             self.cfg["regions_space"] = "client"
+            sc = (self.setup.get("result") or {}).get("scale")
+            if sc:                                       # bölgeler bu arayüz ölçeğinde bulundu (bkz. autodetect.Follower)
+                self.cfg["ui_scale"] = float(sc)
             self.save_cfg()
             self.event("Bölgeler kaydedildi")
             return cur

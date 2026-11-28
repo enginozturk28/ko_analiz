@@ -1,12 +1,12 @@
 {
-  "version": "4.14",
-  "date": "2026-11-28 09:21",
+  "version": "4.15",
+  "date": "2026-11-28 11:34",
   "exe": "KO_Takip.exe",
-  "size": 126168846,
-  "sha256": "75543ae3e8d4d02f95ee90574d1e68d6475a77e0e14a3e6f84a4dfc8922a8e79",
-  "notes": "Parti görünümünde tahmini parti masrafı; yarım görünen son satır ve üstü örtülen mesaj kutusu artık doğru okunuyor (eksik coin/drop sayımı düzeltildi)",
+  "size": 126173397,
+  "sha256": "517469656d51626675545355f7498896158684eac7df81180dd77e1908f8d059",
+  "notes": "Oyunun arayüz ölçeği (UI scale) desteği: envanter, altın ve mesaj kutusu bölgeleri ölçeğe göre bulunur, ölçek değişince kendiliğinden yenilenir; mesaj kutusu okuması kararlı hale getirildi",
   "prices": {
     "file": "esyalar.varsayilan.json",
-    "sha256": "c0f1ba5cb678b3ec8523e2f181a8102c3b5d6620ca9bd7dd57f95ba4c2d506e5"
+    "sha256": "115186d54ea484f8c60546729da0b2559e8be7a7c2b01b8ee7e6505183e37c06"
   }
 }

@@ -48,6 +48,7 @@ class LineReader(object):
         self.pitches = collections.deque(maxlen=60)
         self._ph = None                 # [sin, cos] toplamı (faz için)
         self._phase = None              # ızgaranın sabitlenmiş konumu (bkz. _grid)
+        self._p = None                  # sabitlenmiş satır aralığı (bkz. _pitch)
         self.rows_avg = None
         self._skip_run = 0              # art arda atlanan kare sayısı
         self.fails = 0
@@ -59,10 +60,17 @@ class LineReader(object):
         self._ok_frame = None           # son hizalanan kare (teşhis için)
         self.on_giveup = None           # teşhis: fn(son_hizalanan_kare, şimdiki_kare) — hizalamadan vazgeçildiğinde
 
-    def reset(self):
+    def reset(self, grid=False):
+        """Satır hafızasını siler (görünen satırlar yeniden 'okunmuş' sayılır). grid: kutunun kendisi değişti (bölge
+        ya da arayüz ölçeği): satır aralığı ve ızgara da yeniden ölçülür."""
         self.prev = None
         self.fails = 0
         self.blue_hist.clear()
+        self._hold = None
+        if grid:
+            self.pitches.clear()
+            self._p = self._ph = self._phase = None
+            self.rows_avg = None
 
     def _cached(self, sig):
         for s, t in self.cache:
@@ -85,11 +93,20 @@ class LineReader(object):
             self.pitches.append(est)
         if len(self.pitches) < 5:
             return None
-        p = float(np.median(self.pitches))
-        if abs(p - round(p)) <= 0.15:                         # oyun satırları tam piksel aralıkla çizer; küçük sapma ölçüm payıdır
-            p = float(round(p))
-        self.stats["pitch"] = round(p, 2)
-        return p
+        m = float(np.median(self.pitches))
+        if abs(m - round(m)) <= 0.3:                          # oyun satırları tam piksel aralıkla çizer; sapma ölçüm payıdır
+            m = float(round(m))
+        # Aralık SABİT tutulur; yalnızca belirgin biçimde değişirse (arayüz ölçeği değişti) yenilenir. 4.14'e kadar eşik
+        # dardı (±0,15): arayüz ölçeği 1.1'de gerçek aralık 18 pikselken tek kare ölçümleri 17,9-18,3 arasında oynuyor,
+        # ortanca eşiğin iki yanına geçtikçe ızgara 18,0 <-> 18,2 arasında gidip geliyordu. Her geçişte satır imzaları
+        # kayıyor, okuyucu HİÇ DEĞİŞMEYEN kutuyu bile bir önceki kareyle eşleştiremeyip vazgeçiyordu (saatte ~35 kez).
+        if self._p is None or abs(m - self._p) > 0.3:
+            if self._p is not None:                           # ızgara değişti: satır hafızası eski ızgaraya göreydi
+                self.prev = None
+                self.blue_hist.clear()
+            self._p = m
+        self.stats["pitch"] = round(self._p, 2)
+        return self._p
 
     def _grid(self, runs, p):
         """Izgaranın konumu (satır başlarının satır aralığına göre yeri); bulunamazsa None.
@@ -749,7 +766,7 @@ class InventoryReader(object):
     Boş slot: neredeyse siyah. Dolu slot: gri çerçeve + simge (koyu eşyalarda bile çerçeve görünür).
     Envanter penceresi kapalıysa (bölgede oyun dünyası varsa) 'görünmüyor' döner."""
 
-    PITCH = 49                    # oyundaki gerçek slot aralığı (piksel)
+    PITCH = 49                    # oyundaki slot aralığı (piksel, arayüz ölçeği 1.0; 1.1'de 54)
 
     def __init__(self, cols=7, rows=4):
         self.cols, self.rows = cols, rows
@@ -760,7 +777,8 @@ class InventoryReader(object):
         # Bölge otomatik bulunduysa tam kafes boyutundadır (sütun x 49, satır x 49): hücre, slotun gri çerçevesini de
         # içine alacak kadar geniş kesilir; böylece koyu renkli bir eşya 'boş' sanılmaz. Elle çizilmiş (yaklaşık)
         # bölgede komşu slot taşmasın diye daha içeriden kesilir.
-        exact = (W, H) == (self.cols * self.PITCH, self.rows * self.PITCH)
+        # (arayüz ölçeği değişince aralık 49 olmaz; otomatik bulunan kafesin hücreleri her ölçekte karedir)
+        exact = abs(cw - ch) < 1.0 and cw >= 0.8 * self.PITCH
         m = 0.05 if exact else 0.12
         out = []
         for r in range(self.rows):

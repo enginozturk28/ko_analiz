@@ -6,7 +6,7 @@ import os, re, sys, json, time, difflib, datetime, html, collections, threading
 import numpy as np
 import cv2
 
-VERSION = "4.14"
+VERSION = "4.15"
 FROZEN = getattr(sys, "frozen", False)
 # Ayarlar, raporlar, geçmiş: exe'nin / betiğin yanında. Gömülü dosyalar (Tesseract): exe'nin içinde.
 APP_DIR = os.path.dirname(os.path.abspath(sys.executable if FROZEN else __file__))
@@ -109,6 +109,7 @@ DEFAULT_CONFIG = {
     "capture": "auto",      # auto: önce oyun penceresinden, olmazsa ekrandan | window | screen
     "game_process": "KnightOnline.exe", "game_title": "",
     "regions_space": "client",   # bölgeler oyun penceresinin içine göre (eski sürüm: "screen")
+    "ui_scale": 1.0,             # bölgelerin bulunduğu / kaydedildiği arayüz ölçeği (oyun ayarı; takipte değişirse yeniden bulunur)
     # uyarılar (aç/kapa)
     "alarm_dead": True, "alarm_dc": True, "alarm_party": True, "alarm_game": True,
     "genie_enabled": True, "genie_minutes": 5, "genie_party": False,

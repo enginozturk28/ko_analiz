@@ -326,14 +326,24 @@ class Worker(threading.Thread):
             self._err("bölge izleme", traceback.format_exc())
             return
         if ch:
+            scale = ch.pop("ui_scale", None)         # arayüz ölçeği değişti (bölge değildir)
+            if scale:
+                self.cfg["ui_scale"] = float(scale)
             regions = dict(self.cfg["regions"])
             regions.update(ch)
             self.cfg["regions"] = regions
             save_cfg_file(self.cfg)
             if "log" in ch:
-                tr.log_reader.reset()            # kutunun genişliği değişti: satır hafızası eski kesite göreydi
+                tr.log_reader.reset(grid=True)   # kutu değişti: satır hafızası (ölçek değiştiyse satır aralığı da) eskiye göreydi
+            if "chat" in ch:
+                tr.chat_reader.reset(grid=True)
             names = ", ".join(core.REGION_NAMES.get(k, k) for k in ch if k != "gold")
-            tr.log("bilgi", "Yeni konumda bulundu, bölge güncellendi: %s" % names)
+            if scale:
+                tr.log("bilgi", "Oyunun arayüz ölçeği değişmiş (×%s): %s" % (
+                    ("%.2f" % scale).replace(".", ","), "bölgeler yeniden bulundu: " + names if names else
+                    "bölgeler yeniden bulunamadı — Kurulum'dan 'Otomatik bul' ile yenile"), "info" if names else "warn")
+            else:
+                tr.log("bilgi", "Yeni konumda bulundu, bölge güncellendi: %s" % names)
 
     def _err(self, where, tb):
         self.errors += 1

@@ -1,5 +1,23 @@
-KO TAKIP v4.14 - kullanim
+KO TAKIP v4.15 - kullanim
 =========================
+
+4.15 DUZELTME (OYUNUN ARAYUZ OLCEGI / UI SCALE)
+- OYUN AYARLARINDAKI ARAYUZ OLCEGI DEGISINCE BOLGELER KAYIYORDU: otomatik bulmadaki butun olculer olcek 1.0'a gore
+  sabitti (envanter slot araligi 49 px, cerceve 43x42, altin kutusunun yeri, mesaj kutusunun boyu ...). Olcek 1.1'de
+  slot araligi 54 px oldugu icin envanter bulunamiyor, elle cizilen kutuda hucreler kaydigi icin doluluk yanlis
+  sayiliyor (19 yerine 26), mesaj kutusu bolgesi sekme cubuguna 7 px tasiyordu. Artik olcek, kendi can barinin
+  uzunlugundan ve envanter slotlarinin boyutundan olculur; butun olculer onunla carpilir. Kurulum'da 'Otomatik bul'
+  sonucunda olcek 1.0 degilse 'arayuz olcegi x1,10' yazar.
+- TAKIP SURERKEN OLCEK DEGISIRSE: yaklasik bir dakika icinde fark edilir; mesaj ve sohbet kutulari ile (aciksa)
+  envanter ve altin bolgeleri yeniden bulunur ('Oyunun arayuz olcegi degismis (x1,10): bolgeler yeniden bulundu'
+  olayi). Guncellemeden sonraki ilk takipte de ayni denetim yapilir; bolgeleri elle duzeltmen gerekmez.
+- MESAJ KUTUSUNUN SOL KENARI: kutunun solundaki zemin parlak / desenliyken satir baslari olculemiyor, bolge kutunun
+  kenar cizgisini de iceriyordu (okunan satirlarin basinda '_' ya da '|' artigi). Artik satir basi, satirlarin
+  ortak baslangicindan bulunur.
+- SATIR ARALIGI KARARLI: olcek 1.1'de satir araligi 18 px; tek kare olcumleri 17,9-18,3 arasinda oynadigi icin izgara
+  18,0 ile 18,2 arasinda gidip geliyor, okuyucu hic degismeyen kutuyu bile eslestiremeyip vazgeciyordu (teshis
+  goruntuleriyle saptandi: 'once' ve 'simdi' kareleri birebir ayni). Aralik artik sabit tutulur.
+
 
 4.14 YENILIK - PARTI MASRAFI (TAHMINI)
 - Parti gorunumunde kazanc ve saatlik hiz partiye gore gosteriliyor, ama masraf yalnizca seninkiydi (net = parti
