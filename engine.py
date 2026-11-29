@@ -7,7 +7,7 @@ güncellemeyi ve fiyat listesini yürütür. Klasik (tkinter) arayüz aynı işl
 
 İş parçacıkları: işçi (oyunu okur) -> self.q -> motor döngüsü (_loop); HTTP istekleri ayrı iş parçacıklarından
 gelir. Paylaşılan durum self.lock altındadır."""
-import os, sys, time, json, queue, base64, threading, datetime, traceback, collections
+import os, sys, time, json, queue, base64, pickle, threading, datetime, traceback, collections
 
 import numpy as np
 import cv2
@@ -40,6 +40,32 @@ def _jpeg(frame, max_w=1600, q=82):
         frame = cv2.resize(frame, (max_w, int(h * float(max_w) / w)), interpolation=cv2.INTER_AREA)
     ok, buf = cv2.imencode(".jpg", frame, [cv2.IMWRITE_JPEG_QUALITY, q])
     return buf.tobytes() if ok else None
+
+
+class _PlainUnpickler(pickle.Unpickler):
+    """Oturum kaydını okur: yalnızca yalın veri (sözlük, liste, demet, sayı, metin) kabul eder. Dosyada bir sınıf ya da
+    işlev adı geçiyorsa yükleme reddedilir (dosya bozulmuş ya da elle değiştirilmiş olsa bile kod çalıştırılamaz)."""
+
+    def find_class(self, module, name):
+        raise pickle.UnpicklingError("oturum kaydında beklenmeyen tür: %s.%s" % (module, name))
+
+
+def _plain(o):
+    """Oturum durumunu yalın Python türlerine indirger (numpy sayıları dahil): kayıt, _PlainUnpickler ile okunabilsin."""
+    t = type(o)
+    if t in (str, int, float, bool) or o is None:
+        return o
+    if t is tuple:
+        return tuple(_plain(x) for x in o)
+    if t is list:
+        return [_plain(x) for x in o]
+    if isinstance(o, dict):
+        return {_plain(k): _plain(v) for k, v in o.items()}
+    if isinstance(o, (list, tuple, set, frozenset, collections.deque)):
+        return [_plain(x) for x in o]
+    if isinstance(o, np.generic):
+        return o.item()
+    return str(o)
 
 
 class Engine(object):
@@ -87,6 +113,11 @@ class Engine(object):
         self._overlay_last = []          # mini pencerenin son satırları (motor meşgulken bunlar gösterilir)
         self._beat = time.time()         # motor döngüsünün son turu (bkz. _watchdog)
         self.overlay = overlay.Overlay(self.overlay_rows, self.cfg, self._overlay_area, log_fn=diag)
+        self._resume, self._resume_t = None, 0.0     # önceki çalışmadan kalan oturum (özet) / son kayıt zamanı
+        try:
+            self._resume_boot()
+        except Exception:
+            kt.log_error("oturum kaydı (açılış)", traceback.format_exc())
         self._setup_tray()
         self._t = threading.Thread(target=self._loop, daemon=True)
         self._t.start()
@@ -110,12 +141,150 @@ class Engine(object):
         kt.save_cfg_file(self.cfg)
 
     # ================================================================== takip
-    def start(self, quiet=True):
-        """Dönüş: (başladı_mı, mesaj)."""
+    # ================================================================== oturuma devam (4.17)
+    # Takip sürerken oturumun durumu RESUME_EVERY sn'de bir ve takip durduğunda / uygulama kapandığında diske yazılır
+    # (oturum_devam.dat; gecmis.json'ın yanında). Böylece:
+    #   * uygulama kapatılıp açıldıktan (ör. güncelleme) sonra oturuma KALDIĞI YERDEN devam edilebilir; kapalı kalınan
+    #     süre duraklatma sayılır, oturum Geçmiş'te tek kayıt olarak kalır;
+    #   * uygulama donar / çöker / zorla kapatılırsa oturum kaybolmaz: açılışta 'devam et' ya da 'raporla ve bitir'.
+    # Dosyadaki "ended": None = takip sürerken yazıldı (açılışta bulunursa uygulama beklenmedik kapanmıştır);
+    # {"how": "stop" | "quit" | "crash", "t", "hid", "report"} = oturum raporlandı ve Geçmiş'e yazıldı (devam edilirse
+    # o Geçmiş kaydı silinir; oturum bitince birleşik hâliyle yeniden yazılır).
+    RESUME_EVERY = 60
+    RESUME_MAX_AGE = 24 * 3600
+
+    def _resume_path(self):
+        return os.path.join(os.path.dirname(kt.HISTORY_PATH), "oturum_devam.dat")
+
+    def _resume_write(self, st, snap, ended=None):
+        try:
+            st = dict(_plain(st), ended=_plain(ended), engine={"goal_hit": bool(self._goal_hit)},
+                      info={"spot": self.cfg.get("spot", ""), "main": snap["main"], "started": snap["started"],
+                            "active_sec": int(snap.get("active_sec") or 0), "coins": int(snap["coins"]),
+                            "value_me": int(snap["value_me"]), "value_total": int(snap["value_total"])})
+            path = self._resume_path()
+            with open(path + ".tmp", "wb") as f:
+                pickle.dump(st, f, protocol=4)
+            os.replace(path + ".tmp", path)
+            self._resume = self._resume_summary(st)
+        except Exception:
+            kt.log_error("oturum kaydı", traceback.format_exc())
+
+    def _resume_read(self):
+        """Kayıtlı oturum durumu ya da None (dosya yok / okunamıyor / başka biçim sürümü)."""
+        try:
+            with open(self._resume_path(), "rb") as f:
+                st = _PlainUnpickler(f).load()
+        except OSError:
+            return None
+        except Exception:
+            kt.log_error("oturum kaydı okunamadı", traceback.format_exc())
+            return None
+        if not isinstance(st, dict) or st.get("v") != tracker.Tracker.STATE_V or not isinstance(st.get("data"), dict):
+            diag("oturum kaydı bu sürümle uyumlu değil; yok sayıldı")
+            return None
+        return st
+
+    @staticmethod
+    def _resume_summary(st):
+        """Arayüz için özet: {"how": "run" | "stop" | "quit" | "crash", "t": son kayıt / bitiş zamanı, ...}."""
+        if not st:
+            return None
+        e, i = st.get("ended"), st.get("info") or {}
+        return {"how": (e or {}).get("how", "run"), "done": bool(e), "t": float((e or {}).get("t") or st.get("saved") or 0),
+                "spot": i.get("spot", ""), "main": i.get("main", ""), "dur": int(i.get("active_sec") or 0),
+                "coins": int(i.get("coins") or 0), "value": int(i.get("value_me") or 0),
+                "value_party": int(i.get("value_total") or 0), "started": i.get("started")}
+
+    def _resume_boot(self):
+        """Açılışta: önceki çalışmadan kalan oturum kaydı. Bitirilmemişse (uygulama beklenmedik kapanmış) ve çok eskiyse
+        kendiliğinden raporlanır; bitirilmiş ve eskiyse silinir."""
+        self._resume = None
+        st = self._resume_read()
+        if not st:
+            return
+        age = time.time() - float((st.get("ended") or {}).get("t") or st.get("saved") or 0)
+        if not st.get("ended"):
+            diag("yarım kalan oturum bulundu: son kayıt %s (%s önce)" % (
+                time.strftime("%d.%m %H:%M:%S", time.localtime(st.get("saved") or 0)), core._hms(max(0, age))))
+            if age > self.RESUME_MAX_AGE:
+                self._resume_finalize(st)
+                self.resume_drop(quiet=True)
+                return
+        elif age > self.RESUME_MAX_AGE:
+            self.resume_drop(quiet=True)
+            return
+        self._resume = self._resume_summary(st)
+
+    def _resume_finalize(self, st):
+        """Bitirilmemiş (yarım kalan) oturumu son kaydından raporlar ve Geçmiş'e yazar. Dönüş: (rapor metni, anlık görüntü)
+        ya da None."""
+        try:
+            tr = tracker.Tracker(self.cfg, lambda *a, **k: None, self.itemdb.copy())
+            tr.load_state(st, now=st.get("saved"), note=False)
+            tr.log("devam", "Uygulama oturum sürerken kapandı; oturum son kayıttan (%s) raporlandı"
+                   % time.strftime("%H:%M:%S", time.localtime(st.get("saved") or 0)))
+            tr.finish()
+            tr.ended = st.get("saved") or tr.ended
+            snap = tr.snapshot()
+            try:
+                snap["hours"] = tr.hours_detail()
+            except Exception:
+                kt.log_error("saatlik veri", traceback.format_exc())
+            res = self._save_report(tr)
+            spot = (st.get("info") or {}).get("spot") or self.cfg.get("spot", "")
+            ses = itemdb.session_from_snapshot(snap, spot, res[1] if res else "")
+            self.history.delete(ses["id"])
+            self.history.add(ses)
+            diag("yarım kalan oturum raporlandı (%s)" % core._hms(tr.active_seconds()))
+            return res, snap, ses["id"]
+        except Exception:
+            kt.log_error("yarım kalan oturum", traceback.format_exc())
+            return None
+
+    def resume_info(self):
+        with self.lock:
+            return dict(self._resume) if self._resume and not self.worker else None
+
+    def resume_drop(self, quiet=False):
+        """Kayıtlı oturumdan vazgeçilir ('Gerek yok'). Raporlanmış oturumun raporu ve Geçmiş kaydı yerinde kalır."""
+        with self.lock:
+            self._resume = None
+            for p in (self._resume_path(), self._resume_path() + ".tmp"):
+                try:
+                    os.remove(p)
+                except OSError:
+                    pass
+            return True
+
+    def resume_finish(self):
+        """Yarım kalan oturumu raporlar ve bitirir ('Raporla ve bitir'). Dönüş: rapor metni ya da None."""
+        with self.lock:
+            if self.worker:
+                return None
+            st = self._resume_read()
+            if not st or st.get("ended"):
+                return None
+            r = self._resume_finalize(st)
+            if not r:
+                self.event("Yarım kalan oturum raporlanamadı (ayrıntı: hata_kaydi.txt).", "warn")
+                return None
+            res, snap, hid = r
+            self.last_snap, self.last_report = snap, res
+            self._resume_write(st, snap, ended={"how": "crash", "t": st.get("saved"), "hid": hid, "report": res[1] if res else ""})
+            self.event("Yarım kalan oturum raporlandı. Tahmini kazancın: %s" % core.fmt_coin(snap["value_me"]))
+            return res[0] if res else ""
+
+    def start(self, quiet=True, resume=False):
+        """Dönüş: (başladı_mı, mesaj). resume: kayıtlı (yarım kalan ya da az önce biten) oturuma kaldığı yerden devam."""
         with self.lock:
             if self.worker:
                 return True, "Takip zaten çalışıyor."
-            diag("takip başlatılıyor…")
+            st = self._resume_read()
+            if resume and not st:
+                self._resume = None
+                return self._fail("Devam edilecek oturum bulunamadı.")
+            diag("takip başlatılıyor…%s" % (" (oturuma devam)" if resume else ""))
             if not core.tesseract_version():
                 return self._fail("Tesseract OCR bulunamadı ya da çalışmıyor. Kur_ve_Baslat.bat'ı tekrar çalıştır.")
             diag("tesseract tamam; oyundan kare alınıyor")
@@ -135,6 +304,13 @@ class Engine(object):
                 return self._fail("Şu bölgeler oyun görüntüsünün dışında ya da çok küçük: %s. Kurulum sayfasından "
                                   "'Otomatik bul' ile yeniden bul." % ", ".join(bad))
             self.save_cfg()
+            if st and not resume:
+                # yeni oturum başlıyor: yarım kalan oturum kaybolmasın (raporlanır); kayıt artık gerekmez
+                if not st.get("ended"):
+                    r = self._resume_finalize(st)
+                    if r:
+                        self.event("Yarım kalan önceki oturum raporlandı ve Geçmiş'e yazıldı.")
+                self.resume_drop(quiet=True)
             self.alarm = None
             self.last_snap = None
             self.last_report = None
@@ -144,10 +320,31 @@ class Engine(object):
             self._hour_sent = 0
             self._goal_hit = False
             self._tick_logged = False
+            gap = None
+            if resume:
+                try:
+                    gap = self.worker.tracker.load_state(st)
+                except Exception:
+                    kt.log_error("oturuma devam", traceback.format_exc())
+                    self.worker = None
+                    return self._fail("Kayıtlı oturum yüklenemedi (ayrıntı: hata_kaydi.txt). 'Takibi başlat' ile yeni oturum açabilirsin.")
+                tr = self.worker.tracker
+                self._hour_sent = tr.active_seconds() // 3600        # geçmiş saatlerin Telegram özeti yinelenmesin
+                self._goal_hit = bool((st.get("engine") or {}).get("goal_hit"))
+                hid = (st.get("ended") or {}).get("hid")
+                if hid:
+                    self.history.delete(hid)             # oturum sürüyor: bitince birleşik hâliyle yeniden yazılır
+                self._resume_write(tr.dump_state(), tr.snapshot())
+            self._resume_t = time.time()
             self.worker.start()
             diag("işçi başlatıldı")
-            msg = "Takip başladı%s (%s)" % (" · " + self.cfg["spot"] if self.cfg.get("spot") else "",
-                                           "oyun penceresi bulundu" if found else "oyun penceresi bulunamadı, ekrandan okunacak")
+            if resume:
+                msg = "Oturuma kaldığı yerden devam ediliyor%s (%s ara verildi)" % (
+                    " · " + self.cfg["spot"] if self.cfg.get("spot") else "",
+                    "%d dk" % round(gap / 60.0) if gap >= 90 else "%d sn" % gap)
+            else:
+                msg = "Takip başladı%s (%s)" % (" · " + self.cfg["spot"] if self.cfg.get("spot") else "",
+                                               "oyun penceresi bulundu" if found else "oyun penceresi bulunamadı, ekrandan okunacak")
             self.event(msg)
             return True, msg
 
@@ -172,9 +369,18 @@ class Engine(object):
                 kt.log_error("durum dosyası", traceback.format_exc())
         return w.tracker
 
-    def stop(self):
-        """Takibi durdurur, raporu ve geçmişi kaydeder. Dönüş: rapor metni ya da None."""
+    def stop(self, how="stop"):
+        """Takibi durdurur, raporu ve geçmişi kaydeder. Dönüş: rapor metni ya da None.
+        how: "stop" (kullanıcı durdurdu) | "quit" (uygulama kapanıyor). Oturumun durumu saklanır: istenirse sonradan
+        kaldığı yerden devam edilebilir (bkz. 'oturuma devam')."""
         with self.lock:
+            w = self.worker
+            st = None
+            if w:
+                try:
+                    st = w.tracker.dump_state()          # (bitirmeden önce: duraklatılmışsa duraklatma anı korunur)
+                except Exception:
+                    kt.log_error("oturum kaydı", traceback.format_exc())
             tr = self._finish_worker()
             if not tr:
                 return None
@@ -186,10 +392,16 @@ class Engine(object):
                 kt.log_error("saatlik veri", traceback.format_exc())
             self.last_snap = snap
             res = self._save_report(tr)
+            hid = ""
             try:
-                self.history.add(itemdb.session_from_snapshot(snap, self.cfg.get("spot", ""), res[1] if res else ""))
+                ses = itemdb.session_from_snapshot(snap, self.cfg.get("spot", ""), res[1] if res else "")
+                hid = ses["id"]
+                self.history.delete(hid)                 # (devam edilmiş oturum: aynı kimlikle iki kayıt olmasın)
+                self.history.add(ses)
             except Exception:
                 kt.log_error("geçmiş", traceback.format_exc())
+            if st:
+                self._resume_write(st, snap, ended={"how": how, "t": time.time(), "hid": hid, "report": res[1] if res else ""})
             self.last_report = res
             self.event("Takip durdu. Tahmini kazancın: %s" % core.fmt_coin(snap["value_me"]))
             if self.tray:
@@ -372,6 +584,12 @@ class Engine(object):
                             f.write(core.build_report(tr))
                     except Exception:
                         kt.log_error("otomatik kayıt", traceback.format_exc())
+                if now - self._resume_t >= self.RESUME_EVERY:      # oturuma devam / çökmede kurtarma kaydı
+                    self._resume_t = now
+                    try:
+                        self._resume_write(tr.dump_state(), tr.snapshot())
+                    except Exception:
+                        kt.log_error("oturum kaydı", traceback.format_exc())
                 # süren uyarıda 30 sn'de bir ses
                 a = self.alarm
                 if a and not a["acked"] and a["kind"] == "alarm" and self._alarm_condition() and now - self.last_beep >= 30:
@@ -499,6 +717,8 @@ class Engine(object):
                         "notes": (self.upd["info"] or {}).get("notes", ""), "busy": self.upd["busy"],
                         "label": self.upd["label"], "tone": self.upd["tone"], "can": updater.can_self_update()},
                 "report": bool(self.last_report), "ended": bool(s and not tr),
+                # kaldığı yerden sürdürülebilecek oturum (takip çalışmıyorken): yarım kalmış ya da az önce bitmiş
+                "resume": (dict(self._resume) if self._resume and not tr else None),
                 "events": [e for e in self.events if e["id"] > ev],
                 "tg": dict(self.tg_state), "setup_busy": self.setup["busy"],
                 "market": {"label": self.mkt["label"], "tone": self.mkt["tone"], "busy": self.mkt["busy"],
@@ -526,6 +746,7 @@ class Engine(object):
                     "inv": s["inv"], "state": st, "active": s["active"], "genie": s.get("my_genie"),
                     "genie_on": bool(self.cfg.get("genie_enabled")), "inv_on": bool(self.cfg.get("inv_enabled")),
                     "src": d.get("source"), "warn": d.get("warn") or "", "last": d.get("last") or "",
+                    "read_bad": int(s.get("read_bad_sec") or 0),     # mesaj kutusunun izlenemediği toplam süre (sn)
                     # hizalanamayan: mesaj kutusunun bir önceki kareyle eşleştirilemediği kare sayısı (çoğu bir sonraki
                     # karede düzelir); vazgeçilen: art arda eşleşmeyince görünen satırların 'okundu' sayıldığı olaylar
                     # (o sırada gelen satırlar kaçmış olabilir; kutunun görüntüsü Raporlar/teshis_hizalama'ya kaydedilir)
@@ -1027,6 +1248,15 @@ class Engine(object):
             old = old if old in self.itemdb.items else None
             name = self.itemdb.set(name, p, kind == "valuable", old_name=old, junk=kind == "junk", track=kind == "track",
                                    user=True)
+            if old and old != name:
+                # Ad BAŞKA bir eşyanın adına çevrildiyse ('…Scroll(HP)' -> '…Scroll(INT)') eski adın okunuş biçimleri
+                # yeni eşyaya bağlı kalmasın: yoksa oyundaki HP satırları da INT sayılır. Yazım düzeltmesinde
+                # ('Priest Hackr' -> 'Priest Hacker') ve elle bağlanmış bozuk okunuşlarda takma adlar korunur.
+                v = self.itemdb.items[name]
+                v["aliases"] = [a for a in v["aliases"] if core.same_item(a, name) or not core.same_item(a, old)]
+                tr = self._tr()
+                if tr:
+                    tr.rename_item(old, name)            # bu oturumun sayımı da yeni ada geçsin
             if alias and alias != name:
                 self.itemdb.add_alias(name, alias)       # okunan (yanlış) yazım da bu eşyaya bağlansın
             if mx is not None:
@@ -1519,7 +1749,7 @@ class Engine(object):
             "%s:%d" % (os.path.basename(f.filename), f.lineno) for f in reversed(traceback.extract_stack(limit=5)[:-1]))))
         try:
             if self.worker:
-                self.stop() if save else self._finish_worker()
+                self.stop(how="quit") if save else self._finish_worker()
         except Exception:
             kt.log_error("kapanış", traceback.format_exc())
         if self.tray:

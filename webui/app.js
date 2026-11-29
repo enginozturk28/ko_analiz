@@ -25,7 +25,8 @@ const IC = {
   users: '<circle cx="6" cy="5.5" r="2.3"/><path d="M1.8 13c.3-2.2 2-3.6 4.2-3.6s3.9 1.4 4.2 3.6"/><path d="M10.6 3.4a2.3 2.3 0 0 1 0 4.3M12 9.7c1.3.5 2.1 1.7 2.3 3.3"/>',
   box: '<path d="M2.5 5 8 2.3 13.5 5v6L8 13.7 2.5 11Z"/><path d="M2.5 5 8 7.7 13.5 5M8 7.7v6"/>',
   link: '<path d="M6.7 9.3a2.7 2.7 0 0 0 3.8 0l2-2a2.7 2.7 0 0 0-3.8-3.8l-.7.7"/><path d="M9.3 6.7a2.7 2.7 0 0 0-3.8 0l-2 2a2.7 2.7 0 0 0 3.8 3.8l.7-.7"/>',
-  target: '<circle cx="8" cy="8" r="5.6"/><circle cx="8" cy="8" r="2.1"/>'
+  target: '<circle cx="8" cy="8" r="5.6"/><circle cx="8" cy="8" r="2.1"/>',
+  msg: '<path d="M2.5 3.2h11v7.3H7.6l-3 2.6v-2.6H2.5Z"/><path d="M5 6h6M5 8h4"/>'
 };
 const ic = n => '<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + IC[n] + '</svg>';
 
@@ -317,10 +318,26 @@ function valueLineSvg(list, x) {
   return h + '</svg>';
 }
 
+// Kaldığı yerden sürdürülebilecek oturum (takip çalışmıyorken): uygulama oturum sürerken kapanmışsa 'yarım kalan',
+// oturum raporlanıp bitmişse 'son oturum'. Devam edilirse aradaki süre duraklatma sayılır.
+function resumeCard(r) {
+  if (!r) return '';
+  const d = new Date(r.t * 1000), hm = String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0');
+  const ago = Math.max(0, Math.round(Date.now() / 1000 - r.t)), agoT = ago < 90 ? 'az önce' : ago < 5400 ? Math.round(ago / 60) + ' dk önce' : Math.round(ago / 3600) + ' sa önce';
+  const facts = '<div class="pills" style="margin:10px 0 14px"><span class="pill">' + esc(r.spot || 'spot yok') + '</span><span class="pill">Süre <b>' + hms(r.dur) + '</b></span><span class="pill">Kazancın <b>' + fCoin(r.value) + '</b></span>' +
+    (r.value_party > r.value ? '<span class="pill">Parti <b>' + fCoin(r.value_party) + '</b></span>' : '') + '</div>';
+  const h = r.done
+    ? '<div class="ct" style="font-size:18px">Son oturuma devam edebilirsin</div><p class="mut" style="margin:8px 0 0">Oturumun bitişi: ' + hm + ' (' + agoT + '). Devam edersen aynı oturum sürer: aradaki süre duraklatma sayılır ve Geçmiş’te tek kayıt kalır.</p>' + facts +
+      '<button class="btn big green" data-act="resume">Kaldığı yerden devam et</button> <button class="btn big ghost" data-act="resume_drop">Gerek yok</button>'
+    : '<div class="ct" style="font-size:18px">Yarım kalan oturum var</div><p class="mut" style="margin:8px 0 0">Uygulama bu oturum sürerken kapandı (son kayıt ' + hm + ', ' + agoT + '). Kaldığı yerden devam edebilirsin; kapalı kalınan süre duraklatma sayılır. Devam etmeyeceksen raporlayıp bitir: oturum Geçmiş’e yazılır.</p>' + facts +
+      '<button class="btn big green" data-act="resume">Kaldığı yerden devam et</button> <button class="btn big ghost" data-act="resume_finish">Raporla ve bitir</button>';
+  return '<div class="card" style="max-width:720px;padding:22px 24px;margin-bottom:12px;border-color:var(--gold)">' + h + '</div>';
+}
+
 PAGES.canli = {
   enter(el) {
     const tw = id => '<div class="tw" id="' + id + '"></div>';
-    el.innerHTML = '<div id="lv-empty" hidden><div class="card" style="max-width:720px;padding:22px 24px"><div class="ct" style="font-size:18px">Takip çalışmıyor</div>' +
+    el.innerHTML = '<div id="lv-empty" hidden><div id="lv-resume"></div><div class="card" style="max-width:720px;padding:22px 24px"><div class="ct" style="font-size:18px">Takip çalışmıyor</div>' +
       '<p class="mut" style="margin:8px 0 16px">İlk kullanımda Kurulum sayfasında “Otomatik bul” ile bölgeleri buldur, sonra başlat. Oyun açık olmalı; önüne pencere gelebilir ama oyunu simge durumuna küçültme.</p>' +
       '<button class="btn big green" data-act="start">Takibi başlat</button> <a class="btn big ghost" href="#/kurulum">Kurulum</a></div></div>' +
       '<div id="lv-main" hidden><div class="tbar"><span class="stat" id="lv-live"></span><span id="lv-btns" style="display:flex;flex-wrap:wrap;gap:8px"></span><div class="grow"></div><span id="lv-scope"></span></div>' +
@@ -335,13 +352,13 @@ PAGES.canli = {
     const s = S, x = s.s;
     if (!$('#lv-main')) return;
     $('#lv-empty').hidden = !!x; $('#lv-main').hidden = !x;
-    if (!x) return;
+    if (!x) return put($('#lv-resume'), resumeCard(s.resume));
     const r = x.rates[mine() ? 'me' : 'party'], st = x.state, me = x.me || {}, g = s.gb || {}, tlOn = tlOf(1) != null;
     // ---- oturum çubuğu
     const live = s.running ? (s.paused ? ['Duraklatıldı', 'var(--amber)'] : (x.active.length ? ['Uyarı: ' + x.active[0], 'var(--red)'] : ['Canlı', 'var(--green)'])) : ['Oturum bitti', 'var(--dim)'];
     put($('#lv-live'), '<span class="dot" style="background:' + live[1] + (s.running && !s.paused ? '' : ';animation:none') + '"></span><span style="color:' + (live[1] === 'var(--dim)' ? 'var(--mut)' : live[1]) + '">' + esc(live[0]) + '</span>');
     put($('#lv-btns'), s.running ? '<button class="btn" data-act="pause">' + (s.paused ? 'Devam et' : 'Duraklat') + '</button><button class="btn red" data-act="stop">Durdur ve rapor al</button>'
-      : '<button class="btn green" data-act="start">Yeni takip başlat</button>' + (s.report ? '<button class="btn" data-act="report">Raporu göster</button>' : ''));
+      : '<button class="btn green" data-act="start">Yeni takip başlat</button>' + (s.resume && s.resume.done ? '<button class="btn" data-act="resume" title="Aynı oturum sürer: aradaki süre duraklatma sayılır, Geçmiş’te tek kayıt kalır.">Bu oturuma devam et</button>' : '') + (s.report ? '<button class="btn" data-act="report">Raporu göster</button>' : ''));
     put($('#lv-scope'), scopeSeg());
     // ---- gösterge karoları
     const t0 = new Date(x.started * 1000), hm = String(t0.getHours()).padStart(2, '0') + ':' + String(t0.getMinutes()).padStart(2, '0');
@@ -428,6 +445,10 @@ PAGES.canli = {
       (x.inv_on && inv.seen && inv.visible && inv.eta ? '<span class="mut">~' + Math.max(1, Math.round(inv.eta / 60)) + ' dk sonra dolar</span>' : x.inv_on && inv.seen && !inv.visible ? '<span class="mut">pencere kapalı</span>' : '') + '</span>';
     h += '<span class="si"><span class="' + (con[1] === 'bad' ? 'bad' : 'mut') + '" style="display:inline-flex">' + ic('link') + '</span><b class="' + con[1] + '">' + con[0] + '</b>' +
       (x.genie_on ? '<span class="mut">· Genie ' + (!x.genie || x.genie.running == null ? 'bilinmiyor' : x.genie.running ? 'açık' : '<b class="bad">kapalı</b>') + '</span>' : '') + '</span>';
+    // mesaj kutusu izlenemiyorsa (ya da bu oturumda bir süre izlenemediyse) burada görünür; sağlıklı oturumda satır çıkmaz
+    const rb = x.read_bad || 0, rbt = rb >= 90 ? Math.round(rb / 60) + ' dk' : rb + ' sn';
+    if (st.read) h += '<span class="si" title="Kutu çok küçük, üstü bir pencereyle örtülü ya da elle kaydırılıyor. Kutuyu kayıtlı bölgeyi dolduracak kadar büyüt (en az 14-16 satır) ve üstünü açık tut."><span class="bad" style="display:inline-flex">' + ic('msg') + '</span><b class="bad">Mesaj kutusu izlenemiyor</b><span class="mut">drop ve coin kaçıyor · kutuyu büyüt, üstünü açık tut</span></span>';
+    else if (rb) h += '<span class="si" title="Bu sürede gelen drop ve coin satırları kaçmış olabilir. Saatleri Olaylar sekmesinde."><span class="mut" style="display:inline-flex">' + ic('msg') + '</span>Mesaj kutusu <b class="warn">~' + rbt + ' izlenemedi</b></span>';
     h += '<div class="grow"></div><button type="button" class="lnk" data-act="detail">' + (detail ? 'Ayrıntıyı gizle' : 'Ayrıntı') + '</button>';
     put($('#lv-status'), h);
     // ---- ayrıntı kartları (istenirse): karakter, parti üyeleri, envanter ızgarası
@@ -782,7 +803,8 @@ const SET = [
     ['Karakter ve oyun', [
       ['alarm_dead', 'Karakter ölünce', 'can 0 görülür görülmez', 'bool'], ['self_hp_enabled', 'Canın düşünce', '', 'bool'], ['self_hp_threshold', 'Kendi can eşiğin (%)', '', 'int'],
       ['alarm_dc', 'Bağlantı kopunca (DC)', '', 'bool'], ['alarm_game', 'Oyun penceresi kapanınca', '', 'bool'],
-      ['alarm_freeze', 'Oyun donunca / yanıt vermeyince', '', 'bool'], ['freeze_sec', 'Donma süresi (sn)', 'bu kadar süre yeni görüntü gelmezse', 'int']]],
+      ['alarm_freeze', 'Oyun donunca / yanıt vermeyince', '', 'bool'], ['freeze_sec', 'Donma süresi (sn)', 'bu kadar süre yeni görüntü gelmezse', 'int'],
+      ['alarm_read', 'Mesaj kutusu izlenemeyince', 'kutu küçük ya da üstü örtülüyken drop ve coin satırları kaçar', 'bool']]],
     ['Parti', [
       ['alarm_party', 'Parti kişi sayısı azalınca', '', 'bool'], ['hp_enabled', 'Parti üyesinin canı düşünce', '', 'bool'], ['hp_threshold', 'Parti can eşiği (%)', '', 'int'],
       ['hp_seconds', 'En az süre (sn)', 'can bu kadar süre düşük kalırsa', 'int'], ['hp_members', 'Sadece şu üyeler', 'virgülle, boş = herkes', 'text']]],
@@ -1102,6 +1124,9 @@ function reportView(id) {
 const ACT = {
   async start() { const r = await act('start'); if (r && !r.ok) toast(r.msg, true); iv = null; },
   async stop() { const r = await act('stop'); if (r) { iv = null; setTimeout(showReport, 300); } },
+  async resume() { const r = await act('resume'); if (r && !r.ok) toast(r.msg, true); iv = null; },
+  async resume_finish() { const r = await act('resume_finish'); iv = null; if (r && r.ok) setTimeout(showReport, 300); else toast('Oturum raporlanamadı (ayrıntı: hata_kaydi.txt).', true); },
+  async resume_drop() { await act('resume_drop'); iv = null; },
   pause: () => act('pause'), ack: () => act('ack'), report: showReport, close: closeModal,
   async scope(v) { scope = v; await act('scope', { scope: v }); render(); },
   dfilter(v) { dFilter = v; PAGES.droplar.update(); }, ifilter(v) { iFilter = v; PAGES.esyalar.draw(); },

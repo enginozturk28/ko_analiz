@@ -6,7 +6,7 @@ import os, re, sys, json, time, difflib, datetime, html, collections, threading
 import numpy as np
 import cv2
 
-VERSION = "4.16"
+VERSION = "4.17"
 FROZEN = getattr(sys, "frozen", False)
 # Ayarlar, raporlar, geçmiş: exe'nin / betiğin yanında. Gömülü dosyalar (Tesseract): exe'nin içinde.
 APP_DIR = os.path.dirname(os.path.abspath(sys.executable if FROZEN else __file__))
@@ -120,6 +120,7 @@ DEFAULT_CONFIG = {
     "party_coin_est": True,     # diğer parti üyelerine benim topladığım kadar coin yaz (parti kazancı tahmini)
     "self_enabled": True, "self_hp_enabled": True, "self_hp_threshold": 20,   # kendi can/mana barların
     "alarm_freeze": True, "freeze_sec": 45,                                    # oyun dondu / yanıt vermiyor
+    "alarm_read": True,         # mesaj kutusu izlenemiyor (kutu küçük / üstü örtülü): drop ve coin satırları kaçar
     "inv_warn_min": 10,         # envanter şu kadar dakika içinde dolacaksa önceden haber ver (0 = kapalı)
     "auto_follow": True,        # parti paneli / envanter oyunda taşınırsa bölgeyi yeniden bul
     "inv_enabled": True, "inv_free": 0, "inv_cols": 7, "inv_rows": 4, "inv_msg": False,
@@ -752,6 +753,42 @@ class Clusters(object):
         return c.most_common(1)[0][0] if c else key
 
 
+def _lev(a, b):
+    """İki kısa metin arasındaki düzenleme uzaklığı (harf ekleme / silme / değiştirme sayısı)."""
+    prev = list(range(len(b) + 1))
+    for i, ca in enumerate(a, 1):
+        cur = [i]
+        for j, cb in enumerate(b, 1):
+            cur.append(min(prev[j - 1] + (ca != cb), prev[j] + 1, cur[j - 1] + 1))
+        prev = cur
+    return prev[-1]
+
+
+def other_person(book, nm, key):
+    """'nm', 'key' kişisinin adıyla aynı BAŞLAYIP farklı BİTEN (ya da 2+ harf uzun / kısa olan) düzgün bir ad mı?
+    Öyleyse BAŞKA bir kişidir: 'PressDreasen' / 'PressDreas', 'PressBoss' / 'PressNova', 'Dreasen' / 'Dreas'. (4.17)
+    Ölçü: ilk 4+ harf aynı ve kalan kısımlar en az 2 harf farklı. OCR bir adı böyle değiştirmez: harf bozar (kalan
+    kısım 1 harf farklı kalır: 'PressDreaz'), rakam karıştırır ('Pre55Dreas' = aynı ad) ya da satırın BAŞINI keser
+    ('essDreas'; bkz. NameBook._clipped). Drop satırında adın sonu kesilmez (ardından ' got ' gelir).
+    4.16'ya kadar böyle bir ad yeterince 'benzediği' için ilk görülen kişiye bağlanıyordu: 29.11 oturumunda
+    PressDreasen'in dropları (iki Mirage Dagger dahil) PressDreas'a yazıldı.
+    book: Clusters (parti üyeleri ya da aday adlar)."""
+    d = _nk(nm)
+    sp = [v for v, _ in book.spell.get(key, collections.Counter()).most_common(4)]
+    if key in book.fixed:
+        sp.append(book.fixed[key])
+    if not sp or d in [_nk(v) for v in sp]:
+        return False
+    for v in {book.display(key), sp[-1]}:                 # kişinin görünen adı (ve sabitlenmiş adı)
+        e = _nk(v)
+        n = 0
+        while n < min(len(d), len(e)) and d[n] == e[n]:
+            n += 1
+        if n < 4 or _lev(d[n:], e[n:]) < 2:
+            return False
+    return True
+
+
 class NameBook(object):
     """Oyuncu adları. Parti tablosundan ve ayarlardan gelen adlar güvenilirdir; drop satırındaki
     OCR'lı ad bunlara ancak yeterince benziyor ve ikinci en iyi adayla karışmıyorsa bağlanır.
@@ -766,11 +803,19 @@ class NameBook(object):
         """Ayarlardaki 'Parti üyeleri': kesin adlar. Okunan her isim önce bunlara bağlanır."""
         names = [n for n in (_clean_name(x) for x in names) if len(n) >= 3]
         for nm in names:
-            sc = self.party.scores(nm)
-            key = sc[0][1] if sc and sc[0][0] >= 0.85 else nm
+            key = self._near(nm, 0.85) or nm
             self.party.add(nm, key)
             self.party.fixed[key] = nm
         self.manual = names
+
+    def _near(self, nm, thr):
+        """nm'ye en çok benzeyen (>= thr) parti üyesinin anahtarı; adı 2+ harf uzun/kısa olan başka kişiler sayılmaz."""
+        for r, k in self.party.scores(nm):
+            if r < thr:
+                break
+            if not other_person(self.party, nm, k):
+                return k
+        return None
 
     def merge(self, src, dst):
         """src kişisini dst kişisine katar (ör. '54mGG' aslında 'SamGG'). Anahtarlar ('p'|'o', k)."""
@@ -820,8 +865,7 @@ class NameBook(object):
         nm = _clean_name(name)
         if len(nm) < 3:
             return None
-        sc = self.party.scores(nm)
-        key = sc[0][1] if sc and sc[0][0] >= 0.85 else nm
+        key = self._near(nm, 0.85) or nm
         self.party.add(nm, key)
         if fixed:
             self.party.fixed[key] = nm
@@ -857,17 +901,19 @@ class NameBook(object):
         nm = _clean_name(raw)
         if len(nm) < 3:
             return None
-        sc = self.party.scores(nm)
-        if sc:
-            b1 = sc[0][0]
+        every = self.party.scores(nm)
+        # 4.17: adı baştan aynı, 2+ harf uzun/kısa olan üye ('PressDreas' <-> 'PressDreasen') aday DEĞİLDİR: başka kişi
+        sc = [(r, k) for r, k in every if not other_person(self.party, nm, k)]
+        if every:
+            b1 = sc[0][0] if sc else 0.0
             b2 = sc[1][0] if len(sc) > 1 else 0.0
-            if b1 >= 0.8 or (not strict and b1 >= 0.6 and b1 - b2 >= 0.15):
+            if sc and (b1 >= 0.8 or (not strict and b1 >= 0.6 and b1 - b2 >= 0.15)):
                 return ("p", sc[0][1])
-            if not strict and b1 >= 0.75 and b1 - b2 >= 0.1:
+            if sc and not strict and b1 >= 0.75 and b1 - b2 >= 0.1:
                 return ("p", sc[0][1])
             # 4.0.1: yalnızca rakam içeren (OCR'ın bozduğu: 54mGG, 2aMGsS) adlar en yakın üyeye bağlanır.
             # 'SilentBoss' gibi düzgün okunmuş ama listede olmayan bir ad ayrı kişidir; SilentArcher'a yazılmaz.
-            if party_only and any(ch.isdigit() for ch in nm) and b1 >= 0.4 and b1 - b2 >= 0.1:
+            if sc and party_only and any(ch.isdigit() for ch in nm) and b1 >= 0.4 and b1 - b2 >= 0.1:
                 self.party.add(nm, sc[0][1])
                 return ("p", sc[0][1])
             if party_only:
@@ -906,9 +952,79 @@ class NameBook(object):
         return (self.party if ns == "p" else self.other).display(k)
 
 
+# ---- aynı eşya mı, yoksa adı benzeyen BAŞKA bir eşya mı? (4.17)
+# Adın tamamına bakan benzerlik (%82) OCR hatalarını tolere eder ama aynı kalıptaki farklı eşyaları da yutar:
+# 'Blessed Enchant Scroll(INT)' ile '(HP)' %89, 'Priest Cracker' ile 'Priest Hacker' %88, 'Great Axe' ile 'Great Mace' %82
+# benzer. Listede yalnızca biri varsa diğeri sessizce onun adına (ve fiyatına) sayılıyordu.
+# OCR hatası harfleri bozar; farklı eşya ise bir KELİMEYİ değiştirir. Bu yüzden benzerlik eşiğini geçen aday, kelime
+# kelime de denetlenir: listedeki adın her kelimesi okunan metinde en çok 1 harf (8+ harfli kelimede 2 harf) farkla
+# bulunmalıdır. Ayırt edici kısa ekler — parantez içindekiler, BÜYÜK harfli kısaltmalar (HP, MP, INT), sayılar — 3 harfe
+# kadar birebir tutmalıdır ('(HP)' ile '(MP)' tek harf farkla ayrı eşyadır).
+_OCR_FOLD = str.maketrans({"0": "o", "1": "l", "i": "l", "5": "s", "8": "b", "6": "g", "9": "g", "q": "g",
+                           "2": "z", "3": "e", "4": "a", "7": "t"})
+_ITEM_WORD = re.compile(r"[A-Za-z0-9]+")
+
+
+def _item_words(name):
+    """Eşya adının kelimeleri: [(OCR'ın karıştırdığı harfler katlanmış kelime, ayırt edici mi)]."""
+    s = re.sub(r"['’`´]", "", name or "")
+    out, depth, pos = [], 0, 0
+    for m in _ITEM_WORD.finditer(s):
+        for ch in s[pos:m.start()]:
+            depth += 1 if ch in "([{" else -1 if ch in ")]}" and depth else 0
+        pos = m.end()
+        w = m.group(0)
+        strict = depth > 0 or (len(w) >= 2 and w.isupper()) or any(ch.isdigit() for ch in w)
+        f = w.lower().translate(_OCR_FOLD).replace("rn", "m").replace("vv", "w")
+        if f:
+            out.append((f, strict))
+    return out
+
+
+def _word_budget(n, strict):
+    if strict and n <= 3:
+        return 0
+    return 1 if n <= 7 else 2
+
+
+def same_item(raw, cand):
+    """Okunan 'raw' metni, 'cand' adındaki eşyanın (OCR hatalı da olsa) kendisi olabilir mi? Kelimelerinden biri
+    bütünüyle farklıysa — ya da okunan metinde fazladan / eksik bir kelime varsa — başka bir eşyadır."""
+    cw = _item_words(cand)
+    a = "".join(w for w, _s in _item_words(raw))
+    b = "".join(w for w, _s in cw)
+    if a == b:
+        return True
+    if not a or not b:
+        return False
+    word_of = [k for k, (w, _s) in enumerate(cw) for _ in w]         # b'nin her harfi hangi kelimede
+    n, m = len(a), len(b)
+    D = [list(range(m + 1))] + [[i] + [0] * m for i in range(1, n + 1)]
+    for i in range(1, n + 1):
+        ai, row, up = a[i - 1], D[i], D[i - 1]
+        for j in range(1, m + 1):
+            row[j] = min(up[j - 1] + (ai != b[j - 1]), up[j] + 1, row[j - 1] + 1)
+    cost = [0] * len(cw)
+    i, j = n, m
+    while i > 0 or j > 0:
+        if i > 0 and j > 0 and D[i][j] == D[i - 1][j - 1] + (a[i - 1] != b[j - 1]):
+            if a[i - 1] != b[j - 1]:
+                cost[word_of[j - 1]] += 1                             # harf değişmiş
+            i, j = i - 1, j - 1
+        elif j > 0 and D[i][j] == D[i][j - 1] + 1:
+            cost[word_of[j - 1]] += 1                                 # addaki harf okunan metinde yok
+            j -= 1
+        else:                                                         # okunan metinde fazladan harf: iki kelimenin
+            for k in {word_of[j - 1] if j > 0 else None, word_of[j] if j < m else None} - {None}:
+                cost[k] += 1                                          # arasındaysa ikisine de yazılır
+            i -= 1
+    return all(c <= _word_budget(len(w), s) for c, (w, s) in zip(cost, cw))
+
+
 class ItemBook(object):
     """Eşya adları: bilinen listeye (ad + takma adlar) benzerse oraya bağlanır;
-    bilinmeyen adlar kendi aralarında kümelenir (OCR varyantları tek satırda toplanır)."""
+    bilinmeyen adlar kendi aralarında kümelenir (OCR varyantları tek satırda toplanır).
+    Benzerlik tek başına yetmez: aday ayrıca same_item() denetiminden geçmelidir (adı benzeyen başka eşya yutulmasın)."""
 
     def __init__(self, vocab):
         self.unk = Clusters()
@@ -920,22 +1036,27 @@ class ItemBook(object):
             m, c = (v, v) if isinstance(v, str) else v
             d = _ds(m)
             if d:
-                self.vds.append((d, c))
+                self.vds.append((d, c, m))
 
     def match_vocab(self, raw):
         d = _ds(raw)
         if len(d) < 3 or not self.vds:
             return None
-        best = {}
-        for vd, c in self.vds:
+        best, cands = {}, []
+        for vd, c, m in self.vds:
             r = _ratio(d, vd)
             if r > best.get(c, 0):
                 best[c] = r
-        sc = sorted(best.items(), key=lambda x: -x[1])
-        c1, b1 = sc[0]
-        b2 = sc[1][1] if len(sc) > 1 else 0.0
-        if b1 >= 0.82 or (b1 >= 0.72 and b1 - b2 >= 0.15):
-            return c1
+            if r >= 0.72:
+                cands.append((r, c, m))
+        cands.sort(key=lambda x: -x[0])                  # (sıralama kararlı: eşit benzerlikte listedeki sıra korunur)
+        for b1, c1, m in cands:
+            if b1 < 0.82:
+                b2 = max([r for c, r in best.items() if c != c1] or [0.0])
+                if b1 - b2 < 0.15:
+                    continue
+            if same_item(raw, m):
+                return c1
         return None
 
     def resolve(self, raw):
@@ -947,9 +1068,12 @@ class ItemBook(object):
             return ("v", c)
         if " " not in raw:
             raw = re.sub(r"(?<=[a-z])(?=[A-Z])", " ", raw)
-        su = self.unk.scores(raw)
-        if su and su[0][0] >= 0.85:
-            return ("u", self.unk.add(raw, su[0][1]))
+        for r, k in self.unk.scores(raw):                # tanınmayan adlar da kelime denetimiyle kümelenir:
+            if r < 0.85:                                 # '…Scroll(STR)' ile '…Scroll(DEX)' ayrı satırlarda kalır
+                break
+            sp = [v for v, _ in self.unk.spell[k].most_common(4)] + ([self.unk.fixed[k]] if k in self.unk.fixed else [])
+            if any(same_item(raw, v) for v in sp):
+                return ("u", self.unk.add(raw, k))
         return ("u", self.unk.add(raw))
 
     def display(self, key):
@@ -1085,7 +1209,8 @@ def read_hud(frame):
 
 # --------------------------------------------------------------- rapor
 EVENT_KINDS = {"dead": "ölüm", "dc": "bağlantı kopması", "parti": "parti uyarısı", "oyun": "oyun kapanması", "donma": "oyun donması",
-               "genie": "Genie uyarısı", "envanter": "envanter dolu", "can": "düşük can", "degerli": "değerli drop"}
+               "genie": "Genie uyarısı", "envanter": "envanter dolu", "can": "düşük can", "degerli": "değerli drop",
+               "okuma": "mesaj kutusu izlenemedi"}
 
 
 def report_rows(s):
@@ -1146,7 +1271,7 @@ def _hms(sec):
 
 
 def _event_summary(s):
-    ev = [e for e in s["events"] if (len(e) > 3 and e[3] in ("alarm", "valuable")) or e[1] in ("parti", "oyun")]
+    ev = [e for e in s["events"] if (len(e) > 3 and e[3] in ("alarm", "valuable")) or e[1] in ("parti", "oyun", "okuma", "devam")]
     c = collections.Counter(e[1] for e in s["events"] if len(e) > 3 and e[3] in ("alarm", "valuable"))
     parts = ["%d %s" % (c[k], v) for k, v in EVENT_KINDS.items() if c[k]]
     return ev, (", ".join(parts) if parts else "uyarı yok")
@@ -1170,7 +1295,12 @@ def _notes(s):
                      "(senin masrafın × üye sayısı).")
     if s["coin_bad"]:
         notes.append("%d coin satırının miktarı okunamadı; toplam coin biraz eksik olabilir." % s["coin_bad"])
-    if s["gaps"]:
+    bad = int(s.get("read_bad_sec") or 0)
+    if bad:
+        notes.append("Mesaj kutusu toplam yaklaşık %s İZLENEMEDİ (kutu küçük ya da üstü örtülü); bu sürede gelen drop ve "
+                     "coin satırları kaçmış olabilir. Saatleri 'Olaylar'da; kutunun o anki görüntüleri "
+                     "Raporlar/teshis_hizalama klasöründe." % ("%d dk" % round(bad / 60.0) if bad >= 90 else "%d sn" % bad))
+    elif s["gaps"]:
         notes.append("%d karede mesaj kutusu hizalanamadı; birkaç drop kaçmış olabilir." % s["gaps"])
     if s["unknown"]:
         notes.append("'?' işaretli eşya adları OCR tahminidir; Drop'lar sekmesinde seçip listeye ekleyebilirsin.")

@@ -173,6 +173,14 @@ class Server(object):
             return {"ok": ok, "msg": msg}
         if a == "stop":
             return {"ok": True, "report": e.stop() or ""}
+        if a == "resume":                                    # kayıtlı oturuma kaldığı yerden devam
+            ok, msg = e.start(resume=True)
+            return {"ok": ok, "msg": msg}
+        if a == "resume_finish":                             # yarım kalan oturumu raporla ve bitir
+            r = e.resume_finish()
+            return {"ok": r is not None, "report": r or ""}
+        if a == "resume_drop":
+            return {"ok": e.resume_drop()}
         if a == "pause":
             return {"paused": e.toggle_pause()}
         if a == "ack":

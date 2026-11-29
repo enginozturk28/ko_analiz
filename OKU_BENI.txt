@@ -1,5 +1,87 @@
-KO TAKIP v4.16 - kullanim
+KO TAKIP v4.17 - kullanim
 =========================
+
+4.17 DUZELTME (ADI BENZEYEN BASKA ESYA, LISTEDEKI ESYANIN ADINA SAYILIYORDU)
+- BELIRTI: listede 'Blessed Enchant Scroll(HP)' varken dusen 'Blessed Enchant Scroll(INT)' (STR, DEX, MAGIC ...)
+  de HP olarak sayiliyor ve HP'nin fiyatiyla degerleniyordu.
+- NEDEN: okunan esya adi listedeki bir ada %82 benziyorsa o esya sayiliyordu (amac: OCR'in bir iki harfi yanlis
+  okudugu satirlari yine dogru esyaya baglamak). Ayni kaliptaki esyalarin adlari ise birbirine bundan daha cok
+  benzer: '...Scroll(INT)' ile '...Scroll(HP)' %89, 'Priest Cracker' ile 'Priest Hacker' %88, 'Great Axe' ile
+  'Great Mace' %82. Ikisi de listedeyse sorun olmuyordu (en cok benzeyen kazanir); yalnizca biri listedeyse
+  digeri sessizce onun adina yaziliyordu.
+- COZUM: benzerlik artik tek basina yetmez; ad KELIME KELIME de karsilastirilir. OCR hatasi harf bozar, baska esya
+  ise bir kelimeyi degistirir:
+    * her kelimede en cok 1 harf (8+ harfli kelimede 2 harf) fark kabul edilir: 'Priest Hacke', 'Golden Gobiet',
+      'Potion ot Soul' yine dogru esyaya baglanir;
+    * parantez icindeki ekler, BUYUK harfli kisaltmalar (HP, MP, INT, STR) ve sayilar 3 harfe kadar birebir
+      tutmalidir: '(HP)' ile '(MP)' tek harf farkla ayri esyadir;
+    * fazladan ya da eksik kelime = baska esya ('Chitin Boots' / 'Chitin Shell Boots').
+- SONUC: listede olmayan turev artik KENDI ADIYLA, 'listede yok' satiri olarak gorunur ('Blessed Enchant
+  Scroll(INT)'). Satira tiklayip fiyatini girersen listeye eklenir, o oturumdaki sayimi da fiyatlanir. Turevleri
+  bilerek tek esya saymak istersen ayni pencerede 'Ya da: listedeki bir esyanin yanlis okunusu' ile baglarsin.
+- Oyundan daha once kaydedilmis gercek mesaj kutusu kareleriyle denendi: duzgun okunan satirlarda sonuc degismez.
+
+4.17 YENILIK - OTURUMA KALDIGI YERDEN DEVAM (UYGULAMAYI KAPATIP ACINCA ANALIZ BOLUNMEZ)
+- ONCEDEN: 'Duraklat' yalnizca uygulama acikken calisirdi. Uygulama kapaninca oturum biter, acilinca yeni oturum
+  baslardi; guncelleme icin kapatmak analizi ikiye boluyordu. Uygulama donar / coker / Gorev Yoneticisi'nden
+  kapatilirsa o oturum Gecmis'e hic yazilmiyordu.
+- ARTIK: takip surerken oturumun durumu dakikada bir ve takip durdugunda / uygulama kapandiginda diske yazilir
+  (oturum_devam.dat; kisisel dosyadir, gecmis.json'in yaninda durur).
+- KAPATIP ACINCA: Canli sayfasinda 'Son oturuma devam edebilirsin' karti cikar (yer, sure, kazanc, bitis saati).
+    * 'Kaldigi yerden devam et': ayni oturum surer. Aradaki sure DURAKLATMA sayilir (sure ve saatlik hiz bozulmaz),
+      droplar / coin / olaylar oldugu gibi gelir, Gecmis'te TEK kayit kalir.
+    * 'Gerek yok': kart kalkar; oturumun raporu ve Gecmis kaydi yerinde kalir.
+    * Dogrudan 'Takibi baslat' dersen yeni oturum baslar (eski oturum zaten raporlanmistir).
+- UYGULAMA BEKLENMEDIK KAPANDIYSA (donma, cokme, elektrik): acilista 'Yarim kalan oturum var' karti cikar.
+    * 'Kaldigi yerden devam et' ya da 'Raporla ve bitir' (oturum son kayittan raporlanir, Gecmis'e yazilir).
+    * Hicbirine basmadan yeni takip baslatirsan yarim kalan oturum kendiliginden raporlanir; kaybolmaz.
+    * En cok son 1 dakikanin satirlari eksik olabilir (kayit dakikada bir yazilir).
+- AYNI ACILISTA: 'Durdur ve rapor al'dan sonra 'Bu oturuma devam et' dugmesi cikar (yanlislikla durdurduysan).
+- Devam onerisi 24 saat gecerlidir. Devam edilen oturumda eski rapor dosyasi klasorde kalir; oturum bitince yeni
+  (tam) rapor yazilir ve Gecmis kaydi onu gosterir.
+- NOT: bu ozellik, onu iceren surumle BASLATILAN oturumlarda calisir (eski surumle baslamis oturum kayit yazmaz).
+
+4.17 YENILIK - 'MESAJ KUTUSU IZLENEMIYOR' UYARISI (DROP SESSIZCE KACMASIN)
+- NE OLMUSTU: baska bir karakterle oynanan bir oturumda degerli bir drop (Iron Impact) hic sayilmadi. O karakterde
+  oyunun mesaj kutusu yalnizca 8 satirdi (kayitli bolgenin alt yarisi; ust yarida oyun zemini gorunuyordu). 7 kisilik
+  partide kutu iki kare arasinda 8 satirdan fazla kayabildigi icin uygulama kutuyu izleyemedi: 22 dakikada 134 kez
+  'vazgecti' (saglikli 7,5 saatlik oturumda 8). Vazgectigi anda gorunen satirlari okunmus sayar; o sirada gelen
+  drop ve coin satirlari KAYBOLUR. Bu yalnizca alt satirdaki sayacta ve rapor notunda gorunuyordu.
+- ARTIK UYARI VERIR: 3 dakika icinde 3 kez vazgecilirse 'MESAJ KUTUSU IZLENEMIYOR' uyarisi gelir (ses + serit +
+  Telegram; telefon aramasi yapilmaz). Canli sayfasinin durum satirinda kirmizi 'Mesaj kutusu izlenemiyor' yazar.
+  3 dakika sorunsuz gecince 'yeniden izlenebiliyor (yaklasik N dk izlenemedi)' diye bildirilir; durum satirinda ve
+  rapor notunda o oturumda kutunun toplam ne kadar izlenemedigi kalir.
+- UYARI GELINCE: oyundaki mesaj kutusunu kayitli bolgeyi dolduracak kadar buyut (en az 14-16 satir) ve ustunu acik
+  tut. Beceri (skill) penceresi gibi pencereler kutunun ustunu ortebilir; farm sirasinda acik birakma. Kutunun o
+  anki goruntuleri Raporlar/teshis_hizalama klasorundedir (..._once.png / ..._simdi.png).
+- Baska karaktere gecince: oyunun arayuz duzeni karaktere gore degisir (kutu boyutu, yeri). Kurulum -> 'Otomatik
+  bul' ile bolgeleri yenile ve Ayarlar -> 'Karakter adi'ni degistir (bos birakirsan sol ustten okunur).
+- Kapatmak icin: Ayarlar -> Uyarilar -> 'Mesaj kutusu izlenemeyince'.
+
+4.17 DUZELTME (ADI BENZEYEN IKI PARTI UYESININ DROPLARI TEK KISIDE TOPLANIYORDU)
+- NE OLMUSTU: partide hem PressDreas hem PressDreasen vardi. PressDreasen'in droplari (iki Mirage Dagger dahil)
+  PressDreas'a yazildi; raporda PressDreasen hic gorunmedi. Ekran goruntulerindeki satirlar 'PressDreasen got
+  Mirage Dagger' diyordu.
+- NEDEN: drop satirindaki ad, taninan bir uyenin adina %80'den cok benziyorsa o uyeye baglaniyordu (bozuk okunan
+  adlar icin). 'PressDreasen' ile 'PressDreas' %91 benzer; ilk taninan digerini yuttu. Ayarlar'daki parti
+  uyelerine ikisi birden yazilsa bile tek kiside birlesiyordu.
+- COZUM: ilk 4+ harfi ayni olup geri kalani en az 2 harf farkli olan duzgun ad BASKA KISIDIR ('PressDreasen' /
+  'PressDreas', 'PressBoss' / 'PressNova', 'Dreasen' / 'Dreas'). Boyle bir ad taninan uyeye baglanmaz; ikinci
+  gorulusunde ayri kisi olarak acilir ve bekleyen ilk dropu ona gecer. Bozuk okunan adlar ('PressDreaz',
+  'Pre55Dreas', basi kesik 'essDreas') yine dogru uyeye baglanir.
+- Ayni kural sayesinde, hepsi ayni onekle baslayan adlar ('Press...') parti paneli okunamadiginda kendi
+  karakterine yazilmaz.
+- Gecmisteki oturumlar duzeltilemez: kayitta drop satirindaki ham ad tutulmuyor (yalnizca degerli droplarin ekran
+  goruntulerinden gorulebilir).
+
+4.17 DUZELTME (TAKIP SURERKEN ESYANIN ADI DEGISTIRILINCE SAYIMIN DEGERI 0 OLUYORDU)
+- Esya penceresinde ADI degistirmek listedeki esyayi yeniden adlandirir (tek bir dropu degil). Takip surerken
+  yapilinca o oturumdaki sayim eski adla kaliyor, listede karsiligi kalmadigi icin degeri 0 gorunuyordu.
+- Artik oturumdaki sayim, zaman akisi ve + seviyesi isaretli droplar ('Raptor (+7)') yeni ada tasinir.
+- Ad BASKA bir esyanin adina cevrilirse ('...Scroll(HP)' -> '...Scroll(INT)') eski adin okunus bicimleri yeni
+  esyaya bagli kalmaz; yoksa oyundaki HP satirlari da INT sayilirdi. Yazim duzeltmelerinde okunuslar korunur.
+- Bir turev yanlis esyaya yazildiysa yapilacak sey esyanin adini degistirmek DEGIL, turevi 'Yeni esya' ile ayri
+  eklemektir.
 
 4.16 DUZELTME (UYGULAMA KILITLENIYORDU)
 - BELIRTI: sekmeler arasinda gecince 'Yukleniyor' yazip kaliyor, sayilar ilerlemiyor, tepsideki 'Cikis' calismiyor.

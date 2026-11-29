@@ -9,7 +9,7 @@ import cv2
 
 import core
 import detectors
-from itemdb import ItemDB, grade_label, MAX_GRADE
+from itemdb import ItemDB, grade_label, split_grade, MAX_GRADE
 
 MAIN = ("m", "")       # kendi karakterin (adı henüz bilinmiyorsa)
 UNREAD = ("o", "?")    # drop satırındaki adı kimseye bağlanamayan droplar: tek satırda toplanır (bkz. Tracker._owner)
@@ -118,7 +118,12 @@ class Tracker(object):
             self.party_now = None
             self._low_since = None
             self.state = {"dc": False, "dead": False, "party_low": False, "game": False,
-                          "genie": False, "inv": False, "hp": False, "frozen": False, "selfhp": False}
+                          "genie": False, "inv": False, "hp": False, "frozen": False, "selfhp": False, "read": False}
+            # mesaj kutusu izlenebiliyor mu (bkz. _read_health): son vazgeçmelerin zamanları, sorunun başı / son
+            # vazgeçme, biten sorun dönemlerinin toplam süresi
+            self._giveups = collections.deque()
+            self._giveup_n = self.log_reader.stats["giveup"]
+            self.read = {"since": 0.0, "last": 0.0, "bad_sec": 0.0}
             self._flags = {}                 # durum -> onu 'var' sayan kaynaklar (ölüm: "dialog" yazısı, "hp" can 0)
             self._pos = {"dc": 0, "dead": 0}
             self._neg = {"dc": 0, "dead": 0}
@@ -168,6 +173,100 @@ class Tracker(object):
             self.dbg = {"ticks": 0, "ms": 0, "rows": 0, "blue": 0, "ocr": 0, "last": "",
                         "align_fail": 0, "giveup": 0, "board": -1, "stage": "-", "errors": 0, "warn": "", "source": "-",
                         "chat": 0}
+
+    # ------------------------------------------------- oturuma devam (4.17)
+    STATE_V = 1
+    # Oturumun SONUÇLARI: sayaçlar, akış, olaylar, süre. Anlık durumlar (can barı, envanter, süren uyarılar, okuyucunun
+    # hafızası) kaydedilmez: uygulama kapalıyken oyun değişmiştir; devam edince yeniden okunur.
+    _STATE_KEYS = ("coins", "coin_lines", "coin_bad", "events", "main_key", "main_fixed", "ref", "ref_auto", "coin_log",
+                   "coin_est", "hourly_coin_est", "hourly_coin", "hourly_mobs", "coin_b", "est_b", "gold", "drop_log",
+                   "uses", "hammers", "paused_total", "started")
+
+    def dump_state(self):
+        """Oturumu kaldığı yerden sürdürmek için gereken her şey (bkz. load_state). Yalnızca yalın türler içerir
+        (sözlük, liste, demet, sayı, metin): dosyaya yazılır ve sürümler arasında taşınabilir."""
+        def plain(v):
+            if isinstance(v, collections.deque):
+                return list(v)
+            if isinstance(v, dict):                           # Counter / OrderedDict de
+                return dict(v)
+            if isinstance(v, list):
+                return [list(e) if isinstance(e, list) else e for e in v]
+            return v
+
+        def cl(c):
+            return {"spell": [(k, dict(v)) for k, v in c.spell.items()], "fixed": dict(c.fixed)}
+
+        with self.lock:
+            d = {k: plain(getattr(self, k)) for k in self._STATE_KEYS}
+            d["items"] = {nk: dict(c) for nk, c in self.items.items() if c}
+            d["cand_items"] = {k: dict(c) for k, c in self._cand_items.items() if c}
+            d["cand_ts"] = {k: list(v) for k, v in self._cand_ts.items() if v}
+            d["names"] = {"party": cl(self.names.party), "other": cl(self.names.other), "manual": list(self.names.manual)}
+            d["unk"], d["cand"] = cl(self.itemsb.unk), cl(self._cand)
+            d["read_bad"], d["gaps"] = self.read_bad_seconds(), self.log_reader.gaps
+            return {"v": self.STATE_V, "app": core.VERSION, "saved": time.time(), "paused": bool(self.paused),
+                    "pause_t": self._pause_t, "data": d}
+
+    def load_state(self, st, now=None, note=True):
+        """dump_state() ile kaydedilmiş oturumu bu (yeni kurulmuş) takipçiye yükler; takip kaldığı yerden sürer.
+        Kayıttan 'now'a kadar geçen süre (uygulamanın kapalı kaldığı süre; oturum duraklatılmışken kaydedildiyse
+        duraklatma anından beri) DURAKLATMA sayılır: oturumun süresi ve saatlik hızlar bozulmaz.
+        note: olaylara 'oturuma devam edildi' satırı yazılsın. Dönüş: duraklatma sayılan süre (sn)."""
+        now = now or time.time()
+        d = st["data"]
+
+        def put(c, s):
+            c.spell = collections.OrderedDict((k, collections.Counter(v)) for k, v in s["spell"])
+            c.fixed = dict(s["fixed"])
+
+        with self.lock:
+            for k in self._STATE_KEYS:
+                if k not in d:
+                    continue
+                cur, v = getattr(self, k), d[k]
+                if isinstance(cur, collections.deque):
+                    v = collections.deque((tuple(e) for e in v), maxlen=cur.maxlen)
+                elif isinstance(cur, collections.Counter):
+                    v = collections.Counter(v)
+                elif k == "events":
+                    v = [list(e) for e in v]
+                elif k == "main_key":
+                    v = tuple(v) if v is not None else None
+                setattr(self, k, v)
+            self.items = collections.defaultdict(collections.Counter)
+            for nk, c in (d.get("items") or {}).items():
+                self.items[nk] = collections.Counter(c)
+            self._cand_items = collections.defaultdict(collections.Counter)
+            for k, c in (d.get("cand_items") or {}).items():
+                self._cand_items[k] = collections.Counter(c)
+            self._cand_ts = collections.defaultdict(list)
+            for k, v in (d.get("cand_ts") or {}).items():
+                self._cand_ts[k] = list(v)
+            nm = d.get("names") or {}
+            if nm:
+                put(self.names.party, nm["party"])
+                put(self.names.other, nm["other"])
+                self.names.manual = list(nm.get("manual") or [])
+            self.names.other.spell.setdefault(UNREAD[1], collections.Counter())
+            self.names.other.fixed[UNREAD[1]] = UNREAD_NAME
+            if d.get("unk"):
+                put(self.itemsb.unk, d["unk"])
+            if d.get("cand"):
+                put(self._cand, d["cand"])
+            self.read["bad_sec"] = float(d.get("read_bad") or 0.0)
+            self.log_reader.gaps = int(d.get("gaps") or 0)
+            base = st.get("pause_t") if st.get("paused") and st.get("pause_t") else st.get("saved") or now
+            gap = max(0.0, now - base)
+            self.paused_total += gap
+            self.paused, self._pause_t, self.ended = False, None, None
+            self._snap_key = None
+            self._dirty()
+            self.update_itemdb(self.itemdb)                  # liste bu arada değiştiyse tanınmayan sayımlar yeni adlara
+            if note:
+                self.log("devam", "Oturuma kaldığı yerden devam ediliyor (%s ara verildi; bu süre duraklatma sayıldı)"
+                         % ("%d dk" % round(gap / 60.0) if gap >= 90 else "%d sn" % gap))
+            return gap
 
     def pause(self):
         with self.lock:
@@ -363,6 +462,7 @@ class Tracker(object):
                         giveup=st["giveup"])
         self._save_lines("log", [t for _b, t in lines])
         now = time.time()
+        self._read_health(st["giveup"], now)
         with self.lock:
             for blue, text in lines:
                 if blue or not only_blue:
@@ -374,6 +474,50 @@ class Tracker(object):
                 if g:
                     self._genie(g[0], g[1], now)
             self._flush_pending(now)
+
+    READ_N = 3                       # bu kadar vazgeçme ...
+    READ_WIN = 180.0                 # ... şu kadar saniye içinde olursa 'mesaj kutusu izlenemiyor'
+    READ_OK = 180.0                  # son vazgeçmeden bu kadar saniye sonra 'yeniden izlenebiliyor'
+
+    def _read_health(self, giveups, now):
+        """Mesaj kutusu İZLENEBİLİYOR MU? (4.17)
+
+        Okuyucu, kutuyu bir önceki kareyle art arda hizalayamazsa vazgeçer: görünen satırları okunmuş sayar; o sırada
+        gelen drop / coin satırları KAYBOLUR. Tek tük vazgeçme olağandır (7,5 saatlik sağlıklı bir oturumda 8). Sık
+        oluyorsa kutu izlenemiyordur: kutu çok küçüktür (bölgenin yarısını kaplayan 8 satırlık kutuda 22 dakikada 134
+        vazgeçme, kaçan bir değerli drop), üstü bir pencereyle örtülüdür ya da elle kaydırılıyordur.
+        4.16'ya kadar bu yalnızca alt satırdaki sayaçta ve rapor notunda görünüyordu; artık bir UYARIDIR ('alarm_read':
+        ses + şerit + Telegram; telefon araması yapılmaz) ve sorun bitince 'yeniden izlenebiliyor' diye bildirilir."""
+        new = giveups - self._giveup_n
+        self._giveup_n = giveups
+        q = self._giveups
+        for _ in range(max(0, new)):
+            q.append(now)
+        while q and now - q[0] > self.READ_WIN:
+            q.popleft()
+        rd = self.read
+        if new > 0:
+            rd["last"] = now
+        if not self.state["read"]:
+            if len(q) >= self.READ_N:
+                with self.lock:
+                    self.state["read"] = True
+                    rd["since"] = q[0]
+                    self._alarm("okuma", "MESAJ KUTUSU İZLENEMİYOR: drop ve coin satırları kaçıyor (kutu küçük ya da üstü "
+                                         "örtülü olabilir)", self.on("alarm_read"))
+        elif now - rd["last"] >= self.READ_OK:
+            with self.lock:
+                self.state["read"] = False
+                d = max(0.0, rd["last"] - rd["since"])
+                rd["bad_sec"] += d
+                q.clear()
+                self.log("okuma", "Mesaj kutusu yeniden izlenebiliyor (yaklaşık %s izlenemedi; o sürede gelen satırlar "
+                                  "kaçmış olabilir)" % ("%d dk" % round(d / 60.0) if d >= 90 else "%d sn" % max(1, d)))
+
+    def read_bad_seconds(self):
+        """Mesaj kutusunun bu oturumda izlenemediği toplam süre (süren sorun dahil)."""
+        rd = self.read
+        return rd["bad_sec"] + (max(0.0, rd["last"] - rd["since"]) if self.state.get("read") else 0.0)
 
     def _cost(self, prices):
         """Oturumun masrafı (core.costs) + parti tahmini.
@@ -452,14 +596,19 @@ class Tracker(object):
         nm = core._clean_name(raw)
         if len(nm) < 3:
             return None, None
-        if self.party_hp and not strict and len(self.party_hp) >= max(2, self.party_now or 0):
-            sc = self.names.party.scores(nm)
+        sc = self.names.party.scores(nm)
+        # 4.17: bilinen bir üyenin adının 2+ harf uzunu / kısası ('PressDreasen' <-> 'PressDreas') bozuk okuma değil,
+        # BAŞKA bir kişidir: en yakın üyeye yazılmaz, aday olur (ikinci görülüşte kişi açılır, bekleyen dropu ona geçer).
+        twin = bool(sc) and sc[0][0] >= 0.8 and core.other_person(self.names.party, nm, sc[0][1])
+        sc = [(r, k) for r, k in sc if not core.other_person(self.names.party, nm, k)]
+        if not twin and self.party_hp and not strict and len(self.party_hp) >= max(2, self.party_now or 0):
             # eşikler gerçek bir oturumdaki bozuk okumalardan: 'achh' (shh) 0,57 bağlanır; 'UsingThrust' 0,52 bağlanmaz
             if sc and sc[0][0] >= 0.55 and sc[0][0] - (sc[1][0] if len(sc) > 1 else 0.0) >= 0.12:
                 return ("p", sc[0][1]), None
             return UNREAD, None
         sc = self._cand.scores(nm)
-        key = self._cand.add(nm, sc[0][1] if sc and sc[0][0] >= 0.8 else None)
+        # (aday adlar da aynı kuralla kümelenir: 'PressDreas' ile 'PressDreasen' tek aday olarak birleşmez)
+        key = self._cand.add(nm, next((k for r, k in sc if r >= 0.8 and not core.other_person(self._cand, nm, k)), None))
         in_panel = any(not m.get("known") and core._ratio(core._nk(m["name"]), core._nk(nm)) >= 0.8 for m in self.party_hp)
         if not in_panel and sum(self._cand.spell[key].values()) < self.NEW_NAME_MIN:
             return UNREAD, key
@@ -1022,6 +1171,34 @@ class Tracker(object):
                                                   maxlen=self.drop_log.maxlen)
             self._dirty()
 
+    def rename_item(self, old, new):
+        """Listedeki bir eşyanın ADI değişti (takip sürerken): bu oturumdaki sayımı, + seviyesi işaretli dropları
+        ('Eski (+7)' -> 'Yeni (+7)') ve zaman akışını yeni ada taşır. (4.16'ya kadar taşınmıyordu: eski adla kalan
+        sayım listede karşılık bulamadığı için değeri 0 görünüyordu.)"""
+        if not old or not new or old == new:
+            return
+
+        def conv(label):
+            if label == old:
+                return new
+            base, lv = split_grade(label)
+            return "%s (+%d)" % (new, lv) if lv is not None and base == old else label
+
+        def key(ik):
+            return ("v", conv(ik[1])) if ik[0] == "v" else ik
+
+        with self.lock:
+            for ctrs in (self.items, self._cand_items):
+                for ctr in ctrs.values():
+                    for ik in [k for k in ctr if key(k) != k]:
+                        ctr[key(ik)] += ctr.pop(ik)
+            self.drop_log = collections.deque(((t, w, conv(l)) for t, w, l in self.drop_log), maxlen=self.drop_log.maxlen)
+            self.pending = collections.deque((t, key(ik)) for t, ik in self.pending)
+            self.recent_got = collections.deque(((t, key(ik)) for t, ik in self.recent_got), maxlen=self.recent_got.maxlen)
+            if old in self.uses:
+                self.uses[new] += self.uses.pop(old)
+            self._dirty()
+
     def finish(self):
         with self.lock:
             if self.paused:
@@ -1035,7 +1212,7 @@ class Tracker(object):
              ("party_low", "alarm_party", "Parti azaldı"), ("game", "alarm_game", "Oyun penceresi kapalı"),
              ("genie", "genie_enabled", "Genie kapalı"), ("inv", "inv_enabled", "Envanter dolu"),
              ("hp", "hp_enabled", "Parti üyesinin canı düşük"), ("frozen", "alarm_freeze", "Oyun dondu"),
-             ("selfhp", "self_hp_enabled", "Canın düşük")]
+             ("selfhp", "self_hp_enabled", "Canın düşük"), ("read", "alarm_read", "Mesaj kutusu izlenemiyor")]
         with self.lock:
             return [txt for k, opt, txt in m if self.state.get(k) and self.on(opt)]
 
@@ -1073,7 +1250,8 @@ class Tracker(object):
                 "cost": self._cost(s["prices"]),
                 "gb_coin": int(self.cfg.get("gb_coin") or 0),
                 "state": dict(self.state), "active": self.active_alarms(), "dbg": dict(self.dbg),
-                "gaps": self.log_reader.gaps, "ended": self.ended, "spot": self.cfg.get("spot", ""),
+                "gaps": self.log_reader.gaps, "read_bad_sec": int(self.read_bad_seconds()),
+                "ended": self.ended, "spot": self.cfg.get("spot", ""),
                 "paused": self.paused, "active_sec": self.active_seconds(), "drops_30": d30,
                 "me": dict(self.me), "inv": dict(self.inv), "solo": not self.party_known(),
                 "party_now": self.party_now, "ref": self.ref, "party_hp": [dict(m) for m in self.party_hp],

@@ -2,6 +2,8 @@
 ko_takip.json
 durum.json
 gecmis.json
+oturum_devam.dat
+oturum_devam.dat.tmp
 esyalar.json
 *.json.tmp
 hata_kaydi.txt*
