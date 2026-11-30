@@ -19,6 +19,9 @@
   {
    "aliases": [],
    "junk": false,
+   "lv": {
+    "5": 123471
+   },
    "name": "Alchemy Staff",
    "price": 61735,
    "track": false,
@@ -83,6 +86,9 @@
   {
    "aliases": [],
    "junk": false,
+   "lv": {
+    "3": 148430
+   },
    "name": "Bill",
    "price": 74215,
    "track": false,
@@ -100,7 +106,7 @@
    "aliases": [],
    "junk": false,
    "name": "Blessed Elemental Scroll",
-   "price": 975000,
+   "price": 948999,
    "track": false,
    "valuable": true
   },
@@ -125,8 +131,16 @@
   {
    "aliases": [],
    "junk": false,
+   "name": "Blessed Enchant Scroll(MAGIC)",
+   "price": 0,
+   "track": false,
+   "valuable": false
+  },
+  {
+   "aliases": [],
+   "junk": false,
    "name": "Blessed Upgrade Scroll",
-   "price": 2248000,
+   "price": 2339998,
    "track": false,
    "valuable": true
   },
@@ -141,8 +155,11 @@
   {
    "aliases": [],
    "junk": false,
+   "lv": {
+    "4": 32917
+   },
    "name": "Bone Staff",
-   "price": 32917,
+   "price": 0,
    "track": false,
    "valuable": false
   },
@@ -302,7 +319,7 @@
    "aliases": [],
    "junk": false,
    "name": "Elixir Staff",
-   "price": 0,
+   "price": 998888,
    "track": false,
    "valuable": true
   },
@@ -349,6 +366,9 @@
   {
    "aliases": [],
    "junk": false,
+   "lv": {
+    "3": 53630
+   },
    "name": "Giant Morning Star",
    "price": 26000,
    "track": false,
@@ -405,6 +425,9 @@
   {
    "aliases": [],
    "junk": false,
+   "lv": {
+    "3": 53630
+   },
    "name": "Great Mace",
    "price": 26815,
    "track": false,
@@ -494,7 +517,7 @@
    "aliases": [],
    "junk": false,
    "name": "Iron Bow",
-   "price": 2500000,
+   "price": 2599999,
    "track": false,
    "valuable": true
   },
@@ -502,7 +525,7 @@
    "aliases": [],
    "junk": false,
    "name": "Iron Impact",
-   "price": 1790000,
+   "price": 1844000,
    "track": false,
    "valuable": true
   },
@@ -519,7 +542,7 @@
    "bg": 0,
    "junk": false,
    "name": "Kekuri Ring",
-   "price": 18500000,
+   "price": 13400000,
    "track": false,
    "valuable": true
   },
@@ -598,7 +621,23 @@
   {
    "aliases": [],
    "junk": false,
+   "name": "Mage Hard Leather Boots",
+   "price": 0,
+   "track": false,
+   "valuable": false
+  },
+  {
+   "aliases": [],
+   "junk": false,
    "name": "Mage Hard Leather Gloves",
+   "price": 0,
+   "track": false,
+   "valuable": false
+  },
+  {
+   "aliases": [],
+   "junk": false,
+   "name": "Mage Helmet",
    "price": 0,
    "track": false,
    "valuable": false
@@ -647,7 +686,7 @@
    "aliases": [],
    "junk": false,
    "name": "Mirage Dagger",
-   "price": 430000,
+   "price": 221520,
    "track": false,
    "valuable": true
   },
@@ -662,6 +701,9 @@
   {
    "aliases": [],
    "junk": false,
+   "lv": {
+    "4": 32917
+   },
    "name": "Mythril Staff",
    "price": 16000,
    "track": false,
@@ -696,6 +738,33 @@
    "junk": false,
    "name": "Pike",
    "price": 113230,
+   "track": false,
+   "valuable": false
+  },
+  {
+   "aliases": [],
+   "junk": false,
+   "name": "Plate Armor Helmet",
+   "price": 0,
+   "track": false,
+   "valuable": false
+  },
+  {
+   "aliases": [],
+   "junk": false,
+   "lv": {
+    "3": 38400
+   },
+   "name": "Plate Armor Pants",
+   "price": 0,
+   "track": false,
+   "valuable": false
+  },
+  {
+   "aliases": [],
+   "junk": false,
+   "name": "Plate Armor Pauldron",
+   "price": 0,
    "track": false,
    "valuable": false
   },
@@ -777,6 +846,9 @@
   {
    "aliases": [],
    "junk": false,
+   "lv": {
+    "3": 148410
+   },
    "name": "Priest Hacker",
    "price": 74000,
    "track": false,
@@ -786,9 +858,9 @@
    "aliases": [],
    "junk": false,
    "name": "Priest Impact",
-   "price": 0,
+   "price": 351442,
    "track": false,
-   "valuable": false
+   "valuable": true
   },
   {
    "aliases": [],
@@ -817,6 +889,9 @@
   {
    "aliases": [],
    "junk": false,
+   "lv": {
+    "3": 8960
+   },
    "name": "Priest Plate Gauntlets",
    "price": 0,
    "track": false,
@@ -825,6 +900,9 @@
   {
    "aliases": [],
    "junk": false,
+   "lv": {
+    "3": 17920
+   },
    "name": "Priest Plate Helmet",
    "price": 0,
    "track": false,
@@ -882,7 +960,7 @@
    "aliases": [],
    "junk": false,
    "name": "Raptor",
-   "price": 5700000,
+   "price": 6111111,
    "track": false,
    "valuable": true
   },
@@ -921,7 +999,34 @@
   {
    "aliases": [],
    "junk": false,
+   "lv": {
+    "3": 30720
+   },
+   "name": "Rogue Plate Armor Pants",
+   "price": 0,
+   "track": false,
+   "valuable": false
+  },
+  {
+   "aliases": [],
+   "junk": false,
+   "name": "Rogue Plate Boots",
+   "price": 0,
+   "track": false,
+   "valuable": false
+  },
+  {
+   "aliases": [],
+   "junk": false,
    "name": "Rogue Plate Gauntlets",
+   "price": 0,
+   "track": false,
+   "valuable": false
+  },
+  {
+   "aliases": [],
+   "junk": false,
+   "name": "Round Kite Shield",
    "price": 0,
    "track": false,
    "valuable": false
@@ -962,7 +1067,7 @@
    "aliases": [],
    "junk": false,
    "name": "Shard",
-   "price": 12777777,
+   "price": 14417777,
    "track": false,
    "valuable": true
   },
