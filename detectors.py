@@ -403,10 +403,14 @@ class PartyHP(object):
     sadece kırmızıya bakıyordu: o üyeler hiç görülmüyor, canları izlenmiyordu). Artık renk yerine YAPIYA bakılır:
     mavi olmayan doygun renkli bir şerit + hemen altında aynı sol kenardan başlayan mavi mana barı = bir üye.
     Canı 0 olan (ölü) üye mana barından tanınır; böylece slot sayısı = partideki kişi sayısıdır."""
-    NAME_Y = (24, 42)             # ad satırı: can barının üst kenarından itibaren (panel ölçeklenmez; sabit düzen)
+    # Ölçüler arayüz ölçeği 1.0 içindir; panel oyunun arayüz ölçeğiyle büyür (ölçek = bar uzunluğu / 108; bkz. scale).
+    # 4.17'ye kadar ad satırının yeri sabitti: ölçek 1.1'de kesit adın altını kırpıyor, doğru okuma oranı düşüyordu
+    # (gerçek görüntülerde tam doğru okuma %61-67 -> ölçekli kesitle %81-83).
+    NAME_Y = (24, 42)             # ad satırı: can barının üst kenarından itibaren
     NAME_X = 16                   # barın sol başından itibaren (sınıf simgesinin sağı)
+    BAR_LEN = 108.0               # can barının tam uzunluğu
     REQUIRE_ICON = True           # tek üyelik sonuçta sınıf simgesi de aranır (yanlış pozitif olmasın)
-    MANA_H = (2, 9)               # mana barının yüksekliği (piksel aralığı)
+    MANA_H = (2, 12)              # mana barının yüksekliği (piksel aralığı; ölçek 1.8'e kadar)
 
     def _clean(self, mask):
         return self._open(mask)
@@ -420,6 +424,11 @@ class PartyHP(object):
         self.y0 = None
         self.bar_h = 8
         self.names = {}           # slot -> okunan ad
+
+    def scale(self):
+        """Panelin arayüz ölçeği (bar uzunluğundan); henüz ölçülemediyse 1.0."""
+        k = self.full_len / self.BAR_LEN if self.full_len else 1.0
+        return k if 0.75 <= k <= 1.8 else 1.0
 
     @staticmethod
     def red_mask(fr):
@@ -476,19 +485,27 @@ class PartyHP(object):
         return out
 
     @staticmethod
-    def _icon(strip, y, off):
-        """Can barı y'de olan üyenin ad satırındaki sınıf simgesi (camgöbeği zeminli küçük kare) var mı?"""
-        box = strip[y + 22:y + 44, max(0, off - 2):off + 20]
+    def _icon(strip, y, off, k=1.0):
+        """Can barı y'de olan üyenin ad satırındaki sınıf simgesi (camgöbeği zeminli küçük kare) var mı? (k: ölçek)"""
+        box = strip[y + int(22 * k):y + int(round(44 * k)), max(0, off - 2):off + int(round(20 * k))]
         if not box.size:
             return False
         b, g, r = (box[:, :, i].astype(np.int16) for i in range(3))
-        return int(((g > 110) & (b > 110) & (r < g - 40) & (np.abs(g - b) < 70)).sum()) >= 25
+        return int(((g > 110) & (b > 110) & (r < g - 40) & (np.abs(g - b) < 70)).sum()) >= 25 * k * k
+
+    def _slot_edge(self, dark, y, off):
+        """Boş bar yuvasının sağ çerçevesi görünüyor mu? Üye yuvasının sağında ince bir çerçeve çizgisi vardır (koyu
+        değildir); oyun dünyasındaki koyu bir alanda yoktur. Listenin ucunda 'iki barı da boş üye' sayılacak yer için
+        aranır: panelin 'Party' başlık satırındaki simgeler sınıf simgesi sanılıp başlık 'ölü üye' sayılmasın
+        (4 kişilik parti 5 kişi görünüyordu)."""
+        seg = dark[y:y + self.bar_h, off + self.full_len:off + self.full_len + 6]
+        return bool(seg.size) and float((~seg).any(axis=1).mean()) >= 0.6
 
     def _hp_above(self, col, dark, m_top, off):
         """Mana barının (m_top) üstündeki can barı: (üst, alt, uzunluk) ya da None.
         col/dark: panel sütununa kırpılmış 'renkli' ve 'koyu' maskeler; off: bar sol kenarının bu kırpımdaki x'i."""
         rows = []
-        for y in range(max(0, m_top - 24), max(0, m_top - 2)):
+        for y in range(max(0, m_top - 32), max(0, m_top - 2)):          # (ölçek 1.8'de can barı ~27 piksel yukarıda)
             ln = 0
             for x0, x1 in self._row_runs(col[y]):
                 if abs(x0 - off) <= 3:
@@ -615,10 +632,10 @@ class PartyHP(object):
                 # uçlardaysa altında sınıf simgesi de aranır (oyun dünyasındaki koyu alan üye sanılmasın).
                 hseg = dark[y:y + self.bar_h, off:off + self.full_len]
                 if hseg.size and mseg.size and hseg.mean() >= 0.85 and mseg.mean() >= 0.85 \
-                        and (0 <= k <= kmax or self._icon(strip, y, off)):
+                        and (0 <= k <= kmax or (self._icon(strip, y, off, self.scale()) and self._slot_edge(dark, y, off))):
                     found[y] = {"y": y, "pct": 0.0, "bar": False, "mana": False}
             ys = sorted(found)
-        if len(found) == 1 and self.REQUIRE_ICON and not self._icon(strip, ys[0], off):
+        if len(found) == 1 and self.REQUIRE_ICON and not self._icon(strip, ys[0], off, self.scale()):
             return []                                   # tek başına mavi şerit + simge yok: parti paneli değil
         slots = []
         for y in ys:
@@ -633,10 +650,12 @@ class PartyHP(object):
         arasında oynadığında kesit yazının üstünü kırpıyor ya da alttaki üyenin çerçevesini içine alıyordu.
         variant 1: ikili (Otsu) görüntü — aynı yazının farklı bir okuması; oylamaya çeşitlilik katar."""
         H, W = fr.shape[:2]
-        x0 = min(W - 10, (self.tx0 or 0) + self.NAME_X)
+        k = self.scale()
+        x0 = min(W - 10, (self.tx0 or 0) + int(round(self.NAME_X * k)))
         out = []
         for s in slots:
-            y0, y1 = s["y"] + self.NAME_Y[0], min(H, s["y"] + self.NAME_Y[1])
+            y0 = s["y"] + int(round(self.NAME_Y[0] * k))
+            y1 = min(H, s["y"] + int(round(self.NAME_Y[1] * k)) + (1 if k > 1.02 else 0))
             if y1 - y0 < 8:
                 continue
             img = core.prep_for_ocr(fr[y0:y1, x0:W], 4)
@@ -666,21 +685,27 @@ class SelfBars(PartyHP):
     mana barı) ama barların üstünde '1755/2034' gibi beyaz yazı durur; bu yüzden doluluk satır satır değil
     SÜTUN oyu ile ölçülür: bir sütunda barın herhangi bir satırı renkliyse o sütun doludur (yazı barın üst ve
     alt satırlarına değmez). Barın tam uzunluğu, koyu yuvanın bittiği yerden (çerçeve) bulunur.
-    analyze() en fazla tek kayıt döndürür: {"pct": can %, "mp": mana %, "bar": can barı dolu mu görüldü}."""
+    analyze() en fazla tek kayıt döndürür: {"pct": can %, "mp": mana %, "bar": can barı dolu mu görüldü}.
 
-    @staticmethod
-    def _bands(rowcount, need, hmin, hmax):
-        out, s = [], None
-        for y, c in enumerate(rowcount):
-            if c >= need and s is None:
-                s = y
-            elif c < need and s is not None:
-                if hmin <= y - s <= hmax:
-                    out.append((s, y))
-                s = None
-        if s is not None and hmin <= len(rowcount) - s <= hmax:
-            out.append((s, len(rowcount)))
-        return out
+    4.18: barlar ARKA PLANDAN ve DOLULUKTAN bağımsız bulunur. 4.17'ye kadar önce 'en az 20 mavi piksel içeren satırlar'
+    aranıyor, barın sol kenarı da o satırlardaki İLK mavi pikselden alınıyordu. Bu yüzden
+      * manası düşük karakterde (bar 20 pikselden kısa) barlar hiç bulunamıyordu: 'Otomatik bul' kendi barını ve
+        arayüz ölçeğini bulamıyor, ölçeği 1.0 sayıp mesaj kutusunu yanlış yere koyuyordu;
+      * gökyüzü mavimsi / mor olan bölgelerde (El Morad) barın solunda görünen gök pikselleri 'barın başı' sanılıyor
+        ya da gökyüzünün kendisi bar sanılıp ölçek yanlış ölçülüyordu;
+      * can barı MOR çizildiğinde (etki altında; soluk renk) yazının çevresi 'boş' sayılıp can %95 yerine %34
+        okunuyordu.
+    Şimdi çapa, DÜZ SOL KENARLI renkli dikdörtgendir (birkaç piksellik mana ya da can kalıntısı yeter); aday, yuva
+    yapısıyla doğrulanır: iki bar aynı sol kenardan başlar, boş kısımları koyudur ve ikisi de aynı sütundaki çerçeve
+    çizgisinde biter. İki bar da boşken (can 0, mana 0) yuvalar en son görüldükleri yerde aranır."""
+
+    HOME_X, HOME_Y, HOME_LEN = 27.0, 36.0, 193.0      # ölçek 1.0'da barın sol kenarı, can barının üstü, bar uzunluğu
+    HOME_RIGHT = HOME_X + HOME_LEN                    # barın sağ ucu (çerçeve çizgisi): ölçek = sağ uç / 220
+
+    def __init__(self):
+        PartyHP.__init__(self)
+        self._geo = None              # son bulunan yuvalar: (kare boyutu, can üst, can alt, mana üst, mana alt, sol, uzunluk)
+        self.at_home = False          # son bulunan barlar oyun penceresinin sol üstündeki yerinde mi (bkz. analyze)
 
     @staticmethod
     def _run_from(col, x0, gap=2):
@@ -695,51 +720,138 @@ class SelfBars(PartyHP):
                     break
         return last - x0 + 1
 
-    def analyze(self, fr, max_slots=1):
+    @staticmethod
+    def _rects(mask, min_w=3, hmin=5, hmax=26):
+        """Düz sol kenarlı renkli dikdörtgenler: [(üst, alt, sol)]. Her satırda 'solu boş olan ve en az min_w piksel
+        süren' şerit başlangıçları bulunur; aynı sütunda (±1) art arda hmin..hmax satır süren başlangıçlar bir
+        dikdörtgenin sol kenarıdır. Gökyüzü gibi düzensiz renkli alanların başlangıçları satırdan satıra değişir."""
+        st = mask.copy()
+        st[:, 1:] &= ~mask[:, :-1]                    # şeridin başladığı piksel (solu boş)
+        for d in range(1, min_w):                     # ... ve en az min_w piksel sürüyor
+            st[:, :-d] &= mask[:, d:]
+            st[:, -d:] = False
+        wide = st.copy()                              # sol kenar bir piksel oynayabilir (köşe yuvarlaması)
+        wide[:, 1:] |= st[:, :-1]
+        wide[:, :-1] |= st[:, 1:]
+        out = []
+        for x in np.flatnonzero(st.sum(axis=0) >= hmin - 1):
+            ys = np.flatnonzero(wide[:, x])
+            if len(ys) < hmin:
+                continue
+            cut = np.flatnonzero(np.diff(ys) > 1)
+            a = np.concatenate(([ys[0]], ys[cut + 1]))
+            b = np.concatenate((ys[cut], [ys[-1]])) + 1
+            for y0, y1 in zip(a.tolist(), b.tolist()):
+                if hmin <= y1 - y0 <= hmax and int(st[y0:y1, x].sum()) >= 0.6 * (y1 - y0):
+                    out.append((y0, y1, int(x)))
+        return out
+
+    @staticmethod
+    def _grow(mask, a, b, x0, lo, hi):
+        """Barın satır aralığını (a, b) yukarı / aşağı, barın sol ucunda renk süren satırlar boyunca genişletir.
+        (Barın en üst ve en alt satırı açık / koyu tonludur: sıkı renk ölçüsüne girmez ama yazının arkasında barın
+        sürdüğünü gösteren satırlar bunlardır.)"""
+        lo, hi = max(0, lo), min(mask.shape[0], hi)
+        row = lambda y: int(mask[y, x0:x0 + 8].sum()) >= 5
+        while a - 1 >= lo and row(a - 1):
+            a -= 1
+        while b < hi and row(b):
+            b += 1
+        return a, b
+
+    def scale(self):
+        """Barların ölçtüğü arayüz ölçeği (yalnızca barlar yerindeyken anlamlı; bkz. at_home): barın sağ ucu / 220.
+        Sağ uç (çerçeve çizgisi) barın doluluğundan ve sol kenarın bir piksellik oynamasından etkilenmez."""
+        return (self.tx0 + self.full_len) / self.HOME_RIGHT if self.full_len and self.tx0 is not None else None
+
+    def analyze(self, fr, max_slots=1, home=False):
+        """home: 'fr' oyun görüntüsünün SOL ÜST köşesidir (kesitin (0, 0)'ı oyunun (0, 0)'ı). Barlar oyunda hep aynı
+        yerde durur (ölçekle orantılı: sol kenar 27k, can barının üstü 36k); bu durumda yalnızca o konuma oturan
+        aday kabul edilir, başka yerdeki benzer şekiller (gökyüzü, başka pencere) bar sayılmaz."""
         H, W = fr.shape[:2]
         blue, red = self.mana_mask(fr), self.red_mask(fr)
-        dark = fr.max(axis=2) < 60
-        for band in self._bands(blue.sum(axis=1), 20, 6, 18):          # her mavi bant bir mana barı adayı (üstten alta)
-            r = self._try(fr, blue, red, dark, band)
-            if r:
-                return r
-        return []
+        mx, mn = fr.max(axis=2), fr.min(axis=2)
+        dark = mx < 60
+        # can yuvasının İÇİNDE 'renkli' ölçüsü daha hoşgörülüdür (soluk mor bar: parlaklık ~90, doygunluk ~50)
+        sat = (mx >= 70) & ((mx.astype(np.int16) - mn) >= 35) & ~blue
+        mrect, hrect = self._rects(blue), self._rects(red)
+        best = None
+        for kind, rects, mates in (("mp", mrect, hrect), ("hp", hrect, mrect)):
+            for y0, y1, x0 in rects:
+                r = self._try(blue, sat, dark, kind, y0, y1, x0, mates)
+                if r is None:
+                    continue
+                k = (r[5] + r[6]) / self.HOME_RIGHT
+                at_home = abs(r[5] - self.HOME_X * k) <= 6 and abs(r[1] - self.HOME_Y * k) <= 6
+                if home and not at_home:
+                    continue
+                r = (r[0] + (2.0 if at_home else 0.0),) + r[1:] + (at_home,)
+                if best is None or r[0] > best[0]:
+                    best = r
+        if best is None:
+            return self._empty(dark, (H, W))
+        _sc, hy0, hy1, my0, my1, x0, full, hp_len, mp_len, self.at_home = best
+        self.tx0, self.y0, self.dy, self.bar_h, self.full_len = x0, hy0, my0 - hy0, hy1 - hy0, full
+        self.full_end = x0 + full - 1
+        self._geo = ((H, W), hy0, hy1, my0, my1, x0, full)
+        span = float(full)
+        return [{"slot": 0, "y": int(hy0), "pct": min(100.0, hp_len / span * 100.0), "bar": hp_len >= 3, "mana": True,
+                 "mp": min(100.0, mp_len / span * 100.0)}]
 
-    def _try(self, fr, blue, red, dark, band):
-        my0, my1 = band
+    def _try(self, blue, sat, dark, kind, y0, y1, x0, mates):
+        """Çapa dikdörtgeninden (kind: "mp" mana | "hp" can) iki yuvayı kurar ve doğrular.
+        Dönüş: (puan, can üst, can alt, mana üst, mana alt, sol, tam uzunluk, can uzunluğu, mana uzunluğu) ya da None."""
+        H = dark.shape[0]
+        bh = y1 - y0
+        gap = max(2, int(round(bh / 3.0)))               # iki bar arasındaki boşluk (ölçek 1.0: bar 12, boşluk 4 piksel)
+        mate = None                                       # eş bar: aynı sol kenarda, dikeyde beklenen uzaklıkta
+        for py0, py1, px in mates:
+            if abs(px - x0) > 2:
+                continue
+            d = (y0 - py1) if kind == "mp" else (py0 - y1)
+            if 1 <= d <= gap + 5 and abs((py1 - py0) - bh) <= max(3, bh // 3):
+                mate = (py0, py1)
+                break
+        if kind == "mp":
+            my0, my1 = y0, y1
+            hy0, hy1 = mate if mate else (my0 - gap - bh, my0 - gap)
+            hy0, hy1 = self._grow(sat, max(0, hy0), max(1, hy1), x0, my0 - gap - bh - 3, my0 - 1)
+        else:
+            hy0, hy1 = self._grow(sat, y0, y1, x0, y0 - 3, y1 + 3)
+            bh = hy1 - hy0
+            gap = max(2, int(round(bh / 3.0)))
+            my0, my1 = mate if mate else (hy1 + gap, hy1 + gap + bh)
+        if hy0 < 0 or my1 > H or hy1 - hy0 < 4:
+            return None
+        hcol = sat[hy0:hy1].any(axis=0)
         mcol = blue[my0:my1].any(axis=0)
-        xs = np.flatnonzero(mcol)
-        if len(xs) < 8:
-            return []
-        tx0 = int(xs[0])
-        # can barının yeri: belirgin bir renkli bant görülürse ondan öğrenilir; yoksa (can çok düşük ya da 0)
-        # mana barına göre bilinen konum kullanılır. Böylece az canlı bar 'boş' sanılmaz.
-        rc = red[:, tx0:tx0 + 230].sum(axis=1)
-        hb = [b for b in self._bands(rc, max(20, int(rc.max() * 0.5)), 6, 18) if 2 <= my0 - b[1] <= 12]
-        if hb:
-            self.dy, self.bar_h = my0 - hb[-1][0], hb[-1][1] - hb[-1][0]
-        dy, bh = self.dy or (my1 - my0) + 4, (self.bar_h if self.dy else my1 - my0)
-        hy0 = max(0, my0 - dy)
-        hy1 = max(hy0 + 1, min(my0 - 1, hy0 + bh))
-        hcol = red[hy0:hy1].any(axis=0)
-        hp_len = self._run_from(hcol, tx0)
-        mp_len = self._run_from(mcol, tx0)
+        hp_len = self._run_from(hcol, x0) if hcol[x0:x0 + 3].any() else 0
+        mp_len = self._run_from(mcol, x0) if mcol[x0:x0 + 3].any() else 0
         # yuvanın (barın tam) uzunluğu: sağdaki çerçeve çizgisine kadar. Çerçeve sütununda iki barın satırları da
         # ne renkli ne koyudur; barın içinde (yazı olan sütunlar dahil) üst/alt satırlar hep renkli ya da koyudur.
         edge = ~hcol & ~mcol & (dark[hy0:hy1].mean(axis=0) < 0.2) & (dark[my0:my1].mean(axis=0) < 0.2)
-        ex = np.flatnonzero(edge[tx0 + 30:])
+        ex = np.flatnonzero(edge[x0 + 30:])
         full = int(ex[0]) + 30 if len(ex) else 0
-        if not 100 <= full <= 320:
-            return []                                   # çerçeve bulunamadı: bu bir bar düzeni değil
-        rest = dark[hy0:hy1, tx0 + hp_len:tx0 + full]
-        if rest.size and rest.mean() < 0.3:
-            return []                                   # barın boş kısmı koyu olmalı (yuva)
-        self.full_len = full
-        self.tx0, self.y0 = tx0, hy0
-        self.full_end = tx0 + self.full_len - 1
-        span = float(self.full_len)
-        return [{"slot": 0, "y": int(hy0), "pct": min(100.0, hp_len / span * 100.0), "bar": hp_len >= 3, "mana": True,
-                 "mp": min(100.0, mp_len / span * 100.0)}]
+        if not 100 <= full <= 360 or not 8.0 <= full / float(bh) <= 26.0 or max(hp_len, mp_len) > full + 2:
+            return None                                   # çerçeve bulunamadı / oranlar bar düzenine uymuyor
+        for ln, (a, b) in ((hp_len, (hy0, hy1)), (mp_len, (my0, my1))):
+            rest = dark[a:b, x0 + ln:x0 + full]
+            if rest.shape[1] >= 6 and rest.mean() < (0.3 if ln else 0.45):
+                return None                               # barın boş kısmı koyu olmalı (yuva)
+        return (1.0 + (1.0 if mate else 0.0) + (0.5 if hp_len and mp_len else 0.0),
+                hy0, hy1, my0, my1, x0, full, hp_len, mp_len)
+
+    def _empty(self, dark, shape):
+        """İki bar da boş (can 0, mana 0): çapa olacak renk yok. Yuvalar en son görüldükleri yerde hâlâ koyuysa ve
+        çerçeve çizgisi yerindeyse can 0 / mana 0 döner (ölüm, can barından böyle de tanınır)."""
+        g = self._geo
+        if not g or g[0] != shape:
+            return []
+        _s, hy0, hy1, my0, my1, x0, full = g
+        if dark[hy0:hy1, x0:x0 + full].mean() >= 0.6 and dark[my0:my1, x0:x0 + full].mean() >= 0.6 \
+                and dark[hy0:hy1, x0 + full:x0 + full + 2].mean() < 0.5:
+            return [{"slot": 0, "y": int(hy0), "pct": 0.0, "bar": False, "mana": True, "mp": 0.0}]
+        return []
 
     def numbers(self, fr):
         """Can barının üstündeki 'şimdi/en çok' yazısını okur: (1755, 2034) ya da None. (OCR: seyrek çağır.)"""

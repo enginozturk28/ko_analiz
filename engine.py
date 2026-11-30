@@ -15,7 +15,7 @@ import cv2
 import core, capture, tracker, itemdb, updater, autodetect, market, overlay, ko_arama
 import ko_telegram as tgmod
 import tray as traymod
-import ko_takip as kt          # Worker, grab_game, dosya yolları (klasik arayüz modülü; içe aktarmak pencere açmaz)
+import runtime as kt           # Worker, grab_game, dosya yolları, hata kaydı (iki arayüzün ortak çalışma zamanı)
 
 UPDATE_EVERY = 6 * 3600
 EVENT_MAX = 600
@@ -180,7 +180,7 @@ class Engine(object):
         except Exception:
             kt.log_error("oturum kaydı okunamadı", traceback.format_exc())
             return None
-        if not isinstance(st, dict) or st.get("v") != tracker.Tracker.STATE_V or not isinstance(st.get("data"), dict):
+        if not isinstance(st, dict) or st.get("v") not in tracker.Tracker.STATE_OK or not isinstance(st.get("data"), dict):
             diag("oturum kaydı bu sürümle uyumlu değil; yok sayıldı")
             return None
         return st
@@ -298,6 +298,13 @@ class Engine(object):
             if fr is None:
                 return self._fail("%s — oyunu aç (küçültülmüş olmasın) ve tekrar dene." % warn)
             H, W = fr.shape[:2]
+            try:
+                note = kt.fit_frame_size(self.cfg, fr, found)     # yeni monitör / çözünürlük: bölgeler yeniden bulunur
+                if note:
+                    diag(note)
+                    self.event(note)
+            except Exception:
+                kt.log_error("bölgeleri yeni boyuta uydurma", traceback.format_exc())
             bad = [core.REGION_NAMES[k] for k in kt.required_regions(self.cfg)
                    if core.clamp_box(self.cfg["regions"].get(k), W, H) is None]
             if bad:
@@ -341,7 +348,7 @@ class Engine(object):
             if resume:
                 msg = "Oturuma kaldığı yerden devam ediliyor%s (%s ara verildi)" % (
                     " · " + self.cfg["spot"] if self.cfg.get("spot") else "",
-                    "%d dk" % round(gap / 60.0) if gap >= 90 else "%d sn" % gap)
+                    core.fmt_dur(gap))
             else:
                 msg = "Takip başladı%s (%s)" % (" · " + self.cfg["spot"] if self.cfg.get("spot") else "",
                                                "oyun penceresi bulundu" if found else "oyun penceresi bulunamadı, ekrandan okunacak")
@@ -737,10 +744,13 @@ class Engine(object):
                 d = s["dbg"]
                 out["s"] = {
                     "iv": s["version"], "main": s["main"], "coins": s["coins"], "coin_lines": s["coin_lines"],
+                    # mine: 'sen' sayılan adlar (şimdiki karakterin + oturumda ekrandan doğrulanmış önceki karakterlerin);
+                    # main_src: karakter adı nereden ("ekran" doğrulandı | "drop" | "ayar" | "" henüz bilinmiyor)
+                    "mine": s.get("mine") or [s["main"]], "main_src": s.get("main_src", ""),
                     "coins_party": s.get("coins_party", s["coins"]), "value_me": s["value_me"], "value_total": s["value_total"],
                     "gold_net": s.get("gold_net"), "gold_now": s.get("gold_now"), "rates": core.rates(s),
                     "track_value": sum((s.get("track_value") or {}).values()),
-                    "track_me": (s.get("track_value") or {}).get(s["main"], 0),
+                    "track_me": sum((s.get("track_value") or {}).get(n, 0) for n in (s.get("mine") or [s["main"]])),
                     "me": {k: s["me"].get(k) for k in ("seen", "hp", "mp", "cur", "max")},
                     "party_now": s["party_now"], "ref": s["ref"], "solo": s["solo"], "party_hp": s["party_hp"],
                     "inv": s["inv"], "state": st, "active": s["active"], "genie": s.get("my_genie"),
@@ -769,13 +779,14 @@ class Engine(object):
     def _items(self, s):
         """Kişi kişi eşya satırları (arayüzün Drop'lar tablosu ve özetleri bundan hesaplanır)."""
         out = []
+        mine = s.get("mine") or [s["main"]]
         for name, total, value, rows in core.report_rows(s):
             rr = []
             for label, val, _unk, v in rows:
                 coin = label.startswith("Coin")
                 rr.append({"label": label, "n": val, "price": 0 if coin else s["prices"].get(label, 0), "value": v,
                            "kind": "coin" if coin else self._kind(label, s)})
-            out.append({"who": name, "me": name == s["main"], "total": total, "value": value, "rows": rr})
+            out.append({"who": name, "me": name in mine, "total": total, "value": value, "rows": rr})
         return out
 
     def _feed(self, s):
@@ -1109,8 +1120,7 @@ class Engine(object):
             return
         wait = self._call_wait(now)
         if wait > 0:                             # kendi sınırımız dolu: istek GÖNDERİLMEZ, arama sırada bekler
-            self.call.update(tone="amber", label="Arama sırada: istek sınırı nedeniyle ~%s sonra aranacaksın." % (
-                "%d sn" % wait if wait < 120 else "%d dk" % round(wait / 60.0)))
+            self.call.update(tone="amber", label="Arama sırada: istek sınırı nedeniyle ~%s sonra aranacaksın." % core.fmt_dur(wait))
             return
         self._call_send(p)
 
@@ -1197,8 +1207,7 @@ class Engine(object):
         with self.lock:
             wait = self._call_wait()
             if wait > 0:
-                raise ValueError("İstek sınırı: bir sonraki arama isteği %s sonra gönderilebilir." % (
-                    "%d sn" % wait if wait < 120 else "%d dk" % round(wait / 60.0)))
+                raise ValueError("İstek sınırı: bir sonraki arama isteği %s sonra gönderilebilir." % core.fmt_dur(wait))
             self._call_send(None)
 
     def drop_grade(self, ts, who, item, level):
@@ -1452,6 +1461,8 @@ class Engine(object):
                 if k in core.REGION_NAMES and core._valid_box(b):
                     cur[k] = [int(round(v)) for v in b]
             self.cfg["regions"] = cur
+            if self.setup.get("size"):                   # bölgeler bu boyuttaki görüntüye göre (bkz. kt.fit_frame_size)
+                self.cfg["regions_size"] = [int(v) for v in self.setup["size"]]
             self.cfg["regions_space"] = "client"
             sc = (self.setup.get("result") or {}).get("scale")
             if sc:                                       # bölgeler bu arayüz ölçeğinde bulundu (bkz. autodetect.Follower)

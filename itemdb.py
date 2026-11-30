@@ -480,7 +480,7 @@ def session_from_snapshot(s, spot, report_base):
         "mobs": int(s.get("mobs", 0) or 0),
         "cost_tl": round(float((s.get("cost") or {}).get("tl") or 0), 2), "cost_coin": (s.get("cost") or {}).get("coin"),
         "hammers": int(s.get("hammers", 0) or 0),
-        "value_total": s["value_total"], "value_main": s["value"].get(s["main"], s["coins"]),
+        "value_total": s["value_total"], "value_main": s.get("value_me", s["value"].get(s["main"], s["coins"])),
         "items": {n: dict(c) for n, c in s["items"].items()},
         "counts": dict(counts), "report": report_base or "",
         "hours": s.get("hours") or [],

@@ -1,39 +1,10 @@
 # -*- coding: utf-8 -*-
-"""KO Takip - Knight Online ekran takip uygulaması.
-Sadece ekrana bakar (OCR); oyuna dokunmaz, telefon araması yapmaz."""
-import os, sys, time, threading, queue, datetime, traceback, re, collections
-
-FROZEN = getattr(sys, "frozen", False)
-APP_DIR = os.path.dirname(os.path.abspath(sys.executable if FROZEN else __file__))
-CFG_PATH = os.path.join(APP_DIR, "ko_takip.json")
-REPORT_DIR = os.path.join(APP_DIR, "Raporlar")
-SHOT_DIR = os.path.join(REPORT_DIR, "Goruntuler")
-ERR_LOG = os.path.join(APP_DIR, "hata_kaydi.txt")
-ITEMS_PATH = os.path.join(APP_DIR, "esyalar.json")
-HISTORY_PATH = os.path.join(APP_DIR, "gecmis.json")
-STATUS_PATH = os.path.join(APP_DIR, "durum.json")
-CAPTURE_DIAG_PATH = os.path.join(APP_DIR, "yakalama_teshis.txt")
-
-
-def log_error(where, tb):
-    """Hataları dosyaya yazar (konsol olmadığı için hatalar başka türlü görünmez)."""
-    try:
-        if os.path.exists(ERR_LOG) and os.path.getsize(ERR_LOG) > 512 * 1024:
-            os.replace(ERR_LOG, ERR_LOG + ".eski")
-        with open(ERR_LOG, "a", encoding="utf-8") as f:
-            f.write("[%s] %s\n%s\n" % (datetime.datetime.now().strftime("%d.%m.%Y %H:%M:%S"), where, tb))
-    except Exception:
-        pass
-
+"""KO Takip - klasik (tkinter) arayüz. Ayarlar'da 'Arayüz: klasik' seçiliyse ya da yeni arayüz açılamazsa kullanılır.
+Sadece ekrana bakar (OCR); oyuna dokunmaz. Ortak çalışma zamanı (yollar, hata kaydı, işçi): runtime.py."""
+import os, sys, time, threading, queue, datetime, traceback, re, collections, ctypes
 
 import tkinter as tk
 from tkinter import ttk, messagebox, simpledialog
-
-try:
-    import ctypes
-    ctypes.windll.shcore.SetProcessDpiAwareness(1)   # ekran ölçeklendirmesinde gerçek piksel koordinatları
-except Exception:
-    pass
 
 try:
     import numpy as np
@@ -48,9 +19,18 @@ try:
     import ko_telegram as tgmod
     import updater
     import autodetect
+    import runtime
+    from runtime import (FROZEN, APP_DIR, CFG_PATH, REPORT_DIR, SHOT_DIR, ERR_LOG, ITEMS_PATH, HISTORY_PATH, STATUS_PATH,
+                         CAPTURE_DIAG_PATH, log_error, grab_game, write_capture_diag, save_cfg_file, set_autostart,
+                         apply_regions, fit_frame_size, required_regions, Worker)
 except Exception:                                    # pragma: no cover - kurulum eksikse
     _tb = traceback.format_exc()
-    log_error("başlangıç", _tb)
+    try:                                             # (runtime yüklenemediyse hata kaydı elle yazılır)
+        _d = os.path.dirname(os.path.abspath(sys.executable if getattr(sys, "frozen", False) else __file__))
+        with open(os.path.join(_d, "hata_kaydi.txt"), "a", encoding="utf-8") as _f:
+            _f.write("[%s] başlangıç\n%s\n" % (datetime.datetime.now().strftime("%d.%m.%Y %H:%M:%S"), _tb))
+    except Exception:
+        pass
     _r = tk.Tk()
     _r.withdraw()
     messagebox.showerror("KO Takip", "Gerekli paketler yüklenemedi:\n\n%s\n\nKur_ve_Baslat.bat'ı tekrar çalıştır."
@@ -82,277 +62,11 @@ KIND_SEG = [("normal", "Normal", "#3a4250"), ("valuable", "★ Değerli", ui.AMB
             ("junk", "Değersiz", "#4b5563")]
 
 
-def grab_game(cfg, diag=False):
-    """Tek kare: (kare, uyarı, kaynak, pencere_bulundu_mu[, teşhis]). Ana iş parçacığında kullanılır."""
-    with capture.Capturer(cfg.get("capture"), cfg.get("game_process"), cfg.get("game_title")) as cap:
-        if capture.to_client_space(cfg, cap):
-            save_cfg_file(cfg)
-        fr, warn = cap.grab(wait=2.0)
-        res = ((None if fr is None else fr.copy()), warn, cap.source, cap.hwnd is not None)
-        if diag:
-            rep = cap.report()
-            write_capture_diag(rep)
-            return res + (rep,)
-        return res
-
-
-def write_capture_diag(text):
-    """Yakalama teşhisi: hangi pencere bulundu, hangi yöntem çalıştı (Claude da okuyabilir)."""
-    try:
-        with open(CAPTURE_DIAG_PATH, "w", encoding="utf-8") as f:
-            f.write("KO Takip v%s · %s\n%s\n" % (core.VERSION, datetime.datetime.now().strftime("%d.%m.%Y %H:%M:%S"), text))
-    except Exception:
-        pass
-
-
-def save_cfg_file(cfg):
-    try:
-        core.save_config(CFG_PATH, cfg)
-    except Exception:
-        log_error("ayar kaydı", traceback.format_exc())
-
-
 def open_path(path):
     try:
         os.startfile(path)
     except Exception as e:
         messagebox.showerror("KO Takip", "Açılamadı: %s" % e)
-
-
-def set_autostart(enabled):
-    """Windows açılışında (tepside) başlatma: Başlangıç klasörüne küçük bir .cmd koyar/kaldırır."""
-    appdata = os.environ.get("APPDATA")
-    if not appdata:
-        return False
-    path = os.path.join(appdata, "Microsoft", "Windows", "Start Menu", "Programs", "Startup", "KO_Takip.cmd")
-    try:
-        if not enabled:
-            if os.path.exists(path):
-                os.remove(path)
-            return True
-        if FROZEN:
-            cmd = 'start "" "%s" --tepside' % sys.executable
-        else:
-            d = os.path.dirname(sys.executable)
-            pyw = os.path.join(d, "pythonw.exe")
-            entry = os.path.join(APP_DIR, "ko_baslat.py")
-            cmd = 'start "" "%s" "%s" --tepside' % (pyw if os.path.exists(pyw) else sys.executable,
-                                                    entry if os.path.exists(entry) else os.path.abspath(__file__))
-        with open(path, "w", encoding="mbcs" if os.name == "nt" else "utf-8") as f:
-            f.write('@echo off\r\ncd /d "%s"\r\n%s\r\n' % (APP_DIR, cmd))
-        return True
-    except Exception:
-        log_error("otomatik başlatma", traceback.format_exc())
-        return False
-
-
-def required_regions(cfg):
-    """Takibin başlayabilmesi için oyun görüntüsünün içinde olması gereken bölgeler."""
-    panel = cfg.get("party_source", "panel") == "panel"
-    req = ["log", "alert"]
-    if not (cfg.get("main_name") or "").strip():
-        req.append("hud")
-    req.append("party_hp" if panel else "board")
-    if cfg.get("genie_enabled"):
-        req.append("chat")
-    if cfg.get("hp_enabled") and "party_hp" not in req:
-        req.append("party_hp")
-    if cfg.get("inv_enabled"):
-        req.append("inventory")
-    return req
-
-
-# ======================================================================= işçi
-class Worker(threading.Thread):
-    """Oyun görüntüsünü alıp bölgeleri işleyen arka plan iş parçacığı.
-    Tek bir karede hata olursa takip durmaz; hata kaydedilir ve devam edilir."""
-    LOST_ALARM_SEC = 10
-
-    def __init__(self, cfg, q, db):
-        super().__init__(daemon=True)
-        self.cfg, self.q = cfg, q
-        self.stop_ev = threading.Event()
-        self.tracker = tracker.Tracker(cfg, lambda k, t, l="info": q.put((k, t, l)), db)
-        self.errors = 0
-        self._consec = 0
-        self.last_tick = time.time()
-        self.cap = None
-        self.last_frame = None
-        self.follower = autodetect.Follower()
-
-    def run(self):
-        try:
-            cap = capture.Capturer(self.cfg.get("capture"), self.cfg.get("game_process"), self.cfg.get("game_title"))
-        except Exception:
-            self.q.put(("fatal", "Görüntü yakalama başlatılamadı: " + traceback.format_exc().strip().splitlines()[-1], "alarm"))
-            return
-        self.cap = cap
-        period = 1.0 / max(1, int(self.cfg.get("fps", 3)))
-        tick = 0
-        tr = self.tracker
-        lost_since = None
-        hung_since = None
-        diag_written = False
-        restart_warned = False
-        with cap:
-            while not self.stop_ev.is_set():
-                if tr.paused:                                   # duraklatıldı: hiçbir şey okunmaz
-                    tr.dbg.update(stage="duraklatıldı")
-                    self.last_tick = time.time()
-                    if tick % 10 == 0 and self.cfg.get("status_file", True):
-                        try:
-                            tracker.write_status(STATUS_PATH, tr.status_dict(True))
-                        except Exception:
-                            pass
-                    tick += 1
-                    self.stop_ev.wait(0.5)
-                    continue
-                t0 = time.time()
-                had_err = False
-                frame = None
-                try:
-                    frame, warn = cap.grab()
-                    if cap.restart_needed and not restart_warned:
-                        restart_warned = True
-                        self.q.put(("oyun", "Oyun yeniden açıldı: pencereden okumaya devam etmek için KO Takip'i kapatıp "
-                                            "yeniden aç (tepsi → Çıkış). O zamana kadar ekrandan okunur; oyun görünür kalmalı.",
-                                    "alarm"))
-                    tr.dbg["source"] = cap.source
-                    tr.dbg["capture"] = "WGC: %s · PrintWindow: %s" % (cap.diag["wgc"], cap.diag["printwindow"])
-                    tr.dbg["fps_game"] = dict(cap.rates)
-                    if not diag_written and (tick >= 10 or frame is not None and tick >= 3):
-                        diag_written = True
-                        write_capture_diag(cap.report())
-                    if cap.window_lost():
-                        lost_since = lost_since or time.time()
-                        if time.time() - lost_since >= self.LOST_ALARM_SEC:
-                            tr.set_game_lost(True)
-                    else:
-                        lost_since = None
-                        tr.set_game_lost(False)
-                    # oyun dondu mu: pencere 'yanıt vermiyor' ya da oyun (çizmesi gerektiği hâlde) yeni kare üretmiyor
-                    why = ""
-                    if cap.hwnd and not capture.is_iconic(cap.hwnd):
-                        hung_since = (hung_since or time.time()) if capture.is_hung(cap.hwnd) else None
-                        age = cap.frame_age()
-                        lim = int(self.cfg.get("freeze_sec", 45) or 45)
-                        draws = capture.is_foreground(cap.hwnd) or cap.rates.get("arkada", 0) >= 1.0
-                        if hung_since and time.time() - hung_since >= 15:
-                            why = "oyun penceresi yanıt vermiyor"
-                        elif age is not None and age >= lim and draws:
-                            why = "%d sn'dir yeni görüntü yok" % age
-                    else:
-                        hung_since = None
-                    tr.set_frozen(bool(why), why)
-                    if frame is None:
-                        tr.dbg["warn"] = warn or "Görüntü alınamadı"
-                    else:
-                        H, W = frame.shape[:2]
-                        tr.dbg["warn"] = ""
-                        self.last_frame = frame
-
-                        def crop(k):
-                            box = core.clamp_box(self.cfg["regions"].get(k), W, H, min_h=6)
-                            if box is None:
-                                if k not in ("gold", "self"):
-                                    tr.dbg["warn"] = "'%s' bölgesi oyun görüntüsünün dışında" % core.REGION_NAMES.get(k, k)
-                                return None
-                            x0, y0, x1, y1 = box
-                            return np.ascontiguousarray(frame[y0:y1, x0:x1])
-
-                        panel = self.cfg.get("party_source", "panel") == "panel"
-                        jobs = [("log", tr.process_log)]
-                        if self.cfg.get("self_enabled", True):
-                            jobs.append(("self", tr.process_self))          # kendi can/mana: her tur, sadece piksel
-                        if tick % 2 == 0 and (self.cfg.get("genie_enabled") or self.cfg.get("save_lines")):
-                            jobs.append(("chat", tr.process_chat))
-                        if tick % 2 == 1 and (panel or (self.cfg.get("hp_enabled") and tr.party_known())):
-                            jobs.append(("party_hp", tr.process_party_hp))
-                        if tick % 6 == 3 and self.cfg.get("inv_enabled"):
-                            jobs.append(("inventory", tr.process_inventory))
-                        if tick % 6 == 5 and self.cfg.get("gold_enabled"):
-                            jobs.append(("gold", tr.process_gold))
-                        if tick % 6 == 0:
-                            jobs.append(("alert", tr.process_alert))
-                        if tick % 4 == 0 and not panel:                    # War Board yalnızca eski yöntemde okunur
-                            jobs.append(("board", tr.process_board))
-                        if tick % 30 == 0:
-                            jobs.append(("hud", tr.read_main_name))
-                        for name, fn in jobs:
-                            if self.stop_ev.is_set():
-                                break
-                            img = crop(name)
-                            if img is None:
-                                continue
-                            tr.dbg["stage"] = name
-                            try:
-                                fn(img)
-                            except Exception:
-                                had_err = True
-                                self._err(name, traceback.format_exc())
-                    if frame is not None and tick % 6 == 4 and self.cfg.get("auto_follow", True):
-                        self._follow(frame)
-                    tr.check_timers()
-                    for idx in tr.take_shot_requests():          # olay anının ekran görüntüsü
-                        if frame is not None:
-                            tr.save_shot(idx, frame)
-                    if tick % 15 == 0 and self.cfg.get("status_file", True):
-                        tracker.write_status(STATUS_PATH, tr.status_dict(True))
-                except Exception:
-                    had_err = True
-                    self._err("görüntü yakalama", traceback.format_exc())
-                    self.stop_ev.wait(1.0)
-                self._consec = self._consec + 1 if had_err else 0
-                if self._consec >= 200:
-                    self.q.put(("fatal", "Takip art arda hata verdiği için durdu (ayrıntı: hata_kaydi.txt)", "alarm"))
-                    return
-                tick += 1
-                dt = time.time() - t0
-                tr.dbg.update(stage="bekle", ticks=tick, ms=int(dt * 1000), errors=self.errors)
-                self.last_tick = time.time()
-                wait = period - dt if frame is not None else 1.0
-                if wait > 0:
-                    self.stop_ev.wait(wait)
-
-    def _follow(self, frame):
-        """Parti paneli / envanter oyunda taşındıysa ya da mesaj kutusunun genişliği değiştiyse bölgeyi yeniden bulur
-        ve ayara yazar."""
-        tr = self.tracker
-        panel = self.cfg.get("party_source", "panel") == "panel"
-        try:
-            ch = self.follower.step(frame, self.cfg, tr.dbg.get("board") if panel else None,
-                                    tr.inv.get("visible") if self.cfg.get("inv_enabled") else None)
-        except Exception:
-            self._err("bölge izleme", traceback.format_exc())
-            return
-        if ch:
-            scale = ch.pop("ui_scale", None)         # arayüz ölçeği değişti (bölge değildir)
-            if scale:
-                self.cfg["ui_scale"] = float(scale)
-            regions = dict(self.cfg["regions"])
-            regions.update(ch)
-            self.cfg["regions"] = regions
-            save_cfg_file(self.cfg)
-            if "log" in ch:
-                tr.log_reader.reset(grid=True)   # kutu değişti: satır hafızası (ölçek değiştiyse satır aralığı da) eskiye göreydi
-            if "chat" in ch:
-                tr.chat_reader.reset(grid=True)
-            names = ", ".join(core.REGION_NAMES.get(k, k) for k in ch if k != "gold")
-            if scale:
-                tr.log("bilgi", "Oyunun arayüz ölçeği değişmiş (×%s): %s" % (
-                    ("%.2f" % scale).replace(".", ","), "bölgeler yeniden bulundu: " + names if names else
-                    "bölgeler yeniden bulunamadı — Kurulum'dan 'Otomatik bul' ile yenile"), "info" if names else "warn")
-            else:
-                tr.log("bilgi", "Yeni konumda bulundu, bölge güncellendi: %s" % names)
-
-    def _err(self, where, tb):
-        self.errors += 1
-        log_error(where, tb)
-        if self.errors in (1, 5, 20) or self.errors % 100 == 0:
-            self.q.put(("error", "%s: %s (toplam %d hata)" % (where, tb.strip().splitlines()[-1], self.errors), "warn"))
-
-    def stop(self):
-        self.stop_ev.set()
 
 
 # ===================================================================== arayüz
@@ -421,13 +135,6 @@ class App(tk.Tk):
     def _label(self, parent, text, fg=FG, bg=None, **kw):
         kw.setdefault("font", ui.font(10))
         return tk.Label(parent, text=text, bg=bg or parent.cget("bg"), fg=fg, **kw)
-
-    def _check(self, parent, text, var):
-        """Eski onay kutusu yerine: anahtar + metin."""
-        f = tk.Frame(parent, bg=parent.cget("bg"))
-        ui.Switch(f, var).pack(side="left")
-        tk.Label(f, text=text, bg=parent.cget("bg"), fg=FG, font=ui.font(10)).pack(side="left", padx=8)
-        return f
 
     def _entry(self, parent, var, width=16):
         return tk.Entry(parent, textvariable=var, width=width, bg=ui.PANEL2, fg=FG, insertbackground=FG, font=ui.font(10),
@@ -1453,6 +1160,13 @@ class App(tk.Tk):
         self.cfg["spot"] = self._spot_name()
         try:
             fr, warn, src, found = grab_game(self.cfg)
+            if fr is not None:
+                try:
+                    note = fit_frame_size(self.cfg, fr, found)      # yeni monitör / çözünürlük: bölgeler yeniden bulunur
+                    if note:
+                        self.add_event(note)
+                except Exception:
+                    log_error("bölgeleri yeni boyuta uydurma", traceback.format_exc())
         except Exception:
             log_error("başlangıç yakalama", traceback.format_exc())
             fr, warn, src, found = None, "Görüntü alınamadı", "-", False

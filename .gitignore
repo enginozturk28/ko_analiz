@@ -35,3 +35,5 @@ gb_yanit.json
 
 # --- Silinmeye aday dosyalar (gözden geçirilip elle silinir)
 to_delete/
+testler/veri/
+testler/cikti/

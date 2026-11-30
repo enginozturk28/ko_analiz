@@ -109,10 +109,21 @@ class Tracker(object):
             self.recent_got = collections.deque(maxlen=20)
             self.events = []             # [saat, tür, metin, seviye, görüntü_yolu]
             self.shot_requests = []
+            # Kendi karakterin (bkz. 'kendi karakterin' bölümü). Ayarlardaki ad yalnızca BAŞLANGIÇ tahminidir; asıl kaynak
+            # ekranın sol üstündeki ad satırıdır. main_src: "" bilinmiyor | "ayar" | "drop" | "ekran" (doğrulandı).
             name = (self.cfg.get("main_name") or "").strip()
-            self.main_fixed = bool(name)
+            self._main_str = name
             self.main_key = self.names.add_main(name, fixed=True) if name else None
+            self.main_src = "ayar" if self.main_key else ""
+            self.mains = []              # bu oturumda ekrandan doğrulanmış karakterlerin (hep sana ait) anahtarları
+            self.pair = collections.Counter()        # 'Picked up X' + '<ad> got X' eşleşmeleri: ad -> adet (o ad sensin)
+            self._last_pick = None                   # son çözülen satır 'Picked up <eşya>' ise (zaman, eşya)
+            self._hud = {"votes": collections.deque(maxlen=5), "raw": {}, "t": 0.0, "fast": True, "reads": 0}
+            self._me_missing = None      # kendi adın parti panelinde görünmüyor: ne zamandır
+            self._me_warned = False
+            self._hp_list_warned = False
             self.party_hist = collections.deque(maxlen=128)     # (zaman, okunan kişi sayısı)
+            self._party_seen, self._party_last = 0.0, 0         # panelde en son ne zaman / kaç kişilik parti görüldü
             self.ref = int(self.cfg.get("ref_party", 0) or 0)
             self.ref_auto = self.ref == 0
             self.party_now = None
@@ -127,7 +138,7 @@ class Tracker(object):
             self._flags = {}                 # durum -> onu 'var' sayan kaynaklar (ölüm: "dialog" yazısı, "hp" can 0)
             self._pos = {"dc": 0, "dead": 0}
             self._neg = {"dc": 0, "dead": 0}
-            self.genie = collections.OrderedDict()   # görünen ad -> {"stopped", "running", "alarmed"}
+            self.genie = collections.OrderedDict()   # kişi anahtarı -> {"stopped", "running", "alarmed"}
             self._inv_t = 0.0
             self._inv_cool = 0.0
             self.party_hp = []
@@ -144,14 +155,17 @@ class Tracker(object):
             self._self_low = None
             self._self_alarmed = False
             self.coin_log = collections.deque(maxlen=80)       # (zaman, tutar): son coin satırları (canlı akış için)
-            self.coin_est = collections.Counter()              # diğer parti üyelerine yazılan tahmini coin (ad -> tutar)
+            # diğer parti üyelerine yazılan tahmini coin: kişi anahtarı -> tutar ("" = adı henüz bilinmeyen üyelerin payı)
+            self.coin_est = collections.Counter()
             self.hourly_coin_est = collections.Counter()
             self._inv_src = ""
             self._inv_full_n = 0
             self._inv_hidden_since = None
             self._inv_hidden_logged = False
             self.gold = {"start": None, "now": None, "t": None}
-            self.drop_log = collections.deque(maxlen=30000)     # (zaman, kim, eşya)
+            # (zaman, kişi anahtarı, eşya etiketi). 4.17'ye kadar kişinin o anki GÖRÜNEN ADI yazılıyordu: ad sonradan
+            # değişince (karakter adı geç okundu, yazım düzeldi) eski satırlar başka kişi gibi kalıyordu.
+            self.drop_log = collections.deque(maxlen=30000)
             self.hourly_coin = collections.Counter()           # saat dilimi -> coin
             self.hourly_mobs = collections.Counter()           # saat dilimi -> kesilen mob (coin satırı)
             self.uses = collections.Counter()                  # kullanılan iksirler: eşya adı -> adet (masraf)
@@ -175,12 +189,13 @@ class Tracker(object):
                         "chat": 0}
 
     # ------------------------------------------------- oturuma devam (4.17)
-    STATE_V = 1
+    STATE_V = 2
+    STATE_OK = (1, 2)                # okunabilen kayıt biçimleri (1 = 4.17: kişiler görünen adla yazılıydı; bkz. _from_v1)
     # Oturumun SONUÇLARI: sayaçlar, akış, olaylar, süre. Anlık durumlar (can barı, envanter, süren uyarılar, okuyucunun
     # hafızası) kaydedilmez: uygulama kapalıyken oyun değişmiştir; devam edince yeniden okunur.
-    _STATE_KEYS = ("coins", "coin_lines", "coin_bad", "events", "main_key", "main_fixed", "ref", "ref_auto", "coin_log",
-                   "coin_est", "hourly_coin_est", "hourly_coin", "hourly_mobs", "coin_b", "est_b", "gold", "drop_log",
-                   "uses", "hammers", "paused_total", "started")
+    _STATE_KEYS = ("coins", "coin_lines", "coin_bad", "events", "main_key", "main_src", "mains", "pair", "ref", "ref_auto",
+                   "coin_log", "coin_est", "hourly_coin_est", "hourly_coin", "hourly_mobs", "coin_b", "est_b", "gold",
+                   "drop_log", "uses", "hammers", "paused_total", "started")
 
     def dump_state(self):
         """Oturumu kaldığı yerden sürdürmek için gereken her şey (bkz. load_state). Yalnızca yalın türler içerir
@@ -202,11 +217,42 @@ class Tracker(object):
             d["items"] = {nk: dict(c) for nk, c in self.items.items() if c}
             d["cand_items"] = {k: dict(c) for k, c in self._cand_items.items() if c}
             d["cand_ts"] = {k: list(v) for k, v in self._cand_ts.items() if v}
-            d["names"] = {"party": cl(self.names.party), "other": cl(self.names.other), "manual": list(self.names.manual)}
+            d["names"] = {"party": cl(self.names.party), "other": cl(self.names.other), "manual": list(self.names.manual),
+                          "soft": sorted(self.names.soft)}
             d["unk"], d["cand"] = cl(self.itemsb.unk), cl(self._cand)
             d["read_bad"], d["gaps"] = self.read_bad_seconds(), self.log_reader.gaps
             return {"v": self.STATE_V, "app": core.VERSION, "saved": time.time(), "paused": bool(self.paused),
                     "pause_t": self._pause_t, "data": d}
+
+    def _from_v1(self, d):
+        """4.17 biçimindeki kaydı bugünkü biçime çevirir (yerinde). O sürümde zaman akışı ve tahmini coin, kişinin
+        GÖRÜNEN ADIYLA yazılıydı; kişi anahtarına çevrilir. 'main_fixed' (ad ayarlardan) -> main_src."""
+        nm = d.get("names") or {}
+        book = core.NameBook()
+        for part, c in (("p", book.party), ("o", book.other)):
+            s = nm.get({"p": "party", "o": "other"}[part]) or {"spell": [], "fixed": {}}
+            c.spell = collections.OrderedDict((k, collections.Counter(v)) for k, v in s["spell"])
+            c.fixed = dict(s["fixed"])
+        mk = tuple(d["main_key"]) if d.get("main_key") else None
+        by_disp = {UNREAD_NAME: UNREAD, "Karakter": mk or MAIN}
+        for ns, c in (("o", book.other), ("p", book.party)):          # (aynı görünen ad iki yerde varsa parti üyesi geçerli)
+            for k in c.spell:
+                by_disp[c.display(k)] = (ns, k)
+        if mk:
+            by_disp[book.display(mk)] = mk
+
+        def key(disp):
+            return by_disp.get(disp) or ("o", disp)
+
+        d["drop_log"] = [(e[0], key(e[1]), e[2]) for e in d.get("drop_log") or []]
+        est = collections.Counter()
+        for disp, v in (d.get("coin_est") or {}).items():
+            est[key(disp) if disp else ""] += v
+        d["coin_est"] = dict(est)
+        d["main_src"] = ("ayar" if d.pop("main_fixed", False) else "ekran") if mk else ""
+        d["mains"] = [mk] if d["main_src"] == "ekran" else []
+        d["pair"] = {}
+        return d
 
     def load_state(self, st, now=None, note=True):
         """dump_state() ile kaydedilmiş oturumu bu (yeni kurulmuş) takipçiye yükler; takip kaldığı yerden sürer.
@@ -214,18 +260,28 @@ class Tracker(object):
         duraklatma anından beri) DURAKLATMA sayılır: oturumun süresi ve saatlik hızlar bozulmaz.
         note: olaylara 'oturuma devam edildi' satırı yazılsın. Dönüş: duraklatma sayılan süre (sn)."""
         now = now or time.time()
-        d = st["data"]
+        d = dict(st["data"])
+        if st.get("v") == 1:
+            d = self._from_v1(d)
 
         def put(c, s):
             c.spell = collections.OrderedDict((k, collections.Counter(v)) for k, v in s["spell"])
             c.fixed = dict(s["fixed"])
 
+        def nk(v):                                           # kişi anahtarı: ('p' | 'o' | 'm', ad) ya da "" (bilinmeyen pay)
+            return tuple(v) if isinstance(v, (list, tuple)) else v
+
         with self.lock:
+            cfg_main, cfg_src = self.main_key, self.main_src          # şimdiki ayarlardaki ad (bkz. aşağısı)
             for k in self._STATE_KEYS:
                 if k not in d:
                     continue
                 cur, v = getattr(self, k), d[k]
-                if isinstance(cur, collections.deque):
+                if k == "drop_log":
+                    v = collections.deque(((e[0], nk(e[1]), e[2]) for e in v), maxlen=cur.maxlen)
+                elif k in ("coin_est", "pair"):
+                    v = collections.Counter({nk(a): b for a, b in dict(v).items()})
+                elif isinstance(cur, collections.deque):
                     v = collections.deque((tuple(e) for e in v), maxlen=cur.maxlen)
                 elif isinstance(cur, collections.Counter):
                     v = collections.Counter(v)
@@ -233,10 +289,12 @@ class Tracker(object):
                     v = [list(e) for e in v]
                 elif k == "main_key":
                     v = tuple(v) if v is not None else None
+                elif k == "mains":
+                    v = [tuple(e) for e in v]
                 setattr(self, k, v)
             self.items = collections.defaultdict(collections.Counter)
-            for nk, c in (d.get("items") or {}).items():
-                self.items[nk] = collections.Counter(c)
+            for a, c in (d.get("items") or {}).items():
+                self.items[nk(a)] = collections.Counter(c)
             self._cand_items = collections.defaultdict(collections.Counter)
             for k, c in (d.get("cand_items") or {}).items():
                 self._cand_items[k] = collections.Counter(c)
@@ -248,6 +306,7 @@ class Tracker(object):
                 put(self.names.party, nm["party"])
                 put(self.names.other, nm["other"])
                 self.names.manual = list(nm.get("manual") or [])
+                self.names.soft = set(nm.get("soft") or ()) & set(self.names.party.spell)
             self.names.other.spell.setdefault(UNREAD[1], collections.Counter())
             self.names.other.fixed[UNREAD[1]] = UNREAD_NAME
             if d.get("unk"):
@@ -261,11 +320,17 @@ class Tracker(object):
             self.paused_total += gap
             self.paused, self._pause_t, self.ended = False, None, None
             self._snap_key = None
+            self._manual_str = None
+            self._apply_manual()                             # Ayarlar'daki adlar kayıttan sonra değişmiş olabilir
+            # Kayıttaki karakter ekrandan doğrulanmamışsa (ayardaki ad / tahmin) şimdiki ayar geçerlidir: kullanıcı
+            # adını bu arada düzeltmiş olabilir. Ekrandan okununca zaten yeniden belirlenir (bkz. read_main_name).
+            if cfg_main and cfg_src == "ayar" and self.main_src != "ekran":
+                self._set_main(self.names.add_main(self._main_str, fixed=True), "ayar", quiet=True)
             self._dirty()
             self.update_itemdb(self.itemdb)                  # liste bu arada değiştiyse tanınmayan sayımlar yeni adlara
             if note:
                 self.log("devam", "Oturuma kaldığı yerden devam ediliyor (%s ara verildi; bu süre duraklatma sayıldı)"
-                         % ("%d dk" % round(gap / 60.0) if gap >= 90 else "%d sn" % gap))
+                         % core.fmt_dur(gap))
             return gap
 
     def pause(self):
@@ -299,32 +364,63 @@ class Tracker(object):
         return max(0, int(now - self.started - p))
 
     def _apply_manual(self):
-        """Ayarlardaki 'Parti üyeleri' değiştiyse isim defterine işle."""
+        """Ayarlardaki 'Bilinen adlar' ya da 'Karakter adı' değiştiyse isim defterine işle (takip sürerken de)."""
         v = (self.cfg.get("party_members") or "").strip()
         if v != self._manual_str:
             self._manual_str = v
             self.names.set_manual([x.strip() for x in v.split(",") if x.strip()])
             if hasattr(self, "version"):        # (ilk kurulumda sayaçlar henüz yok)
                 self._dirty()                   # kişi adlarının görünen yazımı değişmiş olabilir
+        m = (self.cfg.get("main_name") or "").strip()
+        if m != self._main_str:
+            self._main_str = m
+            if m and self.main_src != "ekran" and hasattr(self, "version"):
+                self._set_main(self.names.add_main(m, fixed=True), "ayar")     # ekrandan okunamıyorken elle düzeltildi
+
+    def _disp(self, nk):
+        """Kişi anahtarının görünen adı (kilit altında çağrılır)."""
+        if nk == MAIN or (nk is not None and nk == self.main_key):
+            return self.main_display()
+        return self.names.display(nk)
+
+    def _mine(self):
+        """'Sen' sayılan kişi anahtarları: şimdiki karakterin, adı bilinmezken sana yazılanlar (MAIN) ve bu oturumda
+        ekrandan doğrulanmış önceki karakterlerin (oturum sürerken karakter değiştirdiysen ikisi de senindir)."""
+        return {MAIN, self.main_key} | set(self.mains)
+
+    def _move_person(self, src, dst):
+        """src kişisinin bütün sayımlarını dst'ye taşır: eşyalar, zaman akışı, tahmini coin, eşleşme sayacı (kilit altında)."""
+        if src in self.items:
+            self.items[dst].update(self.items.pop(src))
+        if any(w == src for _t, w, _l in self.drop_log):
+            self.drop_log = collections.deque(((t, dst if w == src else w, l) for t, w, l in self.drop_log),
+                                              maxlen=self.drop_log.maxlen)     # (maxlen korunur)
+        for ctr in (self.coin_est, self.pair):
+            if src in ctr:
+                ctr[dst] += ctr.pop(src)
+        if src in self.genie:
+            self.genie.setdefault(dst, self.genie.pop(src))
+        self.mains = [dst if k == src else k for k in self.mains]
 
     def merge_names(self, src_disp, dst_disp):
         """Drop listesinde 'Bu kişi aslında X': src'nin tüm droplarını dst'ye taşır ve yazımını öğrenir."""
         with self.lock:
-            src = self.names.find(src_disp)
+            src = self.main_key if src_disp == self.main_display() and self.main_key else self.names.find(src_disp)
             dst = self.main_key if dst_disp == self.main_display() and self.main_key else self.names.find(dst_disp)
             if src is None or dst is None or src == dst or dst == UNREAD:
                 return False
-            if src in self.items:
-                self.items[dst].update(self.items.pop(src))
+            self._move_person(src, dst)
             if src == UNREAD:                   # 'Okunamayan ad' bir yazım değildir: öğrenilmez; bekleyen adaylar da kapanır
                 self._cand = core.Clusters(core._nk)
                 self._cand_items.clear()
                 self._cand_ts.clear()
             else:
                 self.names.merge(src, dst)
-            # maxlen korunur (önceden 5000'e düşüyor, uzun oturumda eski droplar saatlik grafikten siliniyordu)
-            self.drop_log = collections.deque(((t, dst_disp if w == src_disp else w, l) for t, w, l in self.drop_log),
-                                              maxlen=self.drop_log.maxlen)
+            if src == self.main_key:            # kendi adın yanlış okunmuş bir yazımdı: asıl kişi sensin
+                self.main_key = dst
+            if dst == self.main_key:
+                self._uncredit(dst)             # kendine tahmini coin yazılmaz
+            self._pn.update(votes={}, last={}, t=0.0)       # paneldeki oylar eski anahtarı gösteriyor olabilir
             self._dirty()
             self.log("bilgi", "'%s' → '%s' olarak birleştirildi" % (src_disp, dst_disp))
             return True
@@ -343,14 +439,15 @@ class Tracker(object):
                 raise ValueError("Önce eşyayı listeye ekle: %s" % label)
             new = grade_label(base, level, self.itemdb.base_grade(base))
             idx = next((i for i in range(len(self.drop_log) - 1, -1, -1)
-                        if abs(self.drop_log[i][0] - float(ts)) < 1e-3 and self.drop_log[i][1] == who and self.drop_log[i][2] == label), None)
+                        if abs(self.drop_log[i][0] - float(ts)) < 1e-3 and self.drop_log[i][2] == label
+                        and self._disp(self.drop_log[i][1]) == who), None)
             if idx is None:
                 raise ValueError("Bu drop bulunamadı (liste yenilenmiş olabilir); yeniden dene.")
             if new == label:
                 return new
-            main = self.main_display()
-            nk = next((k for k in self.items if self.items[k].get(("v", label), 0) > 0
-                       and (main if k in (MAIN, self.main_key) else self.names.display(k)) == who), None)
+            nk = self.drop_log[idx][1]
+            if self.items.get(nk, {}).get(("v", label), 0) <= 0:      # (aynı görünen adı taşıyan başka anahtar)
+                nk = next((k for k in self.items if self.items[k].get(("v", label), 0) > 0 and self._disp(k) == who), None)
             if nk is None:
                 raise ValueError("Bu drop sayımda bulunamadı.")
             ctr = self.items[nk]
@@ -358,7 +455,7 @@ class Tracker(object):
             if ctr[("v", label)] <= 0:
                 del ctr[("v", label)]
             ctr[("v", new)] += 1
-            self.drop_log[idx] = (self.drop_log[idx][0], who, new)
+            self.drop_log[idx] = (self.drop_log[idx][0], self.drop_log[idx][1], new)
             self._dirty()
             return new
 
@@ -382,9 +479,28 @@ class Tracker(object):
             self.gold["now"], self.gold["t"] = v, time.time()
             self.version += 1
 
-    def party_known(self):
-        """Partide miyiz? (Party War Board en az 2 kişi gösteriyor ya da referans >= 2)"""
-        return (self.party_now or 0) >= 2 or self.ref >= 2
+    PARTY_GRACE = 120.0              # parti paneli bu kadar süre görünmezse partiden çıkılmış sayılır
+
+    def party_known(self, now=None):
+        """Partide miyiz? Panel şu an en az 2 kişi gösteriyor ya da kısa süre önce gösteriyordu (panel bir an
+        okunamadıysa / üstü örtüldüyse partiden çıkmış sayılmayalım).
+        Ayarlardaki 'Normal parti sayısı' partide olduğumuzu GÖSTERMEZ: yalnızca 'parti azaldı' uyarısının ölçüsüdür.
+        4.17'ye kadar o sayı elle girilmişse solo oynarken de 'partide' sayılıyorduk: kendi aldığın eşyalar hiç
+        sayılmıyor (partide eşyalar '<ad> got' satırından sayılır; soloda o satır gelmez) ve olmayan üyelere tahmini
+        coin yazılıyordu. Eski yöntemde (Party War Board) panel okunmadığı için referans sayıya güvenilir."""
+        if (self.party_now or 0) >= 2:
+            return True
+        if self.cfg.get("party_source", "panel") != "panel":
+            return self.ref >= 2
+        return bool(self._party_seen) and (now or time.time()) - self._party_seen < self.PARTY_GRACE
+
+    def party_size(self):
+        """Şu anki parti kişi sayısı (sen dahil); partide değilsek 1. Panel bir an okunamadıysa son görülen sayı."""
+        if (self.party_now or 0) >= 2:
+            return self.party_now
+        if not self.party_known():
+            return 1
+        return max(1, self._party_last or self.ref or 1)
 
     def on(self, key, default=True):
         return bool(self.cfg.get(key, default))
@@ -512,7 +628,7 @@ class Tracker(object):
                 rd["bad_sec"] += d
                 q.clear()
                 self.log("okuma", "Mesaj kutusu yeniden izlenebiliyor (yaklaşık %s izlenemedi; o sürede gelen satırlar "
-                                  "kaçmış olabilir)" % ("%d dk" % round(d / 60.0) if d >= 90 else "%d sn" % max(1, d)))
+                                  "kaçmış olabilir)" % core.fmt_dur(max(1, d)))
 
     def read_bad_seconds(self):
         """Mesaj kutusunun bu oturumda izlenemediği toplam süre (süren sorun dahil)."""
@@ -530,7 +646,7 @@ class Tracker(object):
         if not co.get("on") or not self.on("cost_party", True) or not self.party_known():
             return co
         est = sum(self.coin_est.values())
-        k = 1.0 + est / float(self.coins) if self.coins > 0 and est > 0 else float(max(1, self.party_now or self.ref or 1))
+        k = 1.0 + est / float(self.coins) if self.coins > 0 and est > 0 else float(self.party_size())
         if k > 1.0:
             co["party"] = {"k": round(k, 2), "tl": co["tl"] * k, "cash_tl": co["cash_tl"] * k,
                            "coin": int(co["coin"] * k) if co.get("coin") is not None else None}
@@ -557,13 +673,13 @@ class Tracker(object):
     def _add_item(self, nk, ik):
         self.items[nk][ik] += 1
         self._dirty()
-        is_me = nk in (MAIN, self.main_key)
-        who = self.main_display() if is_me else self.names.display(nk)
+        is_me = nk in self._mine()
+        who = self._disp(nk)
         label = self.itemsb.display(ik)
         if ik[0] == "v" and self.itemdb.junk(label):
             return None                             # değersiz: listede ve olaylarda görünmez
         t = time.time()
-        self.drop_log.append((t, who, label))
+        self.drop_log.append((t, nk, label))
         self.emit("drop", "%s: %s" % (who, label), "info")
         if is_me and self.state["inv"] and self._inv_src == "msg" and time.time() - self._inv_t > 20:
             self.state["inv"] = False
@@ -592,6 +708,7 @@ class Tracker(object):
         strict = any(not m.get("known") for m in self.party_hp)
         nk = self.names.resolve(raw, party_only=True, strict=strict, create=False)
         if nk is not None:
+            self.names.confirm(nk, raw)         # panelden öğrenilmiş üye: yazımı artık drop satırındaki addır
             return nk, None
         nm = core._clean_name(raw)
         if len(nm) < 3:
@@ -599,8 +716,8 @@ class Tracker(object):
         sc = self.names.party.scores(nm)
         # 4.17: bilinen bir üyenin adının 2+ harf uzunu / kısası ('PressDreasen' <-> 'PressDreas') bozuk okuma değil,
         # BAŞKA bir kişidir: en yakın üyeye yazılmaz, aday olur (ikinci görülüşte kişi açılır, bekleyen dropu ona geçer).
-        twin = bool(sc) and sc[0][0] >= 0.8 and core.other_person(self.names.party, nm, sc[0][1])
-        sc = [(r, k) for r, k in sc if not core.other_person(self.names.party, nm, k)]
+        twin = bool(sc) and sc[0][0] >= 0.8 and self.names._other(nm, sc[0][1])
+        sc = [(r, k) for r, k in sc if not self.names._other(nm, k)]
         if not twin and self.party_hp and not strict and len(self.party_hp) >= max(2, self.party_now or 0):
             # eşikler gerçek bir oturumdaki bozuk okumalardan: 'achh' (shh) 0,57 bağlanır; 'UsingThrust' 0,52 bağlanmaz
             if sc and sc[0][0] >= 0.55 and sc[0][0] - (sc[1][0] if len(sc) > 1 else 0.0) >= 0.12:
@@ -609,7 +726,9 @@ class Tracker(object):
         sc = self._cand.scores(nm)
         # (aday adlar da aynı kuralla kümelenir: 'PressDreas' ile 'PressDreasen' tek aday olarak birleşmez)
         key = self._cand.add(nm, next((k for r, k in sc if r >= 0.8 and not core.other_person(self._cand, nm, k)), None))
-        in_panel = any(not m.get("known") and core._ratio(core._nk(m["name"]), core._nk(nm)) >= 0.8 for m in self.party_hp)
+        # paneldeki adı henüz oturmamış üyenin okunuşlarından birine benziyorsa beklemeden kişi açılır
+        in_panel = any(not m.get("known") and m.get("hint") and core._ratio(core._nk(m["hint"]), core._nk(nm)) >= 0.8
+                       for m in self.party_hp)
         if not in_panel and sum(self._cand.spell[key].values()) < self.NEW_NAME_MIN:
             return UNREAD, key
         disp = self._cand.display(key)
@@ -628,7 +747,7 @@ class Tracker(object):
             self.items[UNREAD] = +self.items[UNREAD]
             if not self.items[UNREAD]:
                 del self.items[UNREAD]
-            self.drop_log = collections.deque(((t, disp if (w == UNREAD_NAME and t in ts) else w, l) for t, w, l in self.drop_log),
+            self.drop_log = collections.deque(((t, pk if (w == UNREAD and t in ts) else w, l) for t, w, l in self.drop_log),
                                               maxlen=self.drop_log.maxlen)
         self._dirty()
         return pk, None
@@ -639,6 +758,7 @@ class Tracker(object):
             if not p:
                 return
             kind = p[0]
+            pick, self._last_pick = self._last_pick, None       # bir önceki (çözülen) satır 'Picked up <eşya>' idiyse
             if kind == "coin":
                 h = int((time.time() - self.started) // 3600)
                 self.hourly_coin[h] += p[1]
@@ -657,6 +777,7 @@ class Tracker(object):
                 ik = self.itemsb.resolve(p[1])
                 if ik:
                     now = time.time()
+                    self._last_pick = (now, ik)
                     for i, (t, gk) in enumerate(self.recent_got):   # 'got' satırı önce gelmiş: zaten sayıldı
                         if gk == ik and now - t <= self.PICKUP_WINDOW:
                             del self.recent_got[i]
@@ -670,6 +791,10 @@ class Tracker(object):
                 if nk is None:
                     return
                 t = self._add_item(nk, ik)
+                # Oyun, eşyayı alana 'Picked up X' ve HEMEN ARDINDAN '<adı> got X' yazar (gerçek kayıtlarda hep bu sıra):
+                # 'Picked up'ın hemen ardındaki 'got' satırının adı sensin.
+                if pick and pick[1] == ik and time.time() - pick[0] <= self.PAIR_GAP:
+                    self._paired(nk)
                 if cand is not None:                    # aday ad: kişi açılırsa bu drop ona taşınacak
                     self._cand_items[cand][ik] += 1
                     if t is not None:
@@ -687,20 +812,23 @@ class Tracker(object):
         eklenir; sonradan katılan üye öncesini almaz. (kilit altında çağrılır)"""
         if not self.on("party_coin_est", True) or not self.party_known():
             return
-        main = self.main_display()
-        n_other = max(0, (self.party_now or self.ref or 1) - 1)
-        names = [m["name"] for m in self.party_hp if m["name"] != main and m.get("known")]
-        h = int((time.time() - self.started) // 3600)
-        b = int((time.time() - self.started) // 600)
-        if names and len(names) >= n_other:
-            for nm in names:
-                self.coin_est[nm] += amount
-            self.hourly_coin_est[h] += amount * len(names)
-            self.est_b[b] += amount * len(names)
-        elif n_other:
-            self.coin_est[""] += amount * n_other          # adları bilinmiyor: pay olarak tutulur, sonra bölüştürülür
-            self.hourly_coin_est[h] += amount * n_other
-            self.est_b[b] += amount * n_other
+        n_other = max(0, self.party_size() - 1)                        # panel seni de gösterir: diğerleri = toplam - 1
+        if not n_other:
+            return
+        # Tahmin, ŞU AN paneldeki üyelere yazılır (üye girip çıktıkça değişir). Panelde sen de varsın; hangi satırın sen
+        # olduğu bilinmiyorsa (adın henüz okunmadı / panelde bulunamadı) adı bilinenlere kişi kişi YAZILMAZ: yoksa kendi
+        # karakterin de 'diğer üye' sayılıp coin'in iki kez sayılırdı (4.17: Ayarlar'daki ad eski kalınca parti toplamı
+        # bir kişi fazla çıkıyordu). O durumda tutar 'adı bilinmeyenler' payına gider, sonra diğerlerine bölüştürülür.
+        keys = [m.get("key") for m in self.party_hp]
+        named = [k for k in keys if k is not None and k != self.main_key]
+        me_known = self.main_key is not None and (self.main_key in keys or (len(named) == n_other and keys.count(None) == 1))
+        named = named[:n_other] if me_known else []
+        for k in named:
+            self.coin_est[k] += amount
+        if n_other > len(named):
+            self.coin_est[""] += amount * (n_other - len(named))
+        self.hourly_coin_est[int((time.time() - self.started) // 3600)] += amount * n_other
+        self.est_b[int((time.time() - self.started) // 600)] += amount * n_other
 
     def _flush_pending(self, now):
         """'Picked up X' satırının ardından '<ad> got X' gelmediyse (partisiz oyun) eşyayı sana yazar."""
@@ -816,8 +944,8 @@ class Tracker(object):
         is_me = nk == self.main_key
         if not is_me and not (self.cfg.get("genie_party") and nk[0] == "p"):
             return
-        who = self.main_display() if is_me else self.names.display(nk)
-        g = self.genie.setdefault(who, {"stopped": None, "running": None, "alarmed": False})
+        who = self._disp(nk)
+        g = self.genie.setdefault(nk, {"stopped": None, "running": None, "alarmed": False})
         if kind == "stop":
             if g["running"] is not False:
                 g.update(stopped=now, running=False, alarmed=False)
@@ -833,10 +961,10 @@ class Tracker(object):
         now = now or time.time()
         mins = int(self.cfg.get("genie_minutes", 5) or 5)
         with self.lock:
-            for who, g in self.genie.items():
+            for nk, g in self.genie.items():
                 if g["stopped"] and not g["alarmed"] and now - g["stopped"] >= mins * 60:
                     g["alarmed"] = True
-                    self._alarm("genie", "%s: Genie %d dakikadır kapalı" % (who, mins), self.on("genie_enabled"))
+                    self._alarm("genie", "%s: Genie %d dakikadır kapalı" % (self._disp(nk), mins), self.on("genie_enabled"))
             self.state["genie"] = any(x["alarmed"] for x in self.genie.values())
 
     # --------------------------------------------------- parti can barları
@@ -869,13 +997,15 @@ class Tracker(object):
             members, seen = [], set()
             chosen = self._party_names(slots, raw_names)
             for s in slots:
-                who, known = chosen.get(s["slot"], ("Üye %d" % (s["slot"] + 1), False))
+                key, who, hint = chosen.get(s["slot"], (None, "Üye %d" % (s["slot"] + 1), None))
+                known = key is not None
                 if not panel and not s.get("bar", True) and not known:
                     continue                    # boş bar + partide olmayan ad: oyun dünyası, sayma
                 pct = int(round(s["pct"]))
                 watched = alarms and self._hp_watch(who)
+                # key: kişi anahtarı (adı bilinmiyorsa None) · me: bu satır sensin · hint: adı oturmamış üyenin en sık okunuşu
                 members.append({"name": who, "pct": pct, "watched": watched, "low": who in self._hp_alarmed,
-                                "known": known})
+                                "known": known, "key": key, "me": known and key == self.main_key, "hint": hint})
                 seen.add(who)
                 if not watched:
                     self._hp_low.pop(who, None)
@@ -901,6 +1031,41 @@ class Tracker(object):
                 self.version += 1
             self.party_hp = members
             self.state["hp"] = bool(self._hp_alarmed)
+            if panel:
+                self._me_check(members, now)
+                self._hp_list_check(members, alarms)
+
+    def _hp_list_check(self, members, alarms):
+        """Ayarlar'da 'can uyarısı sadece şu üyeler için' listesi doluysa ve şu anki partide o adlardan HİÇ KİMSE yoksa
+        can uyarısı fiilen kapalıdır (liste başka bir partiden kalmış olabilir): oturumda bir kez haber verilir.
+        Adı henüz okunamamış üye varken karar verilmez. (kilit altında)"""
+        only = (self.cfg.get("hp_members") or "").strip()
+        if self._hp_list_warned or not (alarms and only) or len(members) < 2 or not all(m["known"] for m in members):
+            return
+        others = [m for m in members if not m["me"]]
+        if others and not any(m["watched"] for m in others):
+            self._hp_list_warned = True
+            self.log("bilgi", "Parti can uyarısı yalnızca şu üyeler için açık: %s — şu anki partide bu adlarda kimse yok (%s). "
+                              "Herkes için açmak istersen Ayarlar → Uyarılar → 'Sadece şu üyeler' alanını boşalt."
+                     % (only, ", ".join(m["name"] for m in others)))
+
+    ME_MISSING_SEC = 90              # kendi adın bu kadar süre panelde bulunamazsa (ve ekrandan okunamadıysa) haber verilir
+
+    def _me_check(self, members, now):
+        """Partideyken panel seni de gösterir. Bütün üyelerin adı biliniyor ama hiçbiri 'sen' değilse karakter adın
+        yanlıştır (Ayarlar'daki ad eski kalmış ve sol üstteki ad da okunamıyor): bir kez haber verilir. (kilit altında)"""
+        lost = (len(members) >= 2 and self.main_key is not None and self.main_src != "ekran"
+                and all(m["known"] for m in members) and not any(m["me"] for m in members))
+        if not lost:
+            self._me_missing = None
+            return
+        self._me_missing = self._me_missing or now
+        if now - self._me_missing >= self.ME_MISSING_SEC and not self._me_warned:
+            self._me_warned = True
+            self.log("bilgi", "Karakter adın (%s) parti panelinde görünmüyor ve sol üstteki ad okunamadı. Parti: %s. "
+                              "Kurulum'da 'karakter adı' bölgesini yenile ('Otomatik bul') ya da Ayarlar'daki adı düzelt; "
+                              "o zamana kadar diğer üyelerin tahmini coin'i adsız pay olarak tutulur."
+                     % (self.main_display(), ", ".join(m["name"] for m in members)))
 
     # --------------------------------------------------- parti paneli adları (oylama)
     def _names_due(self, slots, now):
@@ -919,28 +1084,37 @@ class Tracker(object):
         return True
 
     def _slot_choice(self, slot):
-        """Bir slotun oyları: (bilinen üye anahtarı ya da None, tutarlı ham okuma ya da None, karar oturdu mu)."""
+        """Bir slotun oyları: (bilinen üye anahtarı ya da None, tutarlı ham okuma ya da None, karar oturdu mu,
+        en sık okunuş ya da None)."""
         v = self._pn["votes"].get(slot)
         if not v:
-            return None, None, False
-        keys = collections.Counter(k for k, _r in v if k)
+            return None, None, False, None
+        # Kişi SON 6 okumadan seçilir: slottaki üye, kişi sayısı değişmeden değişebilir (biri çıkıp yerine başkası girdi;
+        # sen başka karakterle girdin). 4.17'de 12 okumanın tamamı oylanıyordu: eski üyenin oyları tükenene kadar
+        # (okumalar oturmuşken 15 sn'de bir: dakikalarca) slot eski adı gösteriyordu.
+        recent = list(v)[-6:]
+        keys = collections.Counter(k for k, _r in recent if k)
         key = None
         if keys:
             top = keys.most_common(2)
-            if (len(top) == 1 or top[0][1] > top[1][1]) and (top[0][1] >= 2 or len(v) <= 2):
+            if (len(top) == 1 or top[0][1] > top[1][1]) and (top[0][1] >= 2 or len(recent) <= 2):
                 key = top[0][0]
+        raws = collections.Counter(r for _k, r in recent if r)
+        hint = raws.most_common(1)[0][0] if raws else None
         raw = None
-        raws = collections.Counter(r for _k, r in v if r)
         if raws and not key:
             r1, c1 = raws.most_common(1)[0]
             if c1 >= 3 and len(r1) >= 4:
-                raw = r1                        # listede olmayan üye: aynı yazı en az 3 kez okunduysa göster
-        return key, raw, bool(key and keys[key] >= 2) or len(v) >= 8
+                raw = r1                        # bilinmeyen üye: son okumalarda aynı yazı en az 3 kez geçtiyse adı odur
+        # oturdu: kişi en az 2 oyla seçili VE son okuma da onu gösteriyor (göstermiyorsa üye değişmiş olabilir: sık oku)
+        return key, raw, bool(key and keys[key] >= 2 and v[-1][0] == key) or (not key and len(v) >= 8), hint
 
     def _party_names(self, slots, raw_names):
-        """Okumaları oylara işler ve her slot için gösterilecek adı seçer: {slot: (ad, bilinen_üye_mi)}.
-        Panel okuması isim defterine KİŞİ EKLEMEZ; yalnızca bilinen üyelerle (Ayarlar'daki parti üyeleri, kendi
-        adın, drop satırlarında geçen adlar) eşleştirilir. Bir kişi yalnızca bir slotta olabilir. (kilit altında)"""
+        """Okumaları oylara işler ve her slotun kişisini seçer: {slot: (kişi anahtarı | None, görünen ad, ipucu)}.
+        Bilinen bir üyeye benzeyen okuma o üyeye oy verir. Hiçbir üyeye benzemeyen ama AYNI yazımla en az 3 kez okunan
+        ad YENİ ÜYEDİR ve deftere eklenir (4.18): parti, Ayarlar'a tek tek ad yazmadan kendiliğinden tanınır. Böyle
+        öğrenilen adın yazımı kesin değildir (bkz. NameBook.soft): paneldeki çoğunluk okumasını izler, üyenin ilk
+        dropunda mesaj kutusundaki yazıma geçer. Bir kişi yalnızca bir slotta olabilir. (kilit altında)"""
         pn = self._pn
         if raw_names is not None:
             for s in slots:
@@ -950,18 +1124,52 @@ class Tracker(object):
         out, used = {}, set()
         strength = lambda s: -sum(1 for k, _r in pn["votes"].get(s["slot"], ()) if k)
         for s in sorted(slots, key=strength):
-            key, raw, _ok = self._slot_choice(s["slot"])
-            prev = pn["last"].get(s["slot"])
-            if not key and prev and any(k == prev for k, _r in pn["votes"].get(s["slot"], ())):
-                key = prev                      # oylar eşit: son kararı koru
-            if key:
-                pn["last"][s["slot"]] = key
+            slot = s["slot"]
+            key, raw, _ok, hint = self._slot_choice(slot)
+            prev = pn["last"].get(slot)
+            if not key and raw:                 # son okumalar tutarlı biçimde BAŞKA (bilinmeyen) bir adı gösteriyor
+                key = self._panel_member(slot, raw, prev, used)
+            elif not key and prev and any(k == prev for k, _r in list(pn["votes"].get(slot, ()))[-6:]):
+                key = prev                      # son okumalarda oylar eşit / kararsız: son kararı koru
             if key and key not in used:
+                pn["last"][slot] = key
                 used.add(key)
-                out[s["slot"]] = (self.main_display() if key == self.main_key else self.names.display(key), True)
-            elif raw and not key:
-                out[s["slot"]] = (raw, False)
+                self._panel_spelling(slot, key)
+                out[slot] = (key, self._disp(key), None)
+            else:
+                out[slot] = (None, "Üye %d" % (slot + 1), hint)
         return out
+
+    def _panel_member(self, slot, raw, prev, used):
+        """Panelde tutarlı okunan bilinmeyen adı üye olarak deftere ekler; kişi anahtarını döndürür. (kilit altında)
+        Slotun önceki kişisi de panelden öğrenilmişse ve adı hiçbir drop satırında doğrulanmadıysa (hâlâ 'soft'), o ad
+        bu adın bozuk okunuşuydu: eskisi yenisine katılır (tahmini coin'i ve zayıf benzerlikle ona yazılmış dropları
+        taşınır), listede hayalet kişi kalmaz."""
+        key = self.names.add_panel(raw)
+        if key is None:
+            return None
+        v = self._pn["votes"][slot]
+        self._pn["votes"][slot] = collections.deque(((key if r == raw else k, r) for k, r in v), maxlen=v.maxlen)
+        if prev and prev != key and prev not in used and prev[0] == "p" and prev[1] in self.names.soft \
+                and prev != self.main_key:
+            self._move_person(prev, key)
+            self.names.merge(prev, key)
+        self._dirty()
+        return key
+
+    def _panel_spelling(self, slot, key):
+        """Panelden öğrenilmiş (henüz drop satırında görülmemiş) üyenin yazımı paneldeki çoğunluk okumasını izler:
+        ilk tutarlı okuma bozuksa ('SemGG') doğrusu çoğunluğa geçince ('SamGG') ad düzelir. (kilit altında)"""
+        if key[0] != "p" or key[1] not in self.names.soft:
+            return
+        raws = collections.Counter(r for k, r in self._pn["votes"].get(slot, ()) if r and k == key)
+        if not raws:
+            return
+        r1, c1 = raws.most_common(1)[0]
+        cur = self.names.display(key)
+        if r1 != cur and c1 >= 3 and len(r1) >= 4 and c1 > raws.get(cur, 0):
+            self.names.respell(key, r1)
+            self._dirty()
 
     # --------------------------------------------------- kendi can / mana
     def process_self(self, frame):
@@ -1040,6 +1248,8 @@ class Tracker(object):
         if cur_now != self.party_now:
             self.version += 1
         self.party_now = cur_now
+        if cur_now >= 2:
+            self._party_seen, self._party_last = now, cur_now
         if len(self.party_hist) < 4 or now - self.party_hist[0][0] < 4.0:
             return
         if self.ref_auto:
@@ -1071,6 +1281,7 @@ class Tracker(object):
                 else:
                     self.log("parti", "Partisiz (solo) devam ediliyor")
                     self.ref = 0
+                    self._party_seen = 0.0
                     self.party_hp, self._hp_low, self._hp_alarmed = [], {}, set()
                     self.state["hp"] = False
         elif self.state["party_low"]:
@@ -1133,18 +1344,124 @@ class Tracker(object):
                 self.chat_reader.reset()
                 self.party_hist.clear()
 
+    # ------------------------------------------------- kendi karakterin (4.18)
+    # 'Sen' kimsin? Coin yalnızca senin için sayılır, diğer üyelere senin kadar coin TAHMİN edilir; bu yüzden karakterin
+    # yanlış bilinirse hem senin dropların 'başka üye' görünür hem coin'in iki kez sayılır.
+    # 4.17'ye kadar Ayarlar'a bir karakter adı yazılmışsa ekrandaki ad HİÇ okunmuyordu: başka hesabınla oynayıp ayarı
+    # değiştirmeyi unutunca oturum, partide bile olmayan eski karakterin adına tutuluyordu.
+    # Artık kaynak sırası: (1) ekranın sol üstündeki ad satırı — düzenli okunur, oylanır, doğrulanınca kesindir;
+    # (2) 'Picked up X' satırının hemen yanındaki '<ad> got X' satırı — o ad sensin (ekrandan okunamıyorsa);
+    # (3) Ayarlar'daki ad — yalnızca başlangıç tahmini.
+    HUD_NEED = 2                     # aynı ad en az bu kadar okumada görülünce doğrulanır
+    HUD_FAST, HUD_SLOW = 1.0, 15.0   # okuma aralığı (sn): ad oturana / değişene kadar sık, sonra seyrek
+    PAIR_MIN, PAIR_SHARE = 3, 0.8    # eşleşme kanıtı: en az bu kadar eşleşme ve eşleşmelerin bu oranı aynı adda
+    PAIR_GAP = 3.0                   # 'Picked up' ile ardındaki 'got' satırı arasında en çok bu kadar saniye
+
+    def hud_due(self, now=None):
+        """Ad satırı şimdi okunsun mu? (işçi her turda sorar; OCR yalnızca gerektiğinde çalışır)"""
+        h = self._hud
+        return (now or time.time()) - h["t"] >= (self.HUD_FAST if h["fast"] else self.HUD_SLOW)
+
     def read_main_name(self, frame):
-        if self.main_fixed:
-            return
-        nm = core.read_hud(frame)
-        if not nm:
-            return
+        """Sol üstteki ad satırını okur ve oylar; ad doğrulanınca (ya da değişince) karakteri belirler."""
+        names = core.read_hud_all(frame)                     # OCR (kilit dışında)
         with self.lock:
-            first = self.main_key is None
-            self.main_key = self.names.add_main(nm)
-            self._dirty()
-        if first:
-            self.log("bilgi", "Karakter: %s" % self.main_display())
+            h = self._hud
+            h["t"] = time.time()
+            h["reads"] += 1
+            toks = [self._hud_token(n) for n in names if n]
+            if not toks:                                     # okunamadı: ad henüz bilinmiyorsa yarım dakika sık dene
+                h["fast"] = self.main_src != "ekran" and h["reads"] < 30
+                return
+            tok = next((t for t in toks if t[0][0] == "p"), toks[0])      # bilinen bir üyeye uyan okuma önce
+            h["votes"].append(tok[0])
+            h["raw"][tok[0]] = tok[1]
+            c = collections.Counter(h["votes"]).most_common(2)
+            cur = self.main_key if self.main_src == "ekran" else None
+            if c[0][1] >= self.HUD_NEED and (len(c) == 1 or c[0][1] > c[1][1]):
+                key = c[0][0] if c[0][0][0] == "p" else self.names.add_main(h["raw"][c[0][0]])
+                if key is not None:
+                    self._set_main(key, "ekran")
+                    cur = key
+                    if c[0][0] != key:                       # (yeni açılan kişi: oylar artık onun anahtarını göstersin)
+                        h["votes"] = collections.deque((key if v == c[0][0] else v for v in h["votes"]), maxlen=h["votes"].maxlen)
+            h["fast"] = cur is None or self._hud_token(tok[1])[0] != cur
+
+    def _hud_token(self, raw):
+        """Ad satırından okunan ad -> (oy anahtarı, okunan yazım). Bilinen bir üyenin adıysa (neredeyse birebir) o
+        üyenin anahtarı; değilse ('h', sadeleştirilmiş ad). Deftere bir şey eklenmez."""
+        k = self.names._near(core._clean_name(raw), 0.85)
+        return (("p", k) if k is not None else ("h", core._nk(raw))), raw
+
+    def _paired(self, nk):
+        """'Picked up X'in hemen ardından '<ad> got X' geldi: o ad sensin (oyun 'Picked up'ı yalnızca alana yazar).
+        Karakter ekrandan doğrulanmamışsa eşleşmeler karakteri belirler / düzeltir. (kilit altında)"""
+        if nk is None or nk[0] != "p":
+            return
+        self.pair[nk] += 1
+        if self.main_src == "ekran":
+            return
+        top, n = self.pair.most_common(1)[0]
+        if top != self.main_key and n >= self.PAIR_MIN and n >= self.PAIR_SHARE * sum(self.pair.values()):
+            self._set_main(top, "drop")
+
+    def _uncredit(self, key):
+        """'key' kişisine yazılmış tahmini coin'i geri alır (o kişinin sen olduğu anlaşıldı). Zaman dilimlerindeki
+        tahmini coin de aynı oranda azaltılır (dilimler kişi kişi tutulmaz; kişi oturum boyunca partideyse oran tamdır).
+        Dönüş: geri alınan tutar. (kilit altında)"""
+        amt = self.coin_est.pop(key, 0)
+        total = amt + sum(self.coin_est.values())
+        if amt > 0 and total > 0:
+            f = 1.0 - amt / float(total)
+            for ctr in (self.est_b, self.hourly_coin_est):
+                for b in list(ctr):
+                    ctr[b] = int(round(ctr[b] * f))
+        return amt
+
+    def _set_main(self, key, src, quiet=False):
+        """Kendi karakterini belirler / değiştirir. src: "ekran" | "drop" | "ayar". (kilit altında)
+          * İlk kez belirleniyorsa: adı bilinmezken 'Karakter'e yazılanlar bu kişiye geçer.
+          * Önceki ad TAHMİNDİ (ayar / drop) ve yanlış çıktı: yeni kişiye 'diğer üye' diye yazılmış tahmini coin geri
+            alınır; eski kişi gerçekten partideyse o tutar ona yazılır (asıl tahmin onun hakkıydı).
+          * Önceki ad da EKRANDAN doğrulanmıştı: oturum sürerken karakter değiştirdin; ikisi de 'sen' sayılır."""
+        old, old_src = self.main_key, self.main_src
+        if key is None:
+            return
+        if key == old:
+            if src == "ekran" and old_src != "ekran":
+                self.main_src = "ekran"
+                if key not in self.mains:
+                    self.mains.append(key)
+                self._dirty()
+            return
+        old_disp = self.main_display()
+        self.main_key, self.main_src = key, src
+        self._move_person(MAIN, key)
+        swapped = old is not None and old_src == "ekran" and src == "ekran"
+        if not swapped:
+            self.mains = [k for k in self.mains if k != old]
+        if not swapped and old is not None and any(m.get("key") == old for m in self.party_hp):
+            amt = self.coin_est.pop(key, 0)                  # eski 'ben' gerçekten partide: tahmin onun hakkıydı
+            if amt:
+                self.coin_est[old] += amt
+        else:
+            self._uncredit(key)
+        if src == "ekran" and key not in self.mains:
+            self.mains.append(key)
+        self._me_missing, self._me_warned = None, False
+        self._dirty()
+        if quiet:
+            return
+        new = self.main_display()
+        if old is None:
+            self.log("bilgi", "Karakter: %s" % new)
+        elif swapped:
+            self.log("bilgi", "Karakter değişti: %s → %s (oturum aynı; ikisinin kazancı da senin sayılır)" % (old_disp, new))
+        else:
+            how = {"ekran": "sol üstten okundu", "drop": "drop satırlarından anlaşıldı", "ayar": "Ayarlar'dan"}[src]
+            was = {"ayar": "Ayarlar'daki ad", "drop": "önceki tahmin"}.get(old_src, "önceki ad")
+            self.log("bilgi", "Karakterin %s (%s); %s %s idi%s" % (
+                new, how, was, old_disp, ": coin ve dropların artık doğru karaktere yazılıyor" if src != "ayar" else ""))
 
     def main_display(self):
         with self.lock:
@@ -1244,7 +1561,7 @@ class Tracker(object):
                     break
                 if not self.itemdb.junk(d[2]):
                     d30 += 1
-            me = self.genie.get(s["main"])
+            me = self.genie.get(self.main_key)
             s.update({
                 "version": self.version,
                 "cost": self._cost(s["prices"]),
@@ -1254,8 +1571,9 @@ class Tracker(object):
                 "ended": self.ended, "spot": self.cfg.get("spot", ""),
                 "paused": self.paused, "active_sec": self.active_seconds(), "drops_30": d30,
                 "me": dict(self.me), "inv": dict(self.inv), "solo": not self.party_known(),
-                "party_now": self.party_now, "ref": self.ref, "party_hp": [dict(m) for m in self.party_hp],
-                "genie": {k: dict(v) for k, v in self.genie.items()}, "my_genie": dict(me) if me else None,
+                "party_now": self.party_now, "ref": self.ref,
+                "party_hp": [{k: m.get(k) for k in ("name", "pct", "watched", "low", "known", "me")} for m in self.party_hp],
+                "genie": {self._disp(k): dict(v) for k, v in self.genie.items()}, "my_genie": dict(me) if me else None,
                 "gold_start": self.gold["start"], "gold_now": self.gold["now"],
                 "gold_net": (self.gold["now"] - self.gold["start"]) if self.gold["start"] is not None else None,
             })
@@ -1269,8 +1587,7 @@ class Tracker(object):
             unknown = set()
             junk = 0
             for nk, ctr in self.items.items():
-                disp = main if nk in (MAIN, self.main_key) else self.names.display(nk)
-                d = items.setdefault(disp, collections.Counter())
+                d = items.setdefault(self._disp(nk), collections.Counter())
                 for ik, c in ctr.items():
                     label = self.itemsb.display(ik)
                     if ik[0] == "v" and self.itemdb.junk(label):
@@ -1289,17 +1606,11 @@ class Tracker(object):
                     if self.itemdb.track(label):
                         track.add(label)
             items = collections.OrderedDict((n, c) for n, c in items.items() if c or n == main)
-            # diğer üyelerin tahmini coin'i; adı bilinmeyen pay listede görünen diğer kişilere eşit bölünür
-            coin_est = collections.Counter({k: v for k, v in self.coin_est.items() if k and k != main})
-            pool = self.coin_est.get("", 0)
-            others = [n for n in items if n not in (main, UNREAD_NAME)] or list(coin_est)
-            if pool and others:
-                for n in others:
-                    coin_est[n] += pool // len(others)
-            elif pool:
-                coin_est["Diğer üyeler"] += pool
+            coin_est = self._est_by_name(items, main)
             for n in coin_est:
                 items.setdefault(n, collections.Counter())      # dropu olmayan üye de satır alsın
+            # 'sen': şimdiki karakterin + bu oturumda ekrandan doğrulanmış önceki karakterlerin (karakter değiştirdiysen)
+            mine = [main] + [n for n in (self._disp(k) for k in self.mains) if n != main]
             value = {n: sum(c * prices.get(i, 0) for i, c in ctr.items() if i not in track) for n, ctr in items.items()}
             track_value = {n: v for n, v in ((n, sum(c * prices.get(i, 0) for i, c in ctr.items() if i in track))
                                              for n, ctr in items.items()) if v}
@@ -1307,24 +1618,94 @@ class Tracker(object):
             for n, c in coin_est.items():
                 value[n] = value.get(n, 0) + c
             seen_labels = {i for ctr in items.values() for i in ctr}
-            drops = [d for d in self.drop_log if not self.itemdb.junk(d[2])]
+            flow = self._flow(prices, track)
             return {
-                "main": main, "coins": self.coins,
+                "main": main, "mine": mine, "main_src": self.main_src, "coins": self.coins,
                 "coin_lines": self.coin_lines, "coin_bad": self.coin_bad, "mobs": self.mobs,
                 "uses": dict(self.uses), "hammers": self.hammers,
                 "items": items, "unknown": unknown, "prices": prices,
                 "track": sorted(track & seen_labels), "track_value": track_value,
                 "coin_est": dict(coin_est), "coins_party": self.coins + sum(coin_est.values()),
-                "hourly_split": self._hourly_split(prices, track, main), "trend": self._trend(prices, track, main),
+                "hourly_split": flow["hourly_split"], "trend": flow["trend"],
                 "coin_feed": list(self.coin_log)[-40:],
-                "value": value, "value_total": sum(value.values()), "value_me": value.get(main, 0),
+                "value": value, "value_total": sum(value.values()), "value_me": sum(value.get(n, 0) for n in mine),
                 "events": [list(e) for e in self.events],
                 "started": self.started, "junk_hidden": junk,
-                "drops": drops[-800:],
+                "drops": flow["drops"][-800:],
                 # oturumun bütün değerli dropları (akışta 'sadece değerli' görünümü için; son 800'e sığmayabilir)
-                "drops_valuable": [d for d in drops if self.itemdb.valuable(d[2])][-200:],
-                "hourly": self._hourly(prices),
+                "drops_valuable": flow["valuable"][-200:],
+                "hourly": flow["hourly"],
             }
+
+    def _est_by_name(self, items, main):
+        """Diğer üyelerin tahmini coin'i, görünen ada göre: {ad: tutar}. Adı bilinmeyen üyelerin payı ŞU AN paneldeki
+        diğer üyelere eşit bölünür (panel okunmuyorsa listede görünen diğer kişilere); kimse yoksa 'Diğer üyeler'
+        satırında görünür. (kilit altında)"""
+        est = collections.Counter()
+        for k, v in self.coin_est.items():
+            if k and k != self.main_key and v:
+                est[self._disp(k)] += v
+        est.pop(main, None)
+        pool = self.coin_est.get("", 0)
+        if pool:
+            others = [self._disp(m["key"]) for m in self.party_hp if m.get("key") and not m.get("me")] \
+                or [n for n in items if n not in (main, UNREAD_NAME)] or list(est)
+            others = [n for n in others if n != main]
+            if others:
+                for n in others:
+                    est[n] += pool // len(others)
+            else:
+                est["Diğer üyeler"] += pool
+        return est
+
+    def _flow(self, prices, track):
+        """Zaman akışından TEK GEÇİŞTE: akış satırları, değerli droplar, saatlik ve 10 dakikalık kazanç dilimleri.
+          "drops":        [(zaman, görünen ad, eşya)] — değersizler hariç
+          "valuable":     aynı biçimde yalnızca değerli droplar
+          "hourly":       saat saat coin + eşya değeri (kazanç dışı eşyalar hariç)
+          "hourly_split": {"me": [[coin, eşya], ...], "party": [[coin (tahmini dahil), eşya], ...]}
+          "trend":        {"me": [...], "party": [...]} — 10 dakikalık dilimler (Canlı'daki kazanç eğilimi çizgisi)
+        4.17'ye kadar bunların her biri akışı ayrı ayrı dolaşıyor, her satır için eşya listesine yeniden soruyordu (uzun
+        oturumda her coin satırından sonra yüz binlerce sorgu; okuma iş parçacığı o sırada kilidi bekler). Eşyanın
+        özellikleri ve kişinin görünen adı geçiş boyunca bir kez sorulur. (kilit altında)"""
+        end = self.ended or time.time()
+        nh = int((end - self.started) // 3600) + 1
+        nb = min(2000, int((end - self.started) // 600) + 1)
+        me_h = [[int(self.hourly_coin.get(i, 0)), 0] for i in range(nh)]
+        pa_h = [[int(self.hourly_coin.get(i, 0) + self.hourly_coin_est.get(i, 0)), 0] for i in range(nh)]
+        me_b = [int(self.coin_b.get(i, 0)) for i in range(nb)]
+        pa_b = [int(self.coin_b.get(i, 0) + self.est_b.get(i, 0)) for i in range(nb)]
+        mine = self._mine()
+        info, names, drops, valuable = {}, {}, [], []
+        for t, nk, label in self.drop_log:
+            f = info.get(label)
+            if f is None:                                    # (değersiz mi, kazanca katılan değeri, değerli mi)
+                f = info[label] = (self.itemdb.junk(label), 0 if label in track else prices.get(label, 0),
+                                   self.itemdb.valuable(label))
+            if f[0]:
+                continue
+            who = names.get(nk)
+            if who is None:
+                who = names[nk] = self._disp(nk)
+            d = (t, who, label)
+            drops.append(d)
+            if f[2]:
+                valuable.append(d)
+            v = f[1]
+            if not v:
+                continue
+            i, j, me = int((t - self.started) // 3600), int((t - self.started) // 600), nk in mine
+            if 0 <= i < nh:
+                pa_h[i][1] += v
+                if me:
+                    me_h[i][1] += v
+            if 0 <= j < nb:
+                pa_b[j] += v
+                if me:
+                    me_b[j] += v
+        return {"drops": drops, "valuable": valuable,
+                "hourly": [int(self.hourly_coin.get(i, 0)) + pa_h[i][1] for i in range(nh)],
+                "hourly_split": {"me": me_h, "party": pa_h}, "trend": {"me": me_b, "party": pa_b}}
 
     def hours_detail(self):
         """Geçmiş/Analiz için: oturumun her saati -> coin ve kişi bazında eşya adetleri (değersizler hariç)."""
@@ -1332,50 +1713,17 @@ class Tracker(object):
             n = int(((self.ended or time.time()) - self.started) // 3600) + 1
             hours = [{"coin": int(self.hourly_coin.get(i, 0)), "mobs": int(self.hourly_mobs.get(i, 0)), "items": {}}
                      for i in range(n)]
-            for t, who, label in self.drop_log:
+            names, junk = {}, {}
+            for t, nk, label in self.drop_log:
                 i = int((t - self.started) // 3600)
-                if 0 <= i < n and not self.itemdb.junk(label):
-                    d = hours[i]["items"].setdefault(who, {})
+                if label not in junk:
+                    junk[label] = self.itemdb.junk(label)
+                if 0 <= i < n and not junk[label]:
+                    if nk not in names:
+                        names[nk] = self._disp(nk)
+                    d = hours[i]["items"].setdefault(names[nk], {})
                     d[label] = d.get(label, 0) + 1
             return hours
-
-    def _hourly(self, prices):
-        """Saat saat kazanç: coin + eşya değeri (oturumun başından itibaren; kazanç dışı eşyalar hariç)."""
-        h = collections.Counter(self.hourly_coin)
-        for t, _w, label in self.drop_log:
-            if not self.itemdb.junk(label) and not self.itemdb.track(label):
-                h[int((t - self.started) // 3600)] += prices.get(label, 0)
-        n = int((time.time() - self.started) // 3600) + 1
-        return [h.get(i, 0) for i in range(n)]
-
-    def _hourly_split(self, prices, track, main):
-        """Saat saat, coin ve eşya ayrı: {"me": [[coin, eşya], ...], "party": [[coin (tahmini dahil), eşya], ...]}"""
-        n = int(((self.ended or time.time()) - self.started) // 3600) + 1
-        me = [[int(self.hourly_coin.get(i, 0)), 0] for i in range(n)]
-        pa = [[int(self.hourly_coin.get(i, 0) + self.hourly_coin_est.get(i, 0)), 0] for i in range(n)]
-        for t, who, label in self.drop_log:
-            i = int((t - self.started) // 3600)
-            if 0 <= i < n and label not in track and not self.itemdb.junk(label):
-                v = prices.get(label, 0)
-                pa[i][1] += v
-                if who == main:
-                    me[i][1] += v
-        return {"me": me, "party": pa}
-
-    def _trend(self, prices, track, main):
-        """10 dakikalık dilimlerle kazanç (coin + eşya değeri; kazanç dışı ve değersiz eşyalar hariç):
-        {"me": [...], "party": [...]} — Canlı sayfasındaki kazanç eğilimi çizgisi bundan çizilir."""
-        n = min(2000, int(((self.ended or time.time()) - self.started) // 600) + 1)
-        me = [int(self.coin_b.get(i, 0)) for i in range(n)]
-        pa = [int(self.coin_b.get(i, 0) + self.est_b.get(i, 0)) for i in range(n)]
-        for t, who, label in self.drop_log:
-            i = int((t - self.started) // 600)
-            if 0 <= i < n and label not in track and not self.itemdb.junk(label):
-                v = prices.get(label, 0)
-                pa[i] += v
-                if who == main:
-                    me[i] += v
-        return {"me": me, "party": pa}
 
     def status_dict(self, running=True):
         """durum.json: dışarıdan (ör. Claude) okunabilen canlı durum."""

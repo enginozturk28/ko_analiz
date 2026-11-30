@@ -15,7 +15,8 @@ değişince envanter bulunamıyor, altın ve mesaj kutusu bölgeleri kayıyordu)
 Sonuç her zaman kullanıcıya gösterilir; yanlış kutu elle düzeltilebilir.
 
 detect(frame)            -> {"regions": {ad: [x0, y0, x1, y1]}, "info": {ad: {"how": ..., "detail": ...}}}
-follow(frame, cfg, ...)  -> takip sürerken taşınan parti panelini / envanteri yeniden bulur (değişen adlar)"""
+refit(frame, cfg)        -> oyun görüntüsünün BOYUTU değişince (yeni monitör / çözünürlük / pencere boyutu) bütün bölgeler
+Follower.step(...)       -> takip sürerken taşınan parti panelini / envanteri, ölçek ve boyut değişimini izler"""
 import time
 
 import numpy as np
@@ -26,7 +27,6 @@ import detectors
 
 FOUND, DEFAULT, MISSING = "bulundu", "varsayılan konum", "bulunamadı"
 INV_PITCH = 49                     # envanter slotlarının aralığı (piksel, ölçek 1.0); slot çerçevesi 43 x 42
-SELF_LEN = 193.0                   # kendi can barının uzunluğu (piksel, ölçek 1.0): arayüz ölçeği bundan ölçülür
 PARTY_SLOTS = 8
 
 
@@ -36,43 +36,97 @@ def _clip(box, W, H):
 
 
 # ------------------------------------------------------------------ arayüz ölçeği
-def ui_scale(frame):
-    """Oyunun arayüz ölçeği (ayarlardaki UI scale): kendi can barının uzunluğundan ölçülür; ölçülemezse None.
-    Yalnızca piksel ölçer (OCR yok): takip sırasında düzenli çağrılabilir."""
+SCALE_MIN, SCALE_MAX = 0.75, 1.8
+
+
+def _self_bars(frame):
+    """Sol üstteki kendi barların: (SelfBars, kayıt) ya da (None, None). Barlar oyunda hep aynı yerde durur; yalnızca
+    o konuma oturan aday kabul edilir (gökyüzü ya da başka bir pencere bar sanılmasın: bkz. SelfBars.analyze)."""
     H, W = frame.shape[:2]
     sb = detectors.SelfBars()
-    if not sb.analyze(np.ascontiguousarray(frame[0:min(H, 260), 0:min(W, 620)]), 1) or not sb.full_len:
-        return None
-    k = float(sb.full_len) / SELF_LEN
-    return k if 0.75 <= k <= 1.8 else None
+    s = sb.analyze(np.ascontiguousarray(frame[0:min(H, 260), 0:min(W, 640)]), 1, home=True)
+    k = sb.scale() if s else None
+    return (sb, s[0]) if s and SCALE_MIN <= k <= SCALE_MAX else (None, None)
+
+
+def ui_scale(frame):
+    """Oyunun arayüz ölçeği (ayarlardaki UI scale): kendi can barının sağ ucundan ölçülür; ölçülemezse None.
+    Yalnızca piksel ölçer (OCR yok): takip sırasında düzenli çağrılabilir."""
+    sb, _s = _self_bars(frame)
+    return sb.scale() if sb else None
 
 
 # ------------------------------------------------------------------ kendi barların + ad
+def self_boxes(k, W, H):
+    """Arayüz ölçeği k iken kendi barlarının ve ad satırının kutuları: (self, hud). Bu pencere oyunda taşınamaz;
+    kutular ölçülen satırlardan değil SABİT yerinden hesaplanır (ölçümdeki 1-2 piksellik oynama kutuyu kaydırmasın).
+    Ad kutusu barın sol kenarından başlar (çerçevenin sol süsü yazı sanılmasın) ve barın sağ ucuna kadar sürer (uzun
+    adlar kesilmesin: 4.17'ye kadar kutu 154k'da bitiyor, 15+ harfli adların sonu dışarıda kalıyordu)."""
+    return (_clip([13 * k, 29 * k, 254 * k, 73 * k], W, H), _clip([27 * k, 7 * k, 218 * k, 29 * k], W, H))
+
+
 def find_self(frame):
     """(self kutusu, hud kutusu, ayrıntı) ya da None."""
     H, W = frame.shape[:2]
-    area = frame[0:min(H, 220), 0:min(W, 560)]
-    sb = detectors.SelfBars()
-    s = sb.analyze(np.ascontiguousarray(area), 1)
+    sb, s = _self_bars(frame)
     if not s:
         return None
-    x0, y0 = sb.tx0, s[0]["y"]
-    dy, bh = sb.dy or 16, sb.bar_h or 12
-    k = float(sb.full_len) / SELF_LEN                    # arayüz ölçeği (1.0: bar 193 piksel)
-    k = k if 0.75 <= k <= 1.8 else 1.0
-    self_box = _clip([x0 - 14 * k, y0 - 7 * k, x0 + sb.full_len + 34 * k, y0 + dy + bh + 9 * k], W, H)
-    hud_box = _clip([x0 - 14 * k, y0 - 29 * k, x0 + sb.full_len - 66 * k, y0 - 7 * k], W, H)
+    k = sb.scale()
+    self_box, hud_box = self_boxes(k, W, H)
     name = None
     if hud_box[3] - hud_box[1] >= 8:
         name = core.read_hud(np.ascontiguousarray(frame[hud_box[1]:hud_box[3], hud_box[0]:hud_box[2]]))
-    return self_box, hud_box, {"hp": round(s[0]["pct"]), "mp": round(s[0].get("mp") or 0), "name": name, "scale": k}
+    return self_box, hud_box, {"hp": round(s["pct"]), "mp": round(s.get("mp") or 0), "name": name, "scale": k}
 
 
 # ------------------------------------------------------------------ parti paneli
-def find_party(frame, exclude=None, strips=True, scale=1.0):
+PARTY_PITCH = 51.0                 # üyeler arası dikey aralık (piksel, ölçek 1.0)
+
+
+def _party_slots(ph, slots, scale=None):
+    """Bulunan bar düzeni gerçekten parti paneli mi? Öyleyse (panelin üyeleri, üye aralığı), değilse None.
+
+    Üyeler eşit aralıkla alt alta dizilidir (en çok 8); bar uzunluğu ve üye aralığı arayüz ölçeğiyle orantılıdır (ölçek
+    1.0: bar 108, aralık 51 piksel). Başka renkli şeyler (beceri çubuğundaki simgeler, başka pencerelerdeki listeler)
+    bu oranlara uymaz: 4.17'ye kadar solo oynarken beceri çubuğu '5 kişilik parti' sanılıp parti bölgesi oraya
+    taşınabiliyordu. Hoşgörülü olunan durumlar (gerçek kayıtlardan): aradaki bir üye o an görülememiş olabilir (aralık
+    2-3 katı ölçülür), panelin bir yanı başka pencereyle örtülü olabilir (bar kısa ölçülür), aynı sütunda uzakta başka
+    bir mavi şerit 'üye' sanılmış olabilir (öbeğin dışında kalır, sayılmaz).
+    scale: biliniyorsa arayüz ölçeği (kendi can barından); bilinmiyorsa bar uzunluğundan çıkarılır."""
+    if len(slots) < 2 or not ph.full_len:
+        return None
+    rel = ph.full_len / detectors.PartyHP.BAR_LEN
+    k = scale or rel
+    if not SCALE_MIN - 0.05 <= k <= SCALE_MAX + 0.05 or not 0.35 * k <= rel <= 1.15 * k:
+        return None
+    exp = PARTY_PITCH * k                                   # beklenen üye aralığı (okuyucunun kendi ölçtüğü aralık tek bir
+    ys = [s["y"] for s in slots]                            # kaymış sıradan bozulabiliyor: sıralar burada ızgaraya oturtulur)
+    best, i = [], 0
+    while i < len(slots):                                   # en uzun bitişik öbek (arada en çok 3 boş sıra; en çok 8 sıra)
+        j = i
+        while j + 1 < len(slots) and ys[j + 1] - ys[j] <= 4.4 * exp and ys[j + 1] - ys[i] <= 7.3 * exp:
+            j += 1
+        if j - i + 1 > len(best):
+            best = slots[i:j + 1]
+        i = j + 1
+    if len(best) < 2:
+        return None
+    steps = []
+    for u, v in zip(best, best[1:]):                        # sıralar ızgaraya oturmalı: her aralık beklenenin tam katına yakın
+        d = (v["y"] - u["y"]) / exp
+        if round(d) < 1 or abs(d - round(d)) > 0.2:
+            return None
+        steps.append((v["y"] - u["y"]) / float(round(d)))
+    pitch = sorted(steps)[len(steps) // 2]                  # ölçülen aralık (oyun tam piksele yuvarlar: ölçek 1,1'de 57)
+    return best, (pitch if abs(pitch / exp - 1.0) <= 0.12 else exp)
+
+
+def find_party(frame, exclude=None, strips=True, scale=None):
     """Tüm görüntüde parti panelini arar: (kutu, üye sayısı) ya da None. En az 2 üye (tek çift yanlış pozitif olabilir).
     exclude: aranmayacak kutu (ör. kendi barların). Önce tüm görüntüye, bulunamazsa örtüşen dikey şeritlere bakılır
-    (kalabalık/renkli sahnelerde başka mavi şeyler panelin sütununu gölgeleyebiliyor)."""
+    (kalabalık/renkli sahnelerde başka mavi şeyler panelin sütununu gölgeleyebiliyor).
+    scale: biliniyorsa arayüz ölçeği (panel onunla tutarlı olmalı). Aday, panelin oranlarına uymalı (bkz. _party_slots)
+    ve bulunan kutu tek başına okunduğunda da üyeleri göstermelidir."""
     H, W = frame.shape[:2]
     img = frame
     if exclude:
@@ -85,12 +139,16 @@ def find_party(frame, exclude=None, strips=True, scale=1.0):
         part, ox = (img, 0) if x is None else (np.ascontiguousarray(img[:, x:x + sw]), x)
         ph = detectors.PartyHP()
         slots = ph.analyze(part, PARTY_SLOTS)
-        if len(slots) >= 2 and (best is None or len(slots) > best[1]):
-            k = scale
-            pitch = ph.pitch or 51.0 * k
-            y0 = slots[0]["y"]
-            best = (_clip([ox + ph.tx0 - 12 * k, y0 - 8 * k, ox + ph.tx0 + max(ph.full_len, 107 * k) + 30 * k,
-                           y0 + pitch * PARTY_SLOTS], W, H), len(slots))
+        got = _party_slots(ph, slots, scale)
+        if got and (best is None or len(got[0]) > best[1]):
+            mem, pitch = got
+            k = pitch / PARTY_PITCH
+            y0 = mem[0]["y"]
+            box = _clip([ox + ph.tx0 - 12 * k, y0 - 8 * k, ox + ph.tx0 + max(ph.full_len, 107 * k) + 30 * k,
+                         y0 + pitch * PARTY_SLOTS], W, H)
+            chk = detectors.PartyHP()                      # kutu, takipte tek başına okunacak: orada da görünmeli
+            if len(chk.analyze(np.ascontiguousarray(frame[box[1]:box[3], box[0]:box[2]]), PARTY_SLOTS)) >= 2:
+                best = (box, len(mem))
         if x is None and best:
             break
     return best
@@ -108,12 +166,13 @@ def find_inventory(frame, cols=7, rows=4, scale=None):
     H, W = frame.shape[:2]
     g = frame.max(axis=2)
     n, _lab, st, _c = cv2.connectedComponentsWithStats((g > 85).astype(np.uint8), connectivity=8)
-    comps = [(int(x), int(y), int(w), int(h)) for x, y, w, h, _a in st[1:] if 34 <= w <= 78 and 33 <= h <= 77 and abs(w - h) <= 4]
+    # (çerçeve: ölçek 0,8'de 34, ölçek 1,8'de 77 piksel; iki uçta birkaç piksel pay)
+    comps = [(int(x), int(y), int(w), int(h)) for x, y, w, h, _a in st[1:] if 32 <= w <= 84 and 31 <= h <= 83 and abs(w - h) <= 4]
     if len(comps) < 4:
         return None
     # çerçeve genişliği: en çok parçanın uyduğu boyut (yükseklik genişlikten 1 piksel küçüktür)
     fits = lambda w0: [c for c in comps if abs(c[2] - w0) <= 2 and abs(c[3] - (w0 - 1)) <= 3]
-    cand_w = range(34, 79) if not scale else range(int(round(43 * scale)) - 3, int(round(43 * scale)) + 4)
+    cand_w = range(32, 85) if not scale else range(int(round(43 * scale)) - 3, int(round(43 * scale)) + 4)
     fw = max(cand_w, key=lambda w0: (len([c for c in comps if abs(c[2] - w0) <= 1 and abs(c[3] - (w0 - 1)) <= 2]),
                                      len([c for c in comps if c[2] == w0])))
     cells = [(x, y) for x, y, _w, _h in fits(fw)]
@@ -205,6 +264,33 @@ def _words(img, scale=3):
     return out
 
 
+LEFT_TABS = (("whisper", 246), ("shout", 305), ("party", 359), ("clan", 414), ("alliance", 458), ("chatroom", 509))
+RIGHT_TABS = (("system", 76), ("status", 190))       # sağ kenardan uzaklık
+
+
+def tab_scale(frame):
+    """Arayüz ölçeği, alttaki sekme yazılarının konumundan (YEDEK yöntem; OCR kullanır, yavaştır): kendi can barı da
+    envanter de ölçülemiyorsa kullanılır. Sol sekmeler ekranın sol kenarına, sağ sekmeler sağ kenarına ölçekle orantılı
+    uzaklıkta durur. En az iki sekme yazısı aynı ölçeği göstermelidir; yoksa None."""
+    H, W = frame.shape[:2]
+    y0 = max(0, H - 190)
+    ks = []
+    for t, x, _y, _w, _h in _words(frame[y0:H, 0:W]):
+        t = t.lower().strip("._|")
+        for key, ex in LEFT_TABS:
+            if core._ratio(t, key) >= 0.8 and x < W * 0.5:
+                ks.append(x / float(ex))
+        for key, ex in RIGHT_TABS:
+            if core._ratio(t, key) >= 0.8 and x > W * 0.5:
+                ks.append((W - x) / float(ex))
+    ks = sorted(k for k in ks if SCALE_MIN <= k <= SCALE_MAX)
+    if len(ks) < 2:
+        return None
+    med = ks[len(ks) // 2]
+    near = [k for k in ks if abs(k - med) <= 0.05 * med]
+    return float(np.mean(near)) if len(near) >= 2 else None
+
+
 def find_docked(frame, scale=1.0):
     """Alttaki sekme yazılarından mesaj (log) ve sohbet kutularını bulur.
     Dönüş: {"log": (kutu, nasıl), "chat": (kutu, nasıl)} — sekme okunamazsa köşeye göre varsayılan konum.
@@ -233,9 +319,8 @@ def find_docked(frame, scale=1.0):
     # Sekme yazıları: sağda All / Status / Item / System (mesaj kutusunun altında), solda Whisper / Shout / Party /
     # Clan / Alliance / Chatroom (sohbet yazı alanının altında). İki kutu da alta aynı hizada tutunur; alt kenar,
     # bulunan TÜM sekme yazılarının ortancasından hesaplanır (tek bir yazının kaymış okunması sonucu bozmasın).
-    rdx, ry = anchor((("system", W - 76 * k), ("status", W - 190 * k)), False, 4 * k)
-    ldx, ly = anchor((("whisper", 246 * k), ("shout", 305 * k), ("party", 359 * k), ("clan", 414 * k), ("alliance", 458 * k),
-                      ("chatroom", 509 * k)), True, 0)
+    rdx, ry = anchor([(key, W - ex * k) for key, ex in RIGHT_TABS], False, 4 * k)
+    ldx, ly = anchor([(key, ex * k) for key, ex in LEFT_TABS], True, 0)
     ys = sorted(ry + ly)
     home = int(round(H - 73 * k))                    # kutular yerindeyken (ekranın altına yaslı) alt kenarları
     y1 = int(round(ys[len(ys) // 2] - 8 * k)) if ys else home
@@ -330,22 +415,35 @@ def detect(frame, cols=7, rows=4):
     H, W = frame.shape[:2]
     regions, info = {}, {}
     s = find_self(frame)
-    k = s[2].get("scale", 1.0) if s else 1.0             # arayüz ölçeği (kendi can barının uzunluğundan)
+    # Arayüz ölçeği bütün kutuların yerini belirler. Kaynak sırası: kendi can barı (kesin) > envanter slotlarının aralığı >
+    # alttaki sekme yazılarının konumu (OCR; yedek). 4.17'ye kadar barlar bulunamayınca (mana düşükken bulunamıyordu)
+    # ölçek 1.0 sayılıyor, ölçeği farklı olan oyunda mesaj kutusu birkaç piksel kaymış (son satırı kırpılmış) bulunuyordu.
+    k = s[2]["scale"] if s else None
+    inv = find_inventory(frame, cols, rows, scale=k) or (find_inventory(frame, cols, rows) if k else None)
+    src = "kendi can barından"
+    if k is None and inv:
+        k, src = (inv[0][2] - inv[0][0]) / float(cols * INV_PITCH), "envanter slotlarından"
+    if k is None:
+        k, src = tab_scale(frame), "sekme yazılarından"
+    if k is None or not SCALE_MIN <= k <= SCALE_MAX:
+        k, src = 1.0, ""
     if s:
         regions["self"], regions["hud"] = s[0], s[1]
         info["self"] = {"how": FOUND, "detail": "can %%%d · mana %%%d%s" % (
             s[2]["hp"], s[2]["mp"], (" · arayüz ölçeği ×%.2f" % k).replace(".", ",") if abs(k - 1.0) >= 0.03 else "")}
         info["hud"] = {"how": FOUND, "detail": s[2]["name"] or "ad satırı (şu an okunamadı)"}
     else:
-        info["self"] = {"how": MISSING, "detail": "sol üstteki can/mana barları görünmüyor"}
-        info["hud"] = {"how": MISSING, "detail": "karakter adı satırı bulunamadı"}
+        # barlar şu an görünmüyor (can ve mana birlikte boş / üstü örtülü) ama oyundaki yerleri bellidir
+        regions["self"], regions["hud"] = self_boxes(k, W, H)
+        note = ("ölçek %s ölçüldü (×%.2f)" % (src, k)).replace(".", ",") if src else "ölçek ölçülemedi, ×1,00 sayıldı"
+        info["self"] = {"how": DEFAULT, "detail": "barlar şu an görünmüyor; %s" % note}
+        info["hud"] = {"how": DEFAULT, "detail": "ad satırının oyundaki yeri"}
     p = find_party(frame, exclude=regions.get("self"), scale=k)
     if p:
         regions["party_hp"] = p[0]
         info["party_hp"] = {"how": FOUND, "detail": "%d üye" % p[1]}
     else:
         info["party_hp"] = {"how": MISSING, "detail": "şu an partide değilsin; partiye girince kendiliğinden bulunur"}
-    inv = find_inventory(frame, cols, rows, scale=k if s else None) or (find_inventory(frame, cols, rows) if s else None)
     if inv:
         regions["inventory"], regions["gold"] = inv[0], inv[1]
         info["inventory"] = {"how": FOUND, "detail": "%d × %d ızgara · %d / %d dolu" % (cols, rows, inv[2], inv[3])}
@@ -362,7 +460,44 @@ def detect(frame, cols=7, rows=4):
     info["chat"]["detail"] = "Genie mesajları buradan okunur"
     regions["alert"] = _clip([W * 0.34, H * 0.35, W * 0.66, H * 0.654], W, H)
     info["alert"] = {"how": "sabit alan", "detail": "ölüm ve bağlantı kutusunun çıktığı yer"}
-    return {"regions": regions, "info": info, "size": [W, H], "scale": round(k, 3)}
+    return {"regions": regions, "info": info, "size": [W, H], "scale": round(k, 3), "scale_src": src}
+
+
+# ------------------------------------------------------------------ oyun görüntüsünün boyutu değişti
+def size_ok(size):
+    return isinstance(size, (list, tuple)) and len(size) == 2 and all(isinstance(v, int) and v >= 200 for v in size)
+
+
+def _reanchor(box, ow, oh, W, H):
+    """Eski boyuttaki (ow x oh) kutuyu yeni boyuta, tutunduğu köşeye göre taşır: ekranın sağ yarısındaki kutu sağ
+    kenara, alt yarısındaki kutu alt kenara olan uzaklığını korur (oyun arayüzü köşelere tutunur; ölçeklenmez)."""
+    x0, y0, x1, y1 = [int(v) for v in box]
+    dx = W - ow if (x0 + x1) / 2.0 > ow / 2.0 else 0
+    dy = H - oh if (y0 + y1) / 2.0 > oh / 2.0 else 0
+    return _clip([x0 + dx, y0 + dy, x1 + dx, y1 + dy], W, H)
+
+
+def refit(frame, cfg):
+    """Oyun görüntüsünün boyutu değişti (yeni monitör / çözünürlük / pencere boyutu): kayıtlı bölgeler eski boyuta
+    göredir (sağa ve alta tutunan mesaj kutusu, sohbet, envanter artık başka yerdedir). Bütün bölgeler yeni görüntüde
+    yeniden bulunur; o an bulunamayanlar (kapalı envanter, parti paneli, eski yöntemin parti tablosu) eski yerlerinden
+    tutundukları köşeye göre taşınır (envanter / parti açılınca Follower yerini kesinleştirir).
+    Dönüş: {ad: kutu, ..., "ui_scale": ölçek, "size": [W, H], "moved": [köşeye göre taşınan adlar]}
+    Görüntüde oyunun arayüzü tanınamıyorsa (ne kendi barların ne alttaki sekme yazıları bulundu: yükleme ekranı, karakter
+    seçimi, oyun yerine başka bir pencere) HİÇBİR ŞEY değiştirilmez ({} döner): kayıtlı bölgeler rastgele bir görüntüye
+    göre bozulmasın; çağıran sonra yeniden dener."""
+    H, W = frame.shape[:2]
+    r = detect(frame, int(cfg.get("inv_cols", 7)), int(cfg.get("inv_rows", 4)))
+    if r["info"]["self"]["how"] != FOUND and r["info"]["log"]["how"] != FOUND:
+        return {}
+    out = dict(r["regions"])
+    old, moved = cfg.get("regions_size"), []
+    for name, box in (cfg.get("regions") or {}).items():
+        if name not in out and core._valid_box(box) and size_ok(old):
+            out[name] = _reanchor(box, old[0], old[1], W, H)
+            moved.append(name)
+    out.update(ui_scale=r["scale"], size=[W, H], moved=moved)
+    return out
 
 
 # ------------------------------------------------------------------ takip sırasında izleme
@@ -379,14 +514,36 @@ class Follower(object):
     def __init__(self):
         self._party_t = self._inv_t = self._log_t = self._scale_t = 0.0
         self._party_empty = self._inv_hidden = None
-        self._log_new = self._scale_new = None
+        self._log_new = self._scale_new = self._size_new = None
+        self._size_t = -1e9                  # boyut uyarlaması en son ne zaman denendi
         self._n = 0
 
-    def step(self, frame, cfg, party_slots, inv_visible, now=None):
+    def step(self, frame, cfg, party_slots, inv_visible, now=None, window=True):
         """party_slots: mevcut parti bölgesinde görülen üye sayısı (None: okunmadı); inv_visible: envanter görünüyor mu.
-        Dönüş: {ad: yeni kutu} (boşsa değişiklik yok). cfg'ye çağıran yazar."""
+        window: kare oyun penceresinden mi (pencere bulunamayıp tüm ekran okunuyorsa boyut değişimi izlenmez: ekranın
+        boyutu oyunun boyutu değildir). Dönüş: {ad: yeni kutu} (boşsa değişiklik yok). cfg'ye çağıran yazar."""
         now = now or time.time()
         out = {}
+        # 4.18: oyun görüntüsünün boyutu değiştiyse (çözünürlük / pencere boyutu) kayıtlı bölgelerin hiçbiri geçerli
+        # değildir: hepsi yeniden bulunur (bkz. refit). Pencere sürüklenirken geçilen ara boyutlara tepki verilmesin diye
+        # yeni boyut iki denetimde üst üste görülmelidir. Bu denetim 'auto_follow' kapalıyken de yapılır.
+        H, W = frame.shape[:2]
+        size = cfg.get("regions_size")
+        if window and size_ok(size) and [W, H] != list(size):
+            if self._size_new != (W, H):
+                self._size_new = (W, H)
+                return out
+            if now - self._size_t < 10.0:                    # az önce denendi, arayüz tanınamadı: 10 sn'de bir yeniden
+                return out
+            self._size_t = now
+            ch = refit(frame, cfg)
+            if ch:
+                self._size_new = None
+                self._scale_new = self._log_new = self._party_empty = self._inv_hidden = None
+            return ch
+        self._size_new = None
+        if not cfg.get("auto_follow", True):
+            return out
         if now - self._scale_t >= self.SCALE_EVERY:
             self._scale_t = now
             k, cur = ui_scale(frame), float(cfg.get("ui_scale") or 1.0)
@@ -409,7 +566,8 @@ class Follower(object):
             if self._party_empty and now - self._party_empty >= 8 and now - self._party_t >= self.PARTY_EVERY:
                 self._party_t = now
                 self._n += 1                              # ayrıntılı (şeritli) arama dakikada bir, hızlısı her seferinde
-                p = find_party(frame, exclude=cfg["regions"].get("self"), strips=self._n % 6 == 0)
+                p = find_party(frame, exclude=cfg["regions"].get("self"), strips=self._n % 6 == 0,
+                               scale=float(cfg.get("ui_scale") or 0) or None)
                 if p and p[0] != list(cfg["regions"].get("party_hp") or []):
                     out["party_hp"] = p[0]
         if inv_visible is not None and cfg.get("inv_enabled"):

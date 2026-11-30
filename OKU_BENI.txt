@@ -1,5 +1,75 @@
-KO TAKIP v4.17 - kullanim
+KO TAKIP v4.18 - kullanim
 =========================
+
+4.18 DUZELTME (KARAKTERIN KENDILIGINDEN BULUNUR; AYARLARDA ESKI AD KALMASI OTURUMU BOZMAZ)
+- BELIRTI: birden cok hesabi olan oyuncu Ayarlar'daki 'Karakter adi'ni degistirmeyi unutunca oturum eski karakterin
+  adina tutuluyordu: coin, partide bile olmayan eski adin satirinda; gercek karakterin droplari 'baska uye' gibi
+  ayri satirda; ustune gercek karaktere 'tahmini coin' de yazildigi icin parti toplaminda coin iki kez sayiliyordu.
+- NEDEN: Ayarlar'a bir ad yazilmissa ekranin sol ustundeki ad satiri HIC okunmuyordu.
+- COZUM: karakter artik su sirayla kendiliginden bulunur:
+    1) ekranin sol ustundeki ad satiri ('Lv70 SilentArcher') duzenli okunur ve oylanir; iki okumada ayni ad
+       cikinca kesinlesir. Canli sayfasindaki durum seridinde adin gorunur; dogrulanmadiysa yaninda '?' durur.
+    2) ad satiri okunamiyorsa mesaj kutusundan: oyun, esyayi alana 'Picked up X' ve HEMEN ARDINDAN '<adi> got X'
+       yazar; uc eslesmede o ad sen sayilirsin.
+    3) Ayarlar'daki ad yalnizca baslangic tahminidir ('Karakter adi (istege bagli)'); bos birakabilirsin.
+  Ad sonradan duzelirse o ana kadar sayilanlar dogru karaktere gecer, kendi karakterine yazilmis tahmini coin geri
+  alinir ve Olaylar'a 'Karakterin X (sol ustten okundu); Ayarlar'daki ad Y idi' satiri duser.
+- OTURUM SURERKEN KARAKTER DEGISTIRIRSEN (ayni oturum, baska hesap): 'Karakter degisti: A -> B' yazilir; ikisinin
+  kazanci da 'Ben' gorunumunde senin sayilir, droplar kendi adlarinin altinda kalir.
+- 4.17'DEN KALAN OTURUM: 'kaldigi yerden devam' ile acilan eski oturum da ad okununca kendiliginden duzelir.
+- AD SATIRI OKUMASI: gercek ekran goruntulerinde dogru okuma orani %69'dan %100'e cikti (183 goruntude 126 -> 194
+  goruntude 194). Eski kalip 'Lv' harflerini ariyordu; 'L' cerceve susune degdigi icin sik bozuk okunuyordu.
+
+4.18 YENILIK (PARTI UYELERI KENDILIGINDEN TANINIR; COIN TAHMINI O ANDA PARTIDE OLANLARA YAZILIR)
+- Parti panelinde ayni yazimla uc kez okunan ad artik parti uyesidir: Ayarlar'a tek tek ad yazmak gerekmez
+  ('Parti uyeleri' alani 'Bilinen adlar (istege bagli)' oldu: yalnizca hep yanlis okunan bir adin dogrusunu
+  sabitlemek icin). Uyenin hic dropu olmasa da listede gorunur ve tahmini coin alir.
+- Tahmini coin, coin toplandigi ANDA paneldeki uyelere yazilir: ayrilan uye sonrasini, sonradan katilan oncesini
+  almaz. Panel seni de gosterir; hangi satirin sen oldugu bilinmiyorsa coin'in iki kez sayilmasin diye tutar 'adi
+  bilinmeyenler' payinda bekler ve sonra o an partide olanlara bolusturulur.
+- Panel uzun adlarin sonunu keser ('PressNaughtyHun'): drop satirindaki tam ad ('PressNaughtyHunter') ayni kisi
+  sayilir, gorunen ad tam ada doner. Adi bastan ayni iki uye ('PressDreas' / 'PressDreasen') yine ayri kalir.
+- Panelde bozuk okunan ad kendini duzeltir: cogunluk dogru yazima gecince ad degisir; uyenin ilk dropunda mesaj
+  kutusundaki yazim gecerli olur. Ayni sirada uye degisirse (biri cikip yerine baskasi girdi) son okumalar gecerlidir.
+- Panelin ad kesiti artik arayuz olcegine gore alinir (olcek 1,1'de tek okumanin dogrulugu %61-67 -> %81-83).
+- 'Normal parti sayisi' elle girilmisse solo oynarken de 'partide' sayiliyorduk (kendi aldigin esyalar sayilmiyor,
+  olmayan uyelere coin yaziliyordu): o sayi artik yalnizca 'parti azaldi' uyarisinin olcusudur.
+- 'Can uyarisi sadece su uyeler' listesi baska partiden kalmissa (listedeki kimse partide degil) bir kez haber
+  verilir; onceden can uyarisi sessizce kapali kaliyordu.
+- Genie kaydi kisiye baglandi: karakterin adi sonradan belirlense de Genie durumu kaybolmaz.
+- Solo oynarken beceri cubugu '5 kisilik parti paneli' sanilip parti bolgesi oraya tasinabiliyordu; bulunan panel
+  artik oranlariyla (bar uzunlugu, uye araligi) dogrulanir.
+
+4.18 YENILIK (YENI MONITOR / COZUNURLUK: BOLGELER KENDILIGINDEN YENIDEN BULUNUR)
+- Bolgelerin kaydedildigi oyun goruntusunun boyutu artik saklanir. Boyut degisirse (yeni monitor, oyun cozunurlugu,
+  pencere boyutu) takip baslarken ve takip surerken bolgeler yeni goruntude yeniden bulunur; o an kapali olan
+  envanter / parti paneli eski yerinden, tutundugu koseye gore tasinir ve acilinca yeri kesinlesir. Onceden
+  bolgeler eski boyutta kaliyor, takip 'basliyor' ama hicbir sey okumuyordu.
+- Guvenlik: oyun arayuzu taninamiyorsa (yukleme ekrani, baska pencere) ya da goruntu oyun penceresinden
+  alinamiyorsa bolgelere dokunulmaz.
+- Olcegi farkli ikinci monitor (or. dizustu ekrani %150, oyun %100'luk harici monitorde): pencere olculeri artik
+  o monitorun gercek pikselleriyle alinir. Onceden goruntunun solu / ustu kirpilabiliyor, bolgeler kayiyordu.
+- YENI MONITORDE: uygulamayi ac, Kurulum > 'Otomatik bul' sonucuna bir kez bak. Baska boyutlar gercek bir kareden
+  uretilen yerlesimlerle denendi (1024x768 ... 3840x2160, arayuz olcegi 0,9 ... 1,8); oyunun o cozunurlukte
+  pencereleri gercekten nereye koydugu ancak o ekranda gorulur.
+
+4.18 DUZELTME ('OTOMATIK BUL' VE KENDI CAN BARIN)
+- Kendi can/mana barin, mana dusukken (bar 20 pikselden kisa) ve arka plan mavimsi / mor gokyuzuyken
+  bulunamiyordu; o zaman 'Otomatik bul' arayuz olcegini 1,0 sayip mesaj kutusunu birkac piksel kaymis buluyordu
+  (son satir kirpilir, drop kacar). Barlar artik yuva yapisindan taninir: gercek goruntulerde bulunma 180/193 ->
+  192/193. Olcek, bar bulunamazsa envanter slotlarindan, o da yoksa alttaki sekme yazilarindan olculur.
+- Can bari MOR cizildiginde (etki altinda) can %95 yerine %34 okunuyordu; duzeltildi (ortalama hata 0,7 puan).
+- Can da mana da 0 iken (olu karakter) barlar son goruldugu yerde taninir: olum, can barindan da anlasilir.
+- Uzun karakter adlari (15+ harf) ad kutusuna sigmiyordu; kutu genisletildi (eski kayitli kutu da okurken genisler).
+
+4.18 - KOD VE TESTLER (GELISTIRME)
+- ko_takip.py ikiye bolundu: runtime.py (iki arayuzun ortak calisma zamani: yollar, hata kaydi, isci) ve klasik
+  arayuz. Yeni arayuz artik klasik arayuzu ve tkinter'i yuklemez.
+- Kisiler oturum icinde gorunen adla degil kisi anahtariyla tutulur (ad sonradan degisince eski satirlar baska
+  kisi gibi kalmaz). Oturum kaydinin bicimi 2 oldu; 4.17 kayitlari okunur ve cevrilir.
+- Ozet hesabi zaman akisini tek geciste dolasir (uzun oturumda okuma is parcacigi kilidi daha az bekler).
+- Testler depoda: testler/ klasoru (python testler/calistir.py; --hizli ile uzun taramalar haric). yayinla.py
+  derlemeden ve yayindan once hizli testleri calistirir; biri gecmezse durur.
 
 4.17 DUZELTME (ADI BENZEYEN BASKA ESYA, LISTEDEKI ESYANIN ADINA SAYILIYORDU)
 - BELIRTI: listede 'Blessed Enchant Scroll(HP)' varken dusen 'Blessed Enchant Scroll(INT)' (STR, DEX, MAGIC ...)

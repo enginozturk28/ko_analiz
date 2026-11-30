@@ -16,8 +16,10 @@ esyalar.json, Raporlar\\ ve hata kayıtları. Bunlar kişisel veridir; güncelle
 KO_Takip.exe depoya yalnızca version.json'daki özetle birebir tutuyorsa girer; böylece depodaki exe ile
 sürüm bilgisi hiçbir zaman birbirinden farklı olamaz.
 
+Derlemeden ve yayından önce hızlı testler çalışır (testler/calistir.py --hizli, ~1 dk); biri geçmezse durulur.
+
 Seçenekler:  --sadece-derle  --sadece-kod  --derleme-yok  --surum 4.3  --not "metin"  --evet  --depo ADRES  --push-yok
-             --fiyat-yok (fiyat listesini bu yayında güncelleme)"""
+             --fiyat-yok (fiyat listesini bu yayında güncelleme)  --test-yok (testleri atla)"""
 import os, re, sys, json, glob, shutil, hashlib, subprocess, datetime
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -138,6 +140,20 @@ def newest_source():
 
 
 # ------------------------------------------------------------------ adımlar
+def step_tests():
+    """Derlemeden / yayından önce hızlı testler (testler/calistir.py --hizli). Biri bile geçmezse durulur: bozuk bir
+    sürüm arkadaşlara gitmesin. Testler çalışan uygulamaya ve kişisel dosyalara dokunmaz."""
+    runner = os.path.join(HERE, "testler", "calistir.py")
+    if "--test-yok" in ARGS or not os.path.exists(runner):
+        say("Testler atlandı.")
+        return
+    say("Testler çalışıyor (yaklaşık 1 dakika)…")
+    env = dict(os.environ, PYTHONDONTWRITEBYTECODE="1", PYTHONIOENCODING="utf-8")
+    if subprocess.run([sys.executable, runner, "--hizli"], cwd=HERE, env=env).returncode != 0:
+        die("testler geçmedi; işlem durduruldu. Hatayı düzelt (ya da bilerek atlamak için --test-yok ekle).")
+    say("")
+
+
 def step_version():
     cur, pub = read_version(), published().get("version")
     want = opt("--surum")
@@ -339,6 +355,7 @@ def main():
     say("KO Takip — yayınla")
     say("==================")
     if "--sadece-derle" in ARGS:
+        step_tests()
         build_exe()
         return
     code_only = "--sadece-kod" in ARGS
@@ -355,6 +372,7 @@ def main():
         say("")
         say("Kod gönderildi. (Arkadaşlarda güncelleme çıkması için kip 1 ile yeni sürüm yayınla.)")
         return
+    step_tests()
     version, changed = step_version()
     step_build(changed)
     info = step_manifest(version)

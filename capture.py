@@ -94,6 +94,41 @@ if IS_WIN:
     PW_CLIENTONLY, PW_RENDERFULLCONTENT = 0x1, 0x2
     _pid_names = {}
 
+    # ---- DPI: yakalama, pencerenin durduğu monitörün GERÇEK pikselleriyle çalışmalı
+    _DPI_PER_MONITOR_V2 = ctypes.c_void_p(-4)        # DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2 (Windows 10 1703+)
+    try:
+        _sig(user32.SetThreadDpiAwarenessContext, [ctypes.c_void_p], ctypes.c_void_p)
+        _THREAD_DPI = True
+    except AttributeError:                           # eski Windows: yok (davranış 4.17'deki gibi kalır)
+        _THREAD_DPI = False
+
+    class physical(object):
+        """'with physical():' bloğundaki pencere ölçüleri (GetClientRect, ClientToScreen, çerçeve) ve ekran kopyası
+        gerçek (fiziksel) piksellerle çalışır.
+
+        Uygulama 'sistem DPI' farkındalığıyla çalışır: Windows, ölçeği birincil ekrandan FARKLI olan bir monitördeki
+        pencerenin ölçülerini bu sürece ölçekleyerek bildirir (ör. dizüstü ekranı %150, oyun %100'lük harici monitörde:
+        1920x1080'lik oyun 2880x1620 görünür). Oyun görüntüsü (WGC / PrintWindow) ise hep gerçek piksellerdir; ikisi
+        tutmayınca istemci alanı yanlış kesiliyor (görüntünün solu / üstü kırpılıyor), bölgeler kayıyor ve 'Otomatik
+        bul' yanlış sonuç veriyordu. Blok boyunca bu iş parçacığı 'monitör başına DPI' farkındalığına alınır; çıkışta
+        eski hâline döner (mini pencere ve tkinter kendi koordinat düzeninde kalır)."""
+
+        def __enter__(self):
+            self._old = None
+            if _THREAD_DPI:
+                try:
+                    self._old = user32.SetThreadDpiAwarenessContext(_DPI_PER_MONITOR_V2)
+                except Exception:
+                    self._old = None
+            return self
+
+        def __exit__(self, *a):
+            if self._old:
+                try:
+                    user32.SetThreadDpiAwarenessContext(ctypes.c_void_p(self._old))
+                except Exception:
+                    pass
+
     def _proc_name(pid):
         if pid in _pid_names:
             return _pid_names[pid]
@@ -219,6 +254,13 @@ if IS_WIN:
                 gdi32.DeleteDC(mdc)
             user32.ReleaseDC(None, sdc)
 else:
+    class physical(object):
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            pass
+
     def list_windows():
         return []
 
@@ -549,6 +591,10 @@ class Capturer(object):
         """(kare, uyarı). Kare None ise uyarı nedenini söyler; o turda hiçbir şey işlenmemeli."""
         if os.environ.get("KT_REPLAY"):
             return self._replay(os.environ["KT_REPLAY"])
+        with physical():                 # pencere ölçüleri gerçek piksel olsun (ölçeği farklı ikinci monitör; bkz. physical)
+            return self._grab(wait)
+
+    def _grab(self, wait):
         hw = self.locate()
         if hw is None:
             if self.mode == "window" or self.window_lost():

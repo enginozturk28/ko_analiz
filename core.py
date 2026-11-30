@@ -6,7 +6,7 @@ import os, re, sys, json, time, difflib, datetime, html, collections, threading
 import numpy as np
 import cv2
 
-VERSION = "4.17"
+VERSION = "4.18"
 FROZEN = getattr(sys, "frozen", False)
 # Ayarlar, raporlar, geçmiş: exe'nin / betiğin yanında. Gömülü dosyalar (Tesseract): exe'nin içinde.
 APP_DIR = os.path.dirname(os.path.abspath(sys.executable if FROZEN else __file__))
@@ -109,6 +109,9 @@ DEFAULT_CONFIG = {
     "capture": "auto",      # auto: önce oyun penceresinden, olmazsa ekrandan | window | screen
     "game_process": "KnightOnline.exe", "game_title": "",
     "regions_space": "client",   # bölgeler oyun penceresinin içine göre (eski sürüm: "screen")
+    # bölgelerin bulunduğu / kaydedildiği oyun görüntüsünün boyutu [genişlik, yükseklik]; boş = bilinmiyor (4.17 ve öncesi).
+    # Görüntünün boyutu bundan farklıysa (yeni monitör / çözünürlük) bölgeler yeniden bulunur (autodetect.refit).
+    "regions_size": [],
     "ui_scale": 1.0,             # bölgelerin bulunduğu / kaydedildiği arayüz ölçeği (oyun ayarı; takipte değişirse yeniden bulunur)
     # uyarılar (aç/kapa)
     "alarm_dead": True, "alarm_dc": True, "alarm_party": True, "alarm_game": True,
@@ -324,6 +327,9 @@ def normalize_config(cfg):
         cfg["capture"] = "auto"
     if cfg.get("regions_space") not in ("client", "screen"):
         cfg["regions_space"] = "screen"
+    rs = cfg.get("regions_size")
+    if not (isinstance(rs, list) and len(rs) == 2 and all(isinstance(v, int) and not isinstance(v, bool) and v >= 200 for v in rs)):
+        cfg["regions_size"] = []
     if "enucuzgb" in str(cfg.get("market_url") or "").lower() or not str(cfg.get("market_url") or "").strip():
         cfg["market_url"] = DEFAULT_CONFIG["market_url"]        # 4.16: piyasa fiyatları Pazar Fiyat API'sinden
     for k, (lo, hi) in _LIMITS.items():
@@ -380,6 +386,21 @@ def clamp_box(box, W, H, min_w=20, min_h=8):
     if x1 - x0 < min_w or y1 - y0 < min_h:
         return None
     return x0, y0, x1, y1
+
+
+def widen_hud(box, scale=1.0):
+    """4.17'ye kadar otomatik bulunan 'karakter adı' kutusu dardı (141 x ölçek piksel): 15+ harfli adların sonu kutunun
+    dışında kalıyordu. Böyle bir kutu sağa doğru, can barının sağ ucuna kadar genişletilir (ad satırının orası boştur).
+    Geniş (yeni bulunan ya da elle çizilmiş) kutuya dokunulmaz."""
+    if not _valid_box(box):
+        return box
+    try:
+        k = float(scale or 1.0)
+    except (TypeError, ValueError):
+        k = 1.0
+    k = k if 0.5 <= k <= 2.5 else 1.0
+    x0, y0, x1, y1 = box
+    return [x0, y0, max(x1, x0 + int(round(205 * k))), y1] if x1 - x0 < 170 * k else list(box)
 
 
 def boxes_overlap(a, b):
@@ -634,32 +655,6 @@ def row_is_blue(bgr_row, mask_row):
     return b > r + 20 and b > g + 20
 
 
-def align_new_rows(prev, cur, tol=22.0, min_ratio=0.85, pb=None, cb=None):
-    """Log yukarı kayar. Önceki ve şimdiki satır imzalarından YENİ satırların
-    başlangıç indeksini bulur. Renk (mavi/değil) de eşleşmeli; en iyi eşleşme seçilir.
-    Hizalanamazsa None döner."""
-    n, m = len(prev), len(cur)
-    if n == 0:
-        return None
-    best, bests = None, 0.0
-    for sft in range(0, n + 1):
-        ov = n - sft
-        if ov <= 0 or m < ov:
-            continue
-        if ov < min(4, n):
-            break
-        ok = 0
-        for i in range(ov):
-            if pb is not None and pb[sft + i] != cb[i]:
-                continue
-            if sig_dist(prev[sft + i], cur[i]) <= tol:
-                ok += 1
-        r = ok / float(ov)
-        if r >= min_ratio and r > bests + 1e-9:
-            best, bests = n - sft, r
-    return best
-
-
 # ---------------------------------------------------------- metin işleme
 def _ds(x):
     return re.sub(r"[^a-z0-9]", "", (x or "").lower())
@@ -708,6 +703,12 @@ def fmt_coin(n):
 
 def fmt_int(n):
     return format(int(n), ",").replace(",", ".")
+
+
+def fmt_dur(sec):
+    """Kısa süre (olay metinleri için): '45 sn' · '12 dk' (90 saniyeden itibaren dakika)."""
+    sec = max(0.0, float(sec or 0))
+    return "%d dk" % round(sec / 60.0) if sec >= 90 else "%d sn" % sec
 
 
 def fmt_short(n):
@@ -766,7 +767,7 @@ def _lev(a, b):
     return prev[-1]
 
 
-def other_person(book, nm, key):
+def other_person(book, nm, key, cut=False):
     """'nm', 'key' kişisinin adıyla aynı BAŞLAYIP farklı BİTEN (ya da 2+ harf uzun / kısa olan) düzgün bir ad mı?
     Öyleyse BAŞKA bir kişidir: 'PressDreasen' / 'PressDreas', 'PressBoss' / 'PressNova', 'Dreasen' / 'Dreas'. (4.17)
     Ölçü: ilk 4+ harf aynı ve kalan kısımlar en az 2 harf farklı. OCR bir adı böyle değiştirmez: harf bozar (kalan
@@ -774,18 +775,24 @@ def other_person(book, nm, key):
     ('essDreas'; bkz. NameBook._clipped). Drop satırında adın sonu kesilmez (ardından ' got ' gelir).
     4.16'ya kadar böyle bir ad yeterince 'benzediği' için ilk görülen kişiye bağlanıyordu: 29.11 oturumunda
     PressDreasen'in dropları (iki Mirage Dagger dahil) PressDreas'a yazıldı.
-    book: Clusters (parti üyeleri ya da aday adlar)."""
+    book: Clusters (parti üyeleri ya da aday adlar).
+    cut: kişinin bilinen adı parti panelinden okunmuştur ve SONU KESİK olabilir (panel uzun adları sığdığı kadar
+    gösterir: 'PressNaughtyHun'); okunan ad onunla başlayıp uzuyorsa ('PressNaughtyHunter') aynı kişidir. (4.18)
+    Karşılaştırma kişinin GÖRÜNEN adıyla (ve varsa sabitlenmiş adıyla) yapılır; 4.17'de 'en sık 4. yazım' da
+    ölçüydü: araya öğrenilmiş bozuk bir yazım girince ikiz adlar yeniden birbirine karışabiliyordu."""
     d = _nk(nm)
     sp = [v for v, _ in book.spell.get(key, collections.Counter()).most_common(4)]
     if key in book.fixed:
         sp.append(book.fixed[key])
     if not sp or d in [_nk(v) for v in sp]:
         return False
-    for v in {book.display(key), sp[-1]}:                 # kişinin görünen adı (ve sabitlenmiş adı)
+    for v in {book.display(key)} | ({book.fixed[key]} if key in book.fixed else set()):
         e = _nk(v)
         n = 0
         while n < min(len(d), len(e)) and d[n] == e[n]:
             n += 1
+        if cut and len(d) > len(e) and n >= len(e) - 1:
+            return False                                  # kesik adın (neredeyse) tamamı okunan adın başı
         if n < 4 or _lev(d[n:], e[n:]) < 2:
             return False
     return True
@@ -796,28 +803,77 @@ class NameBook(object):
     OCR'lı ad bunlara ancak yeterince benziyor ve ikinci en iyi adayla karışmıyorsa bağlanır.
     (Eski sürüm %55 benzerlikle bağlıyordu: SilentArcher/SilentBoss gibi adlar karışabiliyordu.)"""
 
+    PANEL_CUT = 13          # parti paneli bu uzunluktan itibaren adın sonunu kesebilir (gözlenen: 15 harf)
+
     def __init__(self):
         self.party = Clusters(_nk)
         self.other = Clusters(_nk)
         self.manual = []
+        # parti panelinden öğrenilen, henüz hiçbir drop satırında görülmemiş üyeler (4.18): yazımları kesin değildir
+        # (panel yazısı oyun dünyasının üstünde durur; uzun adların sonu kesilir). Drop satırında görülünce o yazım geçer.
+        self.soft = set()
 
     def set_manual(self, names):
-        """Ayarlardaki 'Parti üyeleri': kesin adlar. Okunan her isim önce bunlara bağlanır."""
+        """Ayarlardaki 'Bilinen adlar': kesin yazımlar. Okunan her isim önce bunlara bağlanır."""
         names = [n for n in (_clean_name(x) for x in names) if len(n) >= 3]
         for nm in names:
             key = self._near(nm, 0.85) or nm
             self.party.add(nm, key)
             self.party.fixed[key] = nm
+            self.soft.discard(key)
         self.manual = names
+
+    def _other(self, nm, key):
+        """nm, 'key' üyesine çok benzeyen ama BAŞKA bir kişinin adı mı? (bkz. other_person)"""
+        cut = key in self.soft and len(_nk(self.party.display(key))) >= self.PANEL_CUT
+        return other_person(self.party, nm, key, cut)
 
     def _near(self, nm, thr):
         """nm'ye en çok benzeyen (>= thr) parti üyesinin anahtarı; adı 2+ harf uzun/kısa olan başka kişiler sayılmaz."""
         for r, k in self.party.scores(nm):
             if r < thr:
                 break
-            if not other_person(self.party, nm, k):
+            if not self._other(nm, k):
                 return k
         return None
+
+    def add_panel(self, raw):
+        """Parti panelinde aynı yazımla tekrar tekrar okunan, bilinmeyen bir ad: yeni parti üyesi (anahtar döner).
+        4.17'ye kadar panel okuması deftere kişi eklemiyordu: üyeler ancak Ayarlar'daki listeye yazılmışsa ya da ilk
+        dropları düştüğünde tanınıyor, o zamana kadar coin tahmini 'adı bilinmeyenler' payında bekliyordu."""
+        nm = _clean_name(raw)
+        if len(nm) < 3:
+            return None
+        key = self._near(nm, 0.85)
+        if key is None:
+            key = self.party.add(nm)
+            self.soft.add(key)
+        return ("p", key)
+
+    def respell(self, key, nm):
+        """Panelden öğrenilmiş (soft) üyenin yazımını değiştirir (panelde çoğunluk başka yazımda / drop satırında görüldü)."""
+        nm = _clean_name(nm)
+        if key[0] == "p" and key[1] in self.soft and len(nm) >= 3 and key[1] not in self.party.fixed:
+            self.party.spell[key[1]] = collections.Counter({nm: 1})
+
+    def confirm(self, key, nm):
+        """Drop satırındaki 'nm' adı 'key' üyesine bağlandı. Üye panelden öğrenilmişse (soft) yazımı artık drop
+        satırındaki addır (mesaj kutusu, panelden çok daha temiz okunur; ad orada kesilmez) ve kişi kesinleşir.
+        Zaten kesin bir üyede yalnızca harf harf aynı (büyük/küçük harfi farklı olabilen) yazım sayılır: görünen ad en
+        sık okunan yazım olur (sol üstten 'Silentarcher' diye okunan ad, drop satırlarındaki 'SilentArcher'a döner).
+        Bir harfi farklı okunuşlar SAYILMAZ: iki kez bozuk okunan ad, bir kez doğru okunmuş adın yerine geçmesin."""
+        if key is None or key[0] != "p" or key[1] not in self.party.spell:
+            return
+        nm = _clean_name(nm)
+        d, e = _nk(nm), _nk(self.party.display(key[1]))
+        r = _ratio(d, e)
+        if key[1] in self.soft:
+            # (zayıf benzerlikle bağlanmış ad yazım sayılmaz: bağlama yanlışsa kişi başka birinin adını almasın)
+            if r >= 0.8 or (len(e) >= self.PANEL_CUT and len(d) > len(e) and d.startswith(e[:-1])):
+                self.respell(key, nm)
+                self.soft.discard(key[1])
+        elif d == e:
+            self.party.add(nm, key[1])
 
     def merge(self, src, dst):
         """src kişisini dst kişisine katar (ör. '54mGG' aslında 'SamGG'). Anahtarlar ('p'|'o', k)."""
@@ -828,6 +884,8 @@ class NameBook(object):
         for sp, c in sb.spell.pop(src[1]).items():
             db.spell.setdefault(dst[1], collections.Counter())[sp] += c
         sb.fixed.pop(src[1], None)
+        if src[0] == "p":
+            self.soft.discard(src[1])
 
     def find(self, display):
         for ns, b in (("p", self.party), ("o", self.other)):
@@ -886,7 +944,17 @@ class NameBook(object):
         nm = _clean_name(raw)
         if len(nm) < 3 or not self.party.spell:
             return None, 0.0
-        sc = self.party.scores(nm)
+        d, sc = _nk(nm), []
+        for r, k in self.party.scores(nm):
+            e = _nk(self.party.display(k))
+            if len(d) >= self.PANEL_CUT and len(e) > len(d) and e.startswith(d[:-1]):
+                r = max(r, 0.95)                # panel uzun adın sonunu kesmiş: 'PressNaughtyHun' = PressNaughtyHunter
+            elif self._other(nm, k):
+                continue                        # adı baştan aynı, 2+ harf farklı ('PressDreas' / 'PressDreasen'): başka kişi
+            sc.append((r, k))
+        if not sc:
+            return None, 0.0
+        sc.sort(key=lambda x: -x[0])
         b1 = sc[0][0]
         b2 = sc[1][0] if len(sc) > 1 else 0.0
         if b1 >= 0.8 or (b1 >= 0.6 and b1 - b2 >= 0.12):
@@ -905,7 +973,7 @@ class NameBook(object):
             return None
         every = self.party.scores(nm)
         # 4.17: adı baştan aynı, 2+ harf uzun/kısa olan üye ('PressDreas' <-> 'PressDreasen') aday DEĞİLDİR: başka kişi
-        sc = [(r, k) for r, k in every if not other_person(self.party, nm, k)]
+        sc = [(r, k) for r, k in every if not self._other(nm, k)]
         if every:
             b1 = sc[0][0] if sc else 0.0
             b2 = sc[1][0] if len(sc) > 1 else 0.0
@@ -1201,12 +1269,50 @@ def read_gold(frame):
     return v if n >= 2 else None
 
 
-HUD_RE = re.compile(r"[Ll][vV]\s*\d+\s*([A-Za-z0-9_]{3,})")
+# Sol üstteki ad satırı: 'Lv70 SilentArcher'. Ad, SEVİYE SAYISINDAN SONRA gelen kelimedir.
+# 4.17'ye kadar kalıp 'Lv' harflerini de arıyordu; 'L' harfi çerçevenin sol süsüne değdiği için sık bozuk okunur
+# ('.v70 SilentArcher', '\v70 …', '1v70 …', '~" 70 …'): ad doğru okunduğu hâlde satır tanınmıyordu (gerçek ekran
+# görüntülerinin üçte birinde). Sayı aranır: 'o' sayının içinde rakam sayılır ('7o'), sayı ile ad bitişik olabilir.
+HUD_RE = re.compile(r"(?=(\d[\doO]{0,2}?)\s*([A-Za-z][A-Za-z0-9]{2,20}))")
+
+
+def hud_name(text):
+    """Ad satırının OCR metninden karakter adı ('* _Lv70 SilentArcher |' -> 'SilentArcher'); bulunamazsa None.
+    Birden çok aday varsa (satır başındaki süsten okunan rakam: '2 lv70 SilentArcher') en uzun ad alınır."""
+    best = None
+    for m in HUD_RE.finditer(text or ""):
+        nm = m.group(2)
+        if sum(c.isalpha() for c in nm) >= 3 and (best is None or len(nm) >= len(best)):
+            best = nm
+    return best
+
+
+def read_hud_all(frame):
+    """Ad satırını iki ayrı hazırlıkla okur: [ad ya da None, ad ya da None] (çağıran oylar: Tracker.read_main_name).
+    Tek kelime kipi (psm 8) kullanılır: satır kipinde (psm 7) Tesseract, çerçeve süsü yüzünden gerçek görüntülerin
+    beşte birinde hiçbir şey döndürmüyordu (183 karede doğru okuma: eski yöntem 126, bu yöntem 182)."""
+    if frame is None or frame.size == 0:
+        return [None, None]
+    frame = _hud_trim(frame)
+    inv = 255 - cv2.resize(frame.max(axis=2), None, fx=4, fy=4, interpolation=cv2.INTER_CUBIC)
+    return [hud_name(ocr_text(im, psm=8)) for im in (prep_for_ocr(frame, 4), inv)]
+
+
+def _hud_trim(frame):
+    """Ad satırı kesitini yazının bittiği yerde keser. Kutu, uzun adlar sığsın diye geniştir; kısa bir adın sağında kalan
+    geniş boşluk tek kelime kipinde adın sonuna uydurma harfler ekletebiliyor ('PressNova' -> 'PressNovaits')."""
+    mx = frame.max(axis=2)
+    hi = int(mx.max())
+    cols = np.flatnonzero((mx >= max(90, 0.6 * hi)).sum(axis=0) >= 2) if hi >= 90 else ()
+    if not len(cols):
+        return frame
+    x1 = int(cols[-1]) + 1 + max(6, frame.shape[0] // 3)
+    return frame[:, :x1] if 24 <= x1 < frame.shape[1] else frame
 
 
 def read_hud(frame):
-    m = HUD_RE.search(ocr_text(prep_for_ocr(frame, 4), psm=7))
-    return m.group(1) if m else None
+    """Sol üstteki karakter adı (tek seferlik okuma: kurulum / 'Test et'); okunamazsa None."""
+    return next((n for n in read_hud_all(frame) if n), None)
 
 
 # --------------------------------------------------------------- rapor
@@ -1301,7 +1407,7 @@ def _notes(s):
     if bad:
         notes.append("Mesaj kutusu toplam yaklaşık %s İZLENEMEDİ (kutu küçük ya da üstü örtülü); bu sürede gelen drop ve "
                      "coin satırları kaçmış olabilir. Saatleri 'Olaylar'da; kutunun o anki görüntüleri "
-                     "Raporlar/teshis_hizalama klasöründe." % ("%d dk" % round(bad / 60.0) if bad >= 90 else "%d sn" % bad))
+                     "Raporlar/teshis_hizalama klasöründe." % fmt_dur(bad))
     elif s["gaps"]:
         notes.append("%d karede mesaj kutusu hizalanamadı; birkaç drop kaçmış olabilir." % s["gaps"])
     if s["unknown"]:

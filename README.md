@@ -7,6 +7,7 @@ oyuna dokunmaz, oyun belleğini okumaz.
 - Kesilen mob sayacı (saatte kaç mob, mob başına coin); kazancın TL karşılığı (GB fiyatı elle girilir)
 - Değerli eşyaların piyasa fiyatı Pazar Fiyat API'sinden (kendi API anahtarınla; *Ayarlar → Fiyatlar*)
 - Ben / Parti görünümü (parti kazancında diğer üyeler için coin tahmini)
+- Karakterin ve parti üyeleri kendiliğinden tanınır (sol üstteki ad satırı ve parti paneli); ad yazmak gerekmez
 - Ölüm, bağlantı kopması, oyun donması, parti, envanter, Genie ve can uyarıları (ses, şerit, Telegram)
 - Bölgelerin otomatik bulunması; oyunun üstünde saydam mini pencere (kritik sayılar) ve üstte duran küçük pencere
 - Oturum hedefi, kazanç eğilimi çizgisi, değerli dropların zaman çizgisi
@@ -37,11 +38,18 @@ yeniden açılır. *Ayarlar → Güncelleme* altından otomatik kurulum açılab
   (`--klasik`: eski tkinter arayüzü).
 - Yapı: `engine.py` (arayüzden bağımsız motor) → `webserver.py` (yalnızca 127.0.0.1, anahtarlı yerel sunucu) →
   `webui/` (arayüz) → `shell.py` (Edge uygulama kipi penceresi) · `overlay.py` (oyun üstü saydam mini pencere).
-  Okuma: `capture.py`, `detectors.py`, `autodetect.py`, `tracker.py`. Bildirim: `ko_telegram.py` (bot, menü,
-  CallMeBot) · `ko_arama.py` (ikinci Telegram hesabıyla çaldırma; Telethon).
+  Okuma: `capture.py`, `detectors.py`, `autodetect.py`, `tracker.py`; `runtime.py` iki arayüzün ortak çalışma
+  zamanıdır (dosya yolları, hata kaydı, oyunu okuyan işçi). `ko_takip.py` yalnızca eski tkinter arayüzüdür.
+  Bildirim: `ko_telegram.py` (bot, menü, CallMeBot) · `ko_arama.py` (ikinci Telegram hesabıyla çaldırma; Telethon).
+- Testler: `python testler/calistir.py` (hepsi) · `--hizli` (gerçek görüntü taramaları hariç, ~1 dk) ·
+  `python testler/calistir.py karakter` (adı uyanlar). Testler çalışan uygulamaya ve kişisel dosyalara dokunmaz.
+  Oyundan alınmış gerçek görüntüler depoda yoktur; onları isteyen bölümler `Raporlar/Goruntuler` ve
+  `testler/veri/` klasörlerine bakar, yoksa atlanır. `python testler/duzenek.py` arayüzü oyun olmadan, örnek
+  verilerle açar (adres çıktıya yazılır).
 - `yayinla.py` — derleme ve yayın tek dosyada: `python yayinla.py --surum 4.9 --not "..." --evet` sürüm numarası →
   `KO_Takip.exe` (PyInstaller + gömülü Tesseract) → `version.json` → `git commit` + `git push`. Yalnızca exe için
   `--sadece-derle`. Yazarın eşya listesinden `esyalar.varsayilan.json` (dağıtılan fiyat listesi) üretilir.
+  Derlemeden ve yayından önce hızlı testler çalışır; biri geçmezse durur (`--test-yok` ile atlanır).
 
 Kişisel dosyalar (`ko_takip.json`, `gecmis.json`, `esyalar.json`, `durum.json`, `Raporlar\`, ikinci hesabın oturumu
 `ko_arama.session`) `.gitignore` ile

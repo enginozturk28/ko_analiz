@@ -7,7 +7,7 @@ import os, re, json, html, time, secrets, threading, traceback, urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import core
-import ko_takip as kt
+import runtime as kt
 
 WEB_DIR = os.path.join(core.RES_DIR, "webui")
 if not os.path.isdir(WEB_DIR):

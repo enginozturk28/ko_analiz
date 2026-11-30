@@ -48,7 +48,7 @@ def _crash_guard():
 
     def hook(args):
         try:
-            import ko_takip as kt
+            import runtime as kt
             kt.log_error("iş parçacığı (%s)" % getattr(args.thread, "name", "?"),
                          "".join(traceback.format_exception(args.exc_type, args.exc_value, args.exc_traceback)))
         except Exception:
@@ -135,7 +135,7 @@ def _other_instance(lock_path, build, version):
 
 def run_new(args):
     import core, updater, engine, webserver, shell
-    import ko_takip as kt
+    import runtime as kt
     lock_path = os.path.join(kt.APP_DIR, "ko_takip.kilit")
     build = _build_stamp()
     other = _other_instance(lock_path, build, core.VERSION)
@@ -227,7 +227,7 @@ def main():
     if not klasik:
         try:
             import core
-            import ko_takip as kt
+            import runtime as kt
             klasik = core.load_config(kt.CFG_PATH).get("ui") == "klasik"
         except Exception:
             pass
@@ -237,7 +237,7 @@ def main():
             return
         except Exception:
             try:
-                import ko_takip as kt
+                import runtime as kt
                 kt.log_error("yeni arayüz başlatılamadı, klasik arayüze geçiliyor", traceback.format_exc())
             except Exception:
                 pass

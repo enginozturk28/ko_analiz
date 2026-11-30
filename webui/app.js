@@ -168,7 +168,9 @@ function topItems(n) {
   }
   return Object.entries(m).sort((a, b) => b[1].v - a[1].v).slice(0, n || 6);
 }
-const feedRows = () => FEED.filter(f => !mine() || f.who === (S.s && S.s.main));
+// 'sen' sayılan adlar: şimdiki karakterin + bu oturumda ekrandan doğrulanmış önceki karakterlerin
+const isMe = who => { const x = S && S.s; return !!x && (x.mine ? x.mine.includes(who) : who === x.main); };
+const feedRows = () => FEED.filter(f => !mine() || isMe(f.who));
 const scopeSeg = () => '<div class="seg gold" role="group" aria-label="Kimin kazancı"><button data-act="scope" data-v="me" class="' + (mine() ? 'on' : '') + '">Ben</button><button data-act="scope" data-v="party" class="' + (mine() ? '' : 'on') + '">Parti</button></div>';
 // TL karşılığı (GB alış fiyatıyla); fiyat yoksa null
 const tlOf = v => { const g = S && S.gb; return g && g.on && g.buy && g.coin ? v / g.coin * g.buy : null; };
@@ -240,9 +242,8 @@ const DROPS = new Map();                             // 'Son droplar' satır ana
 
 // Akış satırları: en yeni üstte. Art arda gelen aynı satırlar (aynı kişinin coin'leri, aynı eşya) tek satırda toplanır.
 function feedGroups(filter) {
-  const main = S.s && S.s.main;
   let src = filter === 'valuable' ? VFEED : FEED;
-  if (mine()) src = src.filter(f => f.who === main);
+  if (mine()) src = src.filter(f => isMe(f.who));
   if (filter === 'items') src = src.filter(f => f.kind !== 'coin');
   const out = [];
   for (const f of src) {
@@ -436,7 +437,9 @@ PAGES.canli = {
     put($('#lv-trend'), h);
     // ---- durum şeridi
     const dead = st.dead, con = st.game ? ['Oyun kapalı', 'bad'] : st.frozen ? ['Oyun dondu', 'bad'] : st.dc ? ['Bağlantı koptu', 'bad'] : ['Bağlı', 'good'];
-    h = '<span class="si" title="' + esc(x.main) + '"><span class="' + (dead || st.selfhp ? 'bad' : 'mut') + '" style="display:inline-flex">' + ic('heart') + '</span>' + (dead ? '<b class="bad">Karakter öldü</b>' : me.seen ? 'Can <b class="' + (st.selfhp ? 'bad' : '') + '">%' + (me.hp || 0) + '</b><span class="mb"><i style="width:' + (me.hp || 0) + '%;background:var(--red)"></i></span> Mana <b>%' + (me.mp || 0) + '</b><span class="mb"><i style="width:' + (me.mp || 0) + '%;background:var(--cyan)"></i></span>' : '<span class="mut">Can/mana okunmuyor</span>') + '</span>';
+    // karakter adı: kendiliğinden bulunur (sol üstteki ad satırı); kaynağı ipucunda yazar, doğrulanmadıysa '?' görünür
+    const srcT = { ekran: 'ekranın sol üstünden okundu', drop: 'sol üstteki ad okunamadı; drop satırlarından anlaşıldı', ayar: 'sol üstteki ad henüz okunamadı; Ayarlar’daki ad kullanılıyor', '': 'henüz okunamadı' }[x.main_src || ''];
+    h = '<span class="si" title="Karakterin: ' + esc(x.main) + ' · ' + srcT + '"><span class="' + (dead || st.selfhp ? 'bad' : 'mut') + '" style="display:inline-flex">' + ic('heart') + '</span><b>' + esc(x.main) + '</b>' + (x.main_src === 'ekran' || !s.running ? '' : '<span class="mut" style="margin-left:-4px">?</span>') + (dead ? '<b class="bad">Karakter öldü</b>' : me.seen ? 'Can <b class="' + (st.selfhp ? 'bad' : '') + '">%' + (me.hp || 0) + '</b><span class="mb"><i style="width:' + (me.hp || 0) + '%;background:var(--red)"></i></span> Mana <b>%' + (me.mp || 0) + '</b><span class="mb"><i style="width:' + (me.mp || 0) + '%;background:var(--cyan)"></i></span>' : '<span class="mut">Can/mana okunmuyor</span>') + '</span>';
     h += '<span class="si"><span class="mut" style="display:inline-flex">' + ic('users') + '</span>Parti <b>' + (x.solo ? 'solo' : (x.party_now == null ? '…' : x.party_now + (x.ref ? ' / ' + x.ref : ''))) + '</b>' +
       (x.party_hp.length ? '<span class="pm">' + x.party_hp.map(m => '<i class="' + (m.low ? 'low' : '') + '" title="' + esc(m.name) + ' %' + m.pct + '"><b style="height:' + m.pct + '%"></b></i>').join('') + '</span>' : '') +
       x.party_hp.filter(m => m.low).map(m => '<b class="warn">' + esc(m.name) + ' %' + m.pct + '</b>').join(' ') + '</span>';
@@ -460,7 +463,7 @@ PAGES.canli = {
         '<div style="display:flex;justify-content:space-between;font-size:12.5px" class="mut"><span>Mana</span><span class="num" style="color:var(--fg)">%' + (me.mp || 0) + '</span></div><div class="bar mp" style="margin-top:3px"><i style="width:' + (me.mp || 0) + '%"></i></div>';
       else h += '<div class="mut" style="font-size:13px">Can/mana barları okunmuyor (Kurulum → Otomatik bul).</div>';
       h += '</div><div class="card" style="flex:1 1 260px"><div style="display:flex;justify-content:space-between;align-items:baseline;margin-bottom:10px"><span class="ct">Parti</span><span class="mut">' + (x.solo ? 'solo' : (x.party_now == null ? '…' : x.party_now + (x.ref ? ' / ' + x.ref : ''))) + '</span></div>';
-      if (x.party_hp.length) for (const m of x.party_hp) h += barRow(esc(m.name) + (m.name === x.main ? ' <span class="mut">(sen)</span>' : ''), '%' + m.pct, m.pct, m.low ? 'var(--amber)' : 'var(--red)');
+      if (x.party_hp.length) for (const m of x.party_hp) h += barRow(esc(m.name) + (m.me || m.name === x.main ? ' <span class="mut">(sen)</span>' : ''), '%' + m.pct, m.pct, m.low ? 'var(--amber)' : 'var(--red)');
       else h += '<div class="mut" style="font-size:13px">' + (x.solo ? 'Partide değilsin.' : 'Parti paneli okunuyor…') + '</div>';
       h += '</div><div class="card" style="flex:1 1 260px"><div style="display:flex;justify-content:space-between;align-items:baseline;margin-bottom:10px"><span class="ct">Envanter</span><span class="mut">' + (inv.seen && inv.visible ? inv.used + ' / ' + inv.total : '—') + '</span></div>';
       if (!x.inv_on) h += '<div class="mut" style="font-size:13px">Envanter takibi kapalı.</div>';
@@ -793,8 +796,8 @@ const CALL_EVENTS = [['dead', 'Karakter öldü'], ['dc', 'Bağlantı koptu'], ['
 const SET = [
   ['Karakter ve parti', 'Kim olduğun ve partin', [
     ['Karakter ve parti', [
-      ['main_name', 'Karakter adı', 'boş = sol üstten okunur', 'text'],
-      ['party_members', 'Parti üyeleri', 'virgülle ayır; bozuk okunan adlar bunlara bağlanır', 'text'],
+      ['main_name', 'Karakter adı (isteğe bağlı)', 'kendiliğinden bulunur: ekranın sol üstündeki ad okunur; yalnızca okunamazsa bu ad kullanılır', 'text'],
+      ['party_members', 'Bilinen adlar (isteğe bağlı)', 'parti üyeleri panelden kendiliğinden tanınır; bir ad hep yanlış okunuyorsa doğrusunu buraya yaz (virgülle)', 'text'],
       ['party_coin_est', 'Diğer üyelere tahmini coin yaz', 'parti kazancı = herkesin dropu + kişi başı senin kadar coin', 'bool'],
       ['ref_party', 'Normal parti sayısı', '0 = otomatik', 'int'],
       ['party_source', 'Parti kişi sayısı nereden okunsun', 'Parti paneli önerilir; War Board gerekmez', 'sel', [['panel', 'Parti paneli'], ['board', 'Party War Board (eski)']]],
