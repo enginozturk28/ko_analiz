@@ -17,6 +17,7 @@ teshis/
 
 # --- Güncelleme artıkları
 *.eski.exe
+*.zip
 *.yeni.exe
 *.indir
 

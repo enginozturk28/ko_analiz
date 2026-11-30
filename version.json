@@ -1,12 +1,12 @@
 {
-  "version": "4.16",
-  "date": "2026-11-29 01:36",
+  "version": "4.17",
+  "date": "2026-11-30 14:38",
   "exe": "KO_Takip.exe",
-  "size": 126183267,
-  "sha256": "1158f13cb217ec2ea7df87e5d61f638f3c8b2ba38bc5f2a7b4172e278aef9a4e",
-  "notes": "Kilitlenme düzeltmesi (uyarı ya da değerli drop anında ve takip yeniden başlatılırken uygulama donabiliyordu); değerli eşya fiyatları Pazar Fiyat API'sinden gelir (kendi API anahtarınla; EnUcuzGB kaldırıldı, GB fiyatı elle girilir); + seviyesi: droplar varsayılan seviyede sayılır (silah +1, takı +0), farklı düşen drop işaretlenir, eşyaya seviye fiyatları girilir; rapor uygulamanın içinde açılır",
+  "size": 126205228,
+  "sha256": "9a3a068a29c1abc7ebd63ef2aaf9580a0606af3941870e2db8367e13c00bea2b",
+  "notes": "Benzer adlı eşyalar ve parti üyeleri ayrı sayılır (Blessed Enchant Scroll(INT) / (HP), PressDreasen / PressDreas); mesaj kutusu izlenemeyince uyarı; uygulamayı kapatıp açınca oturuma kaldığı yerden devam (donma ya da çökmede oturum kaybolmaz); depo GitHub'a taşındı, güncellemeler artık oradan gelir",
   "prices": {
     "file": "esyalar.varsayilan.json",
-    "sha256": "e6a6a7412199d7aaf4e33b1e206a1534792e8517609c7aa852754bd0f59e7004"
+    "sha256": "76594ef117d20cf66a1cce826835164a01bbddb7d4c5b78779d7aa14370805c2"
   }
 }

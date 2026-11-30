@@ -21,7 +21,7 @@ Seçenekler:  --sadece-derle  --sadece-kod  --derleme-yok  --surum 4.3  --not "m
 import os, re, sys, json, glob, shutil, hashlib, subprocess, datetime
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-REPO_URL = "https://git.uxidee.com/engin/ko_analiz.git"
+REPO_URL = "https://github.com/enginozturk28/ko_analiz.git"
 BRANCH = "main"
 EXE = "KO_Takip.exe"
 VERSION_FILE = "version.json"
@@ -299,7 +299,7 @@ def step_git(info):
     if not git_out("config", "user.name"):
         git("config", "user.name", ask("Git için adın", "Engin"), quiet=True)
     if not git_out("config", "user.email"):
-        git("config", "user.email", ask("Git için e-posta", "engin@users.noreply.git.uxidee.com"), quiet=True)
+        git("config", "user.email", ask("Git için e-posta", "enginozturk28@users.noreply.github.com"), quiet=True)
     # exe Git LFS ile saklanır (.gitattributes): depo geçmişi her sürümde ~130 MB büyümez
     if subprocess.run(["git", "lfs", "version"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0:
         git("lfs", "install", "--local", quiet=True)
@@ -326,12 +326,12 @@ def step_git(info):
         say("Değişen dosya yok; commit atlanıyor.")
     if "--push-yok" in ARGS:
         return
-    say("Gönderiliyor (git push)… İlk seferde Forgejo kullanıcı adı/şifre penceresi açılabilir.")
+    say("Gönderiliyor (git push)… İlk seferde GitHub oturum açma penceresi açılabilir.")
     if git("push", "-u", "origin", BRANCH, check=False).returncode != 0:
         die("push başarısız.\n"
-            " - Depo var mı? git.uxidee.com'da 'ko_analiz' adında BOŞ ve HERKESE AÇIK bir depo oluştur (README ekleme).\n"
-            " - Kullanıcı adı/şifre (ya da erişim anahtarı) doğru mu?\n"
-            " - 'LFS' hatası varsa: sunucuda LFS kapalı olabilir; Claude'a yaz.\n"
+            " - Depo var mı? GitHub'da 'ko_analiz' adında HERKESE AÇIK bir depo olmalı (github.com/enginozturk28/ko_analiz).\n"
+            " - GitHub oturumu açık mı? (gh auth status)\n"
+            " - 'LFS' hatası varsa: GitHub'ın aylık LFS kotası (10 GiB depolama / 10 GiB indirme) dolmuş olabilir; Claude'a yaz.\n"
             "Sorunu giderince yeniden çalıştır (--derleme-yok ile derleme yeniden yapılmaz).")
 
 

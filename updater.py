@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""KO Takip — otomatik güncelleme (Forgejo/Gitea deposu üzerinden, ek kütüphane yok).
+"""KO Takip — otomatik güncelleme (GitHub ya da Forgejo/Gitea deposu üzerinden, ek kütüphane yok).
 
 Nasıl çalışır
   1) Depodaki version.json okunur:  {"version": "4.3", "exe": "KO_Takip.exe", "size": N, "sha256": "...", "notes": "..."}
@@ -11,7 +11,8 @@ Ayarlar, eşya listesi, geçmiş ve raporlar exe'nin yanındaki ayrı dosyalard�
 Yayınlama tarafı: yayinla.py exe'yi oluşturur, version.json'u yazar ve depoya gönderir."""
 import os, re, sys, json, time, hashlib, tempfile, subprocess, urllib.request, urllib.error, urllib.parse
 
-DEFAULT_REPO = "https://git.uxidee.com/engin/ko_analiz"
+DEFAULT_REPO = "https://github.com/enginozturk28/ko_analiz"
+OLD_REPOS = ("https://git.uxidee.com/engin/ko_analiz",)     # 4.16'ya kadarki depo: ayarda bu yazıyorsa yenisine çevrilir
 DEFAULT_BRANCH = "main"
 EXE_NAME = "KO_Takip.exe"
 VERSION_FILE = "version.json"
@@ -42,6 +43,8 @@ def repo_base(cfg):
         url = url[:-4]
     if not url.lower().startswith("https://"):          # sadece https: araya giren biri exe değiştiremesin
         url = DEFAULT_REPO
+    if url.lower() in OLD_REPOS:                        # depo GitHub'a taşındı (4.17)
+        url = DEFAULT_REPO
     return url
 
 
@@ -50,9 +53,19 @@ def repo_branch(cfg):
 
 
 def file_urls(base, branch, path, lfs_first=False):
-    """Depodaki bir dosyanın indirme adresleri. /media/ LFS ile saklanan dosyanın kendisini verir,
-    /raw/ normal dosyayı (LFS dosyasında sadece işaretçiyi)."""
+    """Depodaki bir dosyanın indirme adresleri. 'media' adresi LFS ile saklanan dosyanın kendisini verir,
+    'raw' adresi normal dosyayı (LFS dosyasında sadece işaretçiyi).
+    GitHub (4.17):  raw.githubusercontent.com/<sahip>/<depo>/<dal>/<dosya>  ve  media.githubusercontent.com/media/...;
+                    github.com/<sahip>/<depo>/raw/<dal>/<dosya> ikisine de yönlendirir (yedek adres).
+    Forgejo/Gitea:  <depo>/raw/branch/<dal>/<dosya>  ve  <depo>/media/branch/<dal>/<dosya>."""
     b, q = urllib.parse.quote(branch, safe=""), urllib.parse.quote(path)
+    u = urllib.parse.urlsplit(base)
+    if u.netloc.lower() in ("github.com", "www.github.com"):
+        repo = u.path.strip("/")
+        raw = "https://raw.githubusercontent.com/%s/%s/%s" % (repo, b, q)
+        media = "https://media.githubusercontent.com/media/%s/%s/%s" % (repo, b, q)
+        both = "https://github.com/%s/raw/%s/%s" % (repo, b, q)
+        return [media, both, raw] if lfs_first else [raw, both, media]
     raw = "%s/raw/branch/%s/%s" % (base, b, q)
     media = "%s/media/branch/%s/%s" % (base, b, q)
     return [media, raw] if lfs_first else [raw, media]

@@ -21,6 +21,13 @@ KO TAKIP v4.17 - kullanim
   bilerek tek esya saymak istersen ayni pencerede 'Ya da: listedeki bir esyanin yanlis okunusu' ile baglarsin.
 - Oyundan daha once kaydedilmis gercek mesaj kutusu kareleriyle denendi: duzgun okunan satirlarda sonuc degismez.
 
+4.17 DEGISIKLIK - DEPO GITHUB'A TASINDI (GUNCELLEMELER ARTIK ORADAN GELIR)
+- Yeni adres: github.com/enginozturk28/ko_analiz (herkese acik). Uygulama yeni surumu ve fiyat listesini artik
+  buradan denetler ve indirir. Ayarlar'da eski adres (git.uxidee.com/...) kayitliysa kendiliginden yenisine cevrilir.
+- 4.16 VE ONCESINI KULLANANLAR: eski surumler eski sunucuya baktigi icin 4.17'yi KENDILIGINDEN GORMEZ. Bir kez elle
+  kurmak gerekir: yeni KO_Takip.exe'yi GitHub'daki depodan indirip eskisinin ustune koy (ayarlar, esya listesi,
+  gecmis ve raporlar ayri dosyalardir; yerinde kalir). 4.17'den sonraki guncellemeler yine kendiliginden gelir.
+
 4.17 YENILIK - OTURUMA KALDIGI YERDEN DEVAM (UYGULAMAYI KAPATIP ACINCA ANALIZ BOLUNMEZ)
 - ONCEDEN: 'Duraklat' yalnizca uygulama acikken calisirdi. Uygulama kapaninca oturum biter, acilinca yeni oturum
   baslardi; guncelleme icin kapatmak analizi ikiye boluyordu. Uygulama donar / coker / Gorev Yoneticisi'nden
@@ -517,7 +524,7 @@ KO TAKIP v4.17 - kullanim
 
 
 4.2 YENILIKLER
-- OTOMATIK GUNCELLEME: uygulama acilista ve 6 saatte bir depoya (git.uxidee.com/engin/ko_analiz) bakar.
+- OTOMATIK GUNCELLEME: uygulama acilista ve 6 saatte bir depoya (github.com/enginozturk28/ko_analiz) bakar.
   Yeni surum varsa ustteki surum etiketi altin rengine doner; tiklayinca yeni exe iner, boyutu ve SHA-256
   ozeti dogrulanir, uygulama yeni surumle yeniden acilir (takip suruyorsa rapor kaydedilir, sonra takip
   kendiliginden yeniden baslar). Eski exe KO_Takip.eski.exe olarak yedek kalir.

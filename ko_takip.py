@@ -1177,7 +1177,7 @@ class App(tk.Tk):
         s = sec(1, "Güncelleme", "yeni sürüm depodan iner · ayarların, eşya listen ve geçmişin korunur", GOLD)
         switch(s, "update_check", "Yeni sürümü denetle", "açılışta ve 6 saatte bir (küçük bir sürüm dosyası okunur)")
         switch(s, "update_auto", "Otomatik indir ve kur", "takip çalışmıyorken; çalışıyorsa sadece haber verir")
-        row(s, "Depo adresi", lambda p: self._entry(p, strv("update_repo"), 30), "herkese açık Forgejo deposu")
+        row(s, "Depo adresi", lambda p: self._entry(p, strv("update_repo"), 30), "herkese açık depo (GitHub ya da Forgejo)")
 
         def upd_buttons(p):
             fr = tk.Frame(p, bg=ui.PANEL2)

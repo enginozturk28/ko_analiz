@@ -132,9 +132,9 @@ DEFAULT_CONFIG = {
     # sistem
     "status_file": True, "save_lines": False, "tray_enabled": True, "autostart": False,
     "debug_record": False,  # teşhis: her oturumun ilk ~5 dk'sında mesaj kutusu karelerini kaydet (Raporlar/teshis_log)
-    # güncelleme (Forgejo deposundaki version.json + KO_Takip.exe)
+    # güncelleme (depodaki version.json + KO_Takip.exe; 4.17: GitHub)
     "update_check": True, "update_auto": False,
-    "update_repo": "https://git.uxidee.com/engin/ko_analiz", "update_branch": "main",
+    "update_repo": "https://github.com/enginozturk28/ko_analiz", "update_branch": "main",
     "prices_auto": True, "prices_merged": "",      # depodaki varsayılan fiyat listesi (özet = son alınan)
     # değerli eşyaların piyasa fiyatı: Pazar Fiyat API (market.py). 'Şimdi güncelle' ile; market_auto açılırsa takip
     # sürerken market_minutes dakikada bir de sorulur (servis fiyatları saatte bir tazeler; sorgu sınırı yoktur).
@@ -356,6 +356,8 @@ def normalize_config(cfg):
         repo = repo[:-4]
     if not repo.lower().startswith("https://"):       # güncelleme sadece https üzerinden
         repo = DEFAULT_CONFIG["update_repo"]
+    if repo.lower() == "https://git.uxidee.com/engin/ko_analiz":
+        repo = DEFAULT_CONFIG["update_repo"]          # 4.17: depo GitHub'a taşındı; eski adres kayıtlıysa yenisi
     cfg["update_repo"] = repo
     cfg["update_branch"] = str(cfg.get("update_branch") or "").strip() or "main"
     return cfg
