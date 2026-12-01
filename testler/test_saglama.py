@@ -1,5 +1,6 @@
 # -*- coding: utf-8 -*-
-"""4.19 — coin sağlaması (gözlem) ve altının yalnızca değişince okunması · 4.20 — altını önce rakam okuyucu okur.
+"""4.19 — coin sağlaması (gözlem) ve altının yalnızca değişince okunması · 4.20 — altını önce rakam okuyucu okur ·
+4.21 — sağlama sayımı düzeltir (satırı okunamayan coin cüzdandaki artıştan eklenir).
 
 Sağlama: topladığın her coin cüzdanını aynı tutarda artırır; mesaj kutusundan sayılan coin ile cüzdandaki artış
 birbirinin sağlamasıdır. Bu sürümde yalnızca ölçülür (sayım değişmez). Tesseract gerekmez: altın okuması taklit edilir."""
@@ -202,8 +203,8 @@ print("5) rapor, durum dosyası, oturuma devam")
 sn = tr.snapshot()
 s("anlık görüntüde sağlama var", sn["recon"]["wallet"] == 1300 and sn["recon"]["diff"] == 0 and sn["digits"] is None)
 rep = core.build_report(sn)
-s("raporda 'Sağlama' satırı ve notu", "Sağlama    : cüzdandaki coin artışı 1.300" in rep and "fark yok" in rep and "Sağlama (gözlem)" in rep,
-  [l for l in rep.splitlines() if "ağlama" in l])
+s("raporda 'Sağlama' satırı ve notu", "Sağlama    : cüzdandaki coin artışı 1.300 · satırlardan sayılan 1.300 · sağlamadan eklenen 0 · kalan fark yok" in rep
+  and " - Sağlama: topladığın her coin" in rep, [l for l in rep.splitlines() if "ağlama" in l])
 st = tr.status_dict(True)
 s("durum.json'da 'saglama'", st["saglama"]["cuzdan_artisi"] == 1300 and st["saglama"]["fark"] == 0 and st["rakam_okuyucu"] is None, st["saglama"])
 t2 = takipci(main="SilentArcher", gold_enabled=True, inv_enabled=False)
@@ -213,7 +214,8 @@ st0 = tr.dump_state()
 del st0["data"]["recon"]                               # 4.18'in yazdığı kayıt
 t3 = takipci(main="SilentArcher")
 t3.load_state(st0, note=False)
-s("4.18 kaydı (sağlama alanı yok) sorunsuz yüklenir", t3.recon == {"wallet": 0, "counted": 0, "other": 0, "spent": 0, "n": 0}, t3.recon)
+s("4.18 kaydı (sağlama alanı yok) sorunsuz yüklenir", t3.recon == {"wallet": 0, "counted": 0, "other": 0, "spent": 0, "n": 0, "fix": 0,
+                                                              "fix_n": 0, "over": 0}, t3.recon)
 s("sağlaması olmayan oturumun raporunda satır yok", "Sağlama" not in core.build_report(takipci().snapshot()))
 
 print("6) ham kayıt (Raporlar/saglama) yalnızca çalışma zamanı bağlayınca yazılır")
@@ -444,6 +446,201 @@ s("çalışma zamanı: rakam okuyucu asıl kipte bağlanır ('digit_primary' var
 tr5 = yeni()
 kt.attach_observers(tr5, dict(tr5.cfg, digit_primary=False))
 s("'digit_primary' kapalıysa okuyucu yalnızca gölgede çalışır", tr5.digits is not None and tr5.digits.primary is False)
+
+print("9) 4.21: sağlama sayımı DÜZELTİR (satırı okunamayan coin cüzdandaki artıştan eklenir)")
+EKLE, GEC = tracker.Tracker.RECON_ADD_AFTER, tracker.Tracker.RECON_LATE
+
+
+def bekle(tr, sn, v, adim=1.0):
+    """sn saniye boyunca her 'adim' saniyede altına bakılır (değişmedi) ve zamanlayıcılar çalışır."""
+    for _ in range(int(round(sn / adim))):
+        altin(tr, v, dt=adim)
+        tr.check_timers(saat.t)
+
+
+def toplama(tr, v, a):
+    """Olağan toplama: satır ve aynı tutarda altın artışı birlikte. Dönüş: yeni altın."""
+    coin(tr, a)
+    altin(tr, v + a)
+    tr.check_timers(saat.t)
+    return v + a
+
+
+def kacan(tr, v, a):
+    """Satırı okunamayan toplama: yalnızca altın artar. Dönüş: yeni altın."""
+    altin(tr, v + a)
+    tr.check_timers(saat.t)
+    return v + a
+
+
+tr = basla(yeni())
+v = toplama(tr, 1000000, 500)
+v = kacan(tr, v, 600)                                 # cüzdan +600, satırı okunamadı
+bekle(tr, 10, v)
+r = tr.recon_summary()
+s("satırı gelmeyen artış hemen eklenmez (satır geç sayılabilir): 10 sn sonra bekliyor", tr.coins == 500 and (r["fix"], r["left"]) == (0, 600), (tr.coins, r))
+bekle(tr, EKLE - 5, v)
+r, sn = tr.recon_summary(), tr.snapshot()
+s("%d sn içinde satırı gelmezse coin'e eklenir" % EKLE, tr.coins == 1100 and (r["fix"], r["fix_n"], r["left"], r["over"]) == (600, 1, 0, 0), (tr.coins, r))
+s("eklenen coin satırlı coin'in girdiği her yere girer: saatlik, 10 dakikalık dilim, kesilen mob", sum(tr.hourly_coin.values()) == 1100
+  and sum(tr.coin_b.values()) == 1100 and tr.mobs == 2 and tr.coin_lines == 1 and sn["coins"] == 1100, (tr.hourly_coin, tr.coin_b, tr.mobs))
+s("canlı akışa 'sağlamadan eklenen coin' olarak girer", [a for _t, a in sn["recon_feed"]] == [600], sn["recon_feed"])
+v = toplama(tr, v, 500)                               # (olağan toplama: 1.600)
+v = kacan(tr, v, 700)                                 # +700, satırı yok ...
+bekle(tr, 8, v)
+coin(tr, 700)                                         # ... 8 sn sonra sayıldı (alttaki satır bir sonrakiyle okundu): 2.300
+bekle(tr, 30, v)
+r = tr.recon_summary()
+s("satırı geç sayılan toplama eklenmez (çift sayım yok)", tr.coins == 2300 and (r["fix"], r["fix_n"], r["left"]) == (600, 1, 0), (tr.coins, r))
+v = toplama(tr, v, 500)                               # 2.800
+v = kacan(tr, v, 800)                                 # +800, satırı yok
+bekle(tr, EKLE + 5, v)
+s("ikinci kaçan satır da eklenir", tr.coins == 3600 and tr.recon_summary()["fix"] == 1400, (tr.coins, tr.recon_summary()))
+coin(tr, 800)                                         # satırı eklemeden SONRA geldi
+bekle(tr, 6, v)
+r, sn = tr.recon_summary(), tr.snapshot()
+s("eklenmiş tutarın satırı sonradan gelirse ekleme geri alınır", tr.coins == 3600 and (r["fix"], r["fix_n"], r["left"], r["over"]) == (600, 1, 0, 0)
+  and [a for _t, a in sn["recon_feed"]] == [600] and tr.mobs == 6 and sum(tr.hourly_coin.values()) == 3600, (tr.coins, r, sn["recon_feed"], tr.mobs))
+coin(tr, 900)                                         # satır önce okundu, altın 1,5 sn sonra değişti
+altin(tr, v)
+v += 900
+altin(tr, v, dt=1.5)
+bekle(tr, 30, v)
+r = tr.recon_summary()
+s("satır önce, altın biraz sonra: düzeltme de 'fazla' da yok", tr.coins == 4500 and (r["fix"], r["over"], r["left"]) == (600, 0, 0), (tr.coins, r))
+coin(tr, 614)                                         # satır 674 yerine 614 okundu
+v += 674
+altin(tr, v)
+bekle(tr, EKLE + 5, v)
+r = tr.recon_summary()
+s("eksik okunan tutarın farkı eklenir (614 okundu, cüzdan 674 arttı: +60)", tr.coins == 4500 + 674 and (r["fix"], r["fix_n"]) == (660, 2), (tr.coins, r))
+coin(tr, 500)                                         # satır sayıldı ama cüzdan artmadı (aynı satır iki kez okundu gibi)
+bekle(tr, 30, v)
+r = tr.recon_summary()
+s("cüzdanda karşılığı görülmeyen satır sayımdan DÜŞÜLMEZ; 'fazla' olarak görünür", tr.coins == 5174 + 500 and (r["fix"], r["over"], r["left"]) == (660, 500, -500), (tr.coins, r))
+v += 500
+altin(tr, v)                                          # aynı tutar sonradan cüzdana geldi (cüzdan bilgisi gecikmişti)
+bekle(tr, 30, v)
+r = tr.recon_summary()
+s("... aynı tutar sonradan cüzdana gelirse 'fazla' kapanır, ekleme yapılmaz", tr.coins == 5674 and (r["fix"], r["over"], r["left"]) == (660, 0, 0), (tr.coins, r))
+rep = core.build_report(tr.snapshot())
+s("rapor: sağlamadan eklenen coin ve kaç kez", "sağlamadan eklenen 660 (2 kez) · kalan fark yok" in rep and "bu oturumda 2 kez, 660 coin" in rep,
+  [l for l in rep.splitlines() if "ağlama" in l])
+st = tr.status_dict(True)["saglama"]
+s("durum.json: eklenen, ekleme sayısı, kalan fark", (st["eklenen"], st["ekleme_sayisi"], st["fazla"], st["kalan_fark"], st["duzeltme"]) == (660, 2, 0, 0, True), st)
+
+tr = basla(yeni())
+v = toplama(tr, 1000000, 700)
+coin(tr, 700)                                         # toplama + aynı anda 5.000 harcama: cüzdan AZALDI
+v += 700 - 5000
+altin(tr, v)
+bekle(tr, 40, v)
+r = tr.recon_summary()
+s("toplamayla aynı anda yapılan harcama: satır sayılır, hiçbir şey geri alınmaz", tr.coins == 1400 and (r["spent"], r["fix"], r["over"]) == (4300, 0, 700), (tr.coins, r))
+v += 2000000
+altin(tr, v)                                          # satış: büyük artış
+bekle(tr, 40, v)
+s("coin'e benzemeyen artış (satış) eklenmez", tr.coins == 1400 and tr.recon_summary()["other"] == 2000000 and tr.recon_summary()["fix"] == 0, tr.recon_summary())
+bekle(tr, 60, v)                                      # bir dakika sonra, şehirde küçük bir satış (toplama büyüklüğünde ama görülmemiş bir tutar)
+v += 800
+altin(tr, v)
+bekle(tr, 40, v)
+r = tr.recon_summary()
+s("farm bittikten sonra gelen küçük artış coin sayılmaz, eklenmez", tr.coins == 1400 and (r["other"], r["fix"]) == (2000800, 0), (tr.coins, r))
+
+tr = basla(yeni())
+v = toplama(tr, 1000000, 500)
+saat.t += 40                                          # envanter kapalı: altın 40 sn görülmedi; o sırada 3 toplama (satırları okunamadı)
+altin(tr, v + 2100)
+bekle(tr, 40, v + 2100)
+r = tr.recon_summary()
+s("altının görülmediği aralıktaki artış eklenmez (ne olduğu bilinmez)", tr.coins == 500 and (r["wallet"], r["fix"]) == (500, 0), (tr.coins, r))
+
+tr = basla(yeni())
+v = toplama(tr, 1000000, 500)
+v = kacan(tr, v, 600)                                 # +600, satır yok; okuyucu en alttaki satırı BEKLETİYOR (yazısı kesik)
+tr.log_reader.held_now = True
+bekle(tr, 60, v)
+s("okuyucu satır bekletirken ekleme yapılmaz (satır bir sonrakiyle okunacak)", tr.coins == 500 and tr.recon_summary()["left"] == 600, tr.recon_summary())
+tr.log_reader.held_now = False
+bekle(tr, 2, v)
+s("bekletme bitince (satır yine gelmediyse) eklenir", tr.coins == 1100 and tr.recon_summary()["fix"] == 600, tr.recon_summary())
+
+tr = basla(yeni())                                    # satırlar art arda kaçıyor: 15 sn arayla dört toplama, hiçbirinin satırı yok
+v = toplama(tr, 1000000, 500)
+for i in range(4):
+    bekle(tr, 14, v)
+    v = kacan(tr, v, 600 + 10 * i)
+bekle(tr, EKLE + 5, v)
+r = tr.recon_summary()
+s("satırlar art arda kaçsa da bağlam kopmaz: dört toplama da eklenir", r["fix"] == 600 + 610 + 620 + 630 and r["fix_n"] == 4 and r["other"] == 0
+  and tr.coins == 500 + r["fix"], (tr.coins, r))
+ev = [e for e in tr.olaylar if e[0] == "okuma"]
+s("5 dakikada 3 ekleme: 'COİN SATIRLARI OKUNAMIYOR' uyarısı (bir kez)", len(ev) == 1 and "COİN SATIRLARI OKUNAMIYOR" in ev[0][1]
+  and "DROP" in ev[0][1] and ev[0][2] == ("alarm" if tr.on("alarm_read") else "info"), ev)
+saat.t += 400                                         # (ara: envanter kapalı)
+altin(tr, v)
+altin(tr, v)
+v = kacan(tr, v, 500)                                 # uzun aradan sonra, satırı okunamayan ama TANIDIK tutar (500 daha önce satırda görüldü)
+bekle(tr, EKLE + 5, v)
+r = tr.recon_summary()
+s("uzun aradan sonra gelen, daha önce görülmüş tutardaki artış coin sayılır ve eklenir", r["fix_n"] == 5 and r["other"] == 0 and tr.coins == 500 + 2460 + 500, (tr.coins, r))
+s("uyarı 10 dakika içinde yinelenmez", len([e for e in tr.olaylar if e[0] == "okuma"]) == 1)
+
+tr = basla(yeni(alarm_read=False))
+v = toplama(tr, 1000000, 500)
+for i in range(3):
+    v = kacan(tr, v, 600)
+    bekle(tr, 5, v)
+bekle(tr, EKLE + 5, v)
+ev = [e for e in tr.olaylar if e[0] == "okuma"]
+s("'alarm_read' kapalıysa uyarı yalnızca Olaylar'a düşer (alarm değil)", len(ev) == 1 and ev[0][2] == "info" and tr.recon_summary()["fix_n"] == 3, (ev, tr.recon_summary()))
+
+tr = basla(yeni(recon_fix=False))
+v = toplama(tr, 1000000, 500)
+v = kacan(tr, v, 600)
+bekle(tr, 60, v)
+r = tr.recon_summary()
+s("'recon_fix' kapalıysa sağlama yalnızca ölçer (4.20 davranışı)", tr.coins == 500 and (r["fix"], r["left"], r["shown"], r["fixing"]) == (0, 600, 600, False), (tr.coins, r))
+s("... raporda eski satır", "fark +600  (gözlem; sayımı değiştirmez)" in core.build_report(tr.snapshot()), [l for l in core.build_report(tr.snapshot()).splitlines() if "ağlama" in l])
+
+tr = basla(yeni())
+v = toplama(tr, 1000000, 500)
+v = kacan(tr, v, 600)                                 # +600, satır yok; 5 sn sonra oturum bitiyor
+bekle(tr, 5, v)
+tr.finish()
+r = tr.recon_summary()
+s("oturum biterken bekleyen aday eklenir (satırı artık gelemez)", tr.coins == 1100 and (r["fix"], r["left"]) == (600, 0), (tr.coins, r))
+t2 = takipci(main="SilentArcher", gold_enabled=True, inv_enabled=False)
+t2.load_state(tr.dump_state(), note=False)
+s("oturuma devam: eklenen coin ve akış kaydı korunur", t2.coins == 1100 and t2.recon["fix"] == 600 and t2.recon["fix_n"] == 1
+  and [a for _t, a in t2.recon_log] == [600] and t2.mobs == 2, (t2.coins, t2.recon, list(t2.recon_log)))
+st0 = tr.dump_state()
+st0["data"]["recon"] = {"wallet": 5000, "counted": 4400, "other": 0, "spent": 0, "n": 7}      # 4.20'nin yazdığı kayıt: fark 600, düzeltme yok
+st0["data"].pop("recon_log", None)
+st0["data"]["coins"] = 4400
+t3 = takipci(main="SilentArcher", gold_enabled=True, inv_enabled=False)
+t3.load_state(st0, note=False)
+for _ in range(40):
+    saat.t += 1.0
+    t3.check_timers(saat.t)
+r = t3.recon_summary()
+s("4.20 kaydındaki eski fark sonradan EKLENMEZ (kalan fark olarak görünür)", t3.coins == 4400 and (r["fix"], r["left"]) == (0, 600), (t3.coins, r))
+
+tr = takipci(gold_enabled=True, inv_enabled=False)    # partide: diğer üyelerin tahmini coin'i
+ortak.ekran_adi(tr, "SilentArcher", 2)
+ortak.panel(tr, ["SilentArcher", "NaughtyThief", "SamGG"], tekrar=3)
+okuma["n"] = 0
+basla(tr)
+v = toplama(tr, 1000000, 500)
+v = kacan(tr, v, 600)                                 # +600, satır yok
+bekle(tr, EKLE + 5, v)
+est = tr.snapshot()["coin_est"]
+s("eklenen coin parti tahminine de girer (diğer üyelere aynı tutar)", tr.coins == 1100 and est == {"NaughtyThief": 1100, "SamGG": 1100}, est)
+coin(tr, 600)                                         # satırı sonradan geldi: ekleme geri alınır, satır kendi payını yazar
+bekle(tr, 6, v)
+est = tr.snapshot()["coin_est"]
+s("ekleme geri alınınca parti tahmini de geri alınır", tr.coins == 1100 and est == {"NaughtyThief": 1100, "SamGG": 1100} and tr.recon["fix"] == 0, (tr.coins, est, tr.recon))
 
 shutil.rmtree(TMP, ignore_errors=True)
 s.bitir()

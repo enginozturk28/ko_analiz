@@ -1,5 +1,35 @@
-KO TAKIP v4.20 - kullanim
+KO TAKIP v4.21 - kullanim
 =========================
+
+4.21 YENILIK (SATIRI OKUNAMAYAN COIN, CUZDANDAKI ARTISTAN TAMAMLANIR)
+- NEDEN: coin, mesaj kutusundaki 'Picked up N Coins.' satirlarindan sayilir. Satir okunamazsa (bolge son satiri
+  kesiyor, kutunun ustu ortulu, hizalama kacti) coin eksik sayilir. 1 Aralik sabahi bolge hatasi yuzunden ilk yarim
+  saatte cuzdan 217.000 coin artarken 133.000 coin sayildi; bu ancak ekrana bakinca, 25 dakika sonra fark edildi.
+- Topladigin her coin cuzdanini (envanterdeki altini) ayni tutarda artirir. 4.19'dan beri bu ikisi karsilastirilip
+  fark GOSTERILIYORDU; 4.20'de altin okumasi guvenilir hale geldi. 4.21'de fark sayima da islenir:
+    * Cuzdan artti ama satiri sayilmadiysa uygulama 20 saniye bekler (satir gec sayilabilir). Satir gelmezse tutar
+      coin'e EKLENIR: canli akista 'saglama' etiketiyle gorunur, 'Coin saglamasi' gostergesi '+X eklendi' yazar.
+    * Eklenen bir tutarin satiri sonradan gelirse ekleme geri alinir (cift sayim olmaz).
+    * Satiri sayilip cuzdanda karsiligi gorulmeyen coin sayimdan DUSULMEZ (ayni anda yapilan bir harcama artisi
+      gizlemis olabilir); gostergede 'fark -X' diye gorunur.
+    * Yalnizca coin'e benzeyen artislar eklenir: son 20 saniyede coin toplaniyor olmali ya da tutar son coin
+      satirlarinda gorulmus tutarlardan biri olmali. Satis ve takas gibi artislar ile altinin gorulmedigi (envanter
+      kapali, duraklatilmis) sureler eklenmez.
+- UYARI: 5 dakikada 3 ekleme olursa 'COIN SATIRLARI OKUNAMIYOR' uyarisi gelir ('Mesaj kutusu izlenemeyince' uyarisi
+  aciksa ses, serit ve Telegram ile; sorun surdukce 10 dakikada bir). Coin tamamlanir ama o sirada DROP satirlari da
+  kaciyordur: Kurulum'da mesaj kutusu bolgesini denetle.
+- OLCUM (gercek oturumlarin ham kayitlari uygulamanin kendi koduyla yeniden oynatildi):
+    * 1 Aralik sabahi, ilk yarim saat: satirlardan 133.346 + eklenen 82.942 = 216.288 coin (cuzdandaki artis
+      217.100). Uyari oturumun 64. saniyesinde verildi.
+    * Temiz oturumlar (4.19 ile 2.750 satir, 4.20 ile 746 satir): hic ekleme yok, fark 0.
+- KOSUL: envanter acik olmali (altin gorunmeli). Envanter kapaliyken eskisi gibi yalnizca satirlar sayilir.
+- KAPATMAK ICIN: Ayarlar > Envanter > 'Kacan coin'i cuzdandan tamamla'. Kapaliyken saglama 4.20'deki gibi yalnizca
+  olcer.
+- Raporda: 'Saglama: cuzdandaki coin artisi X - satirlardan sayilan Y - saglamadan eklenen Z (N kez) - kalan fark W'.
+
+4.21 DUZELTME (CANLI AKISTA 'x5' PARTI CARPANI SANILIYORDU)
+- Akista art arda gelen ayni satirlar tek satirda toplanir. Coin satirinda 'x5' yaziyordu; artik '5 kez' yazar
+  (art arda 5 coin satiri; Deger sutunu bunlarin toplamidir). Esya satirinda 'x3' ayni kaldi: orada adettir.
 
 4.20 YENILIK (ALTINI VE COIN TUTARINI UYGULAMANIN KENDI RAKAM OKUYUCUSU OKUR; TESSERACT YEDEKTE)
 - NEDEN: Tesseract genel amacli bir okuyucudur ve arayuz olcegi 1.0'da envanterdeki altini yanlis okuyordu: bastaki

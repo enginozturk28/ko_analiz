@@ -188,12 +188,19 @@ class Tracker(object):
             self._gold_hold = 0.0                              # alan titriyorsa bu ana kadar seyrek okunur
             self._gold_ocr_t, self._gold_ocr_v = None, 0       # Tesseract'ın bekletilen uzak değeri: ilk görüldüğü an, değer
             self._gold_seen = 0.0                              # altın alanı en son ne zaman görüldü (okundu ya da değişmemişti)
-            # Coin sağlaması (4.19, GÖZLEM): mesaj kutusundan sayılan coin ile cüzdandaki artış karşılaştırılır; sayım
-            # değişmez. wallet = coin'e benzeyen artışlar · counted = o sırada sayılan coin · other = büyük artışlar
-            # (NPC satışı, takas) · spent = azalışlar · n = coin'e benzeyen artış sayısı
-            self.recon = {"wallet": 0, "counted": 0, "other": 0, "spent": 0, "n": 0}
+            # Coin sağlaması: mesaj kutusundan sayılan coin ile cüzdandaki artış karşılaştırılır (4.19: gözlem; 4.21: satırı
+            # okunamayan coin cüzdandaki artıştan EKLENİR, bkz. _recon_fix). wallet = coin'e benzeyen artışlar · counted = o
+            # sırada sayılan coin · other = büyük artışlar (NPC satışı, takas) · spent = azalışlar · n = coin'e benzeyen
+            # artış sayısı · fix = sağlamadan eklenen coin (net) · fix_n = ekleme sayısı (net) · over = satırı sayılıp
+            # cüzdanda karşılığı görülmeyen coin (sayımdan DÜŞÜLMEZ)
+            self.recon = {"wallet": 0, "counted": 0, "other": 0, "spent": 0, "n": 0, "fix": 0, "fix_n": 0, "over": 0}
             self._recon_pend = 0                               # son altın görülmesinden beri sayılan coin
             self._recon_last, self._recon_shown = (0, 0.0), 0  # (fark, ne zamandır bu değerde) · arayüzde gösterilen fark
+            self._recon_base = 0                               # adımlanmış son oturmuş fark (bkz. _recon_fix)
+            self._recon_open, self._recon_done, self._recon_wrote = [], [], []   # adaylar · eklenenler · 'fazla' yazılanlar
+            self._recon_ctx = 0.0                              # coin'e benzeyen son cüzdan artışının anı
+            self._recon_adds, self._recon_warn_t = [], 0.0     # son eklemelerin anları · son uyarının anı
+            self.recon_log = collections.deque(maxlen=40)      # (an, tutar): sağlamadan eklenen coin (canlı akış için)
             self._recon_buf = []
             self._recon_t = 0.0
             self._recon_file = None
@@ -216,7 +223,7 @@ class Tracker(object):
     # hafızası) kaydedilmez: uygulama kapalıyken oyun değişmiştir; devam edince yeniden okunur.
     _STATE_KEYS = ("coins", "coin_lines", "coin_bad", "events", "main_key", "main_src", "mains", "pair", "ref", "ref_auto",
                    "coin_log", "coin_est", "hourly_coin_est", "hourly_coin", "hourly_mobs", "coin_b", "est_b", "gold",
-                   "drop_log", "uses", "hammers", "paused_total", "started", "recon")
+                   "drop_log", "uses", "hammers", "paused_total", "started", "recon", "recon_log")
 
     def dump_state(self):
         """Oturumu kaldığı yerden sürdürmek için gereken her şey (bkz. load_state). Yalnızca yalın türler içerir
@@ -337,9 +344,11 @@ class Tracker(object):
             self.read["bad_sec"] = float(d.get("read_bad") or 0.0)
             self.log_reader.gaps = int(d.get("gaps") or 0)
             r = d.get("recon") if isinstance(d.get("recon"), dict) else {}        # (4.18 kayıtlarında yok)
-            self.recon = {k: int(r.get(k) or 0) for k in ("wallet", "counted", "other", "spent", "n")}
+            self.recon = {k: int(r.get(k) or 0) for k in ("wallet", "counted", "other", "spent", "n", "fix", "fix_n", "over")}
             self._recon_shown = self.recon["wallet"] - self.recon["counted"]
             self._recon_last = (self._recon_shown, 0.0)
+            self._recon_base = self._recon_shown             # kayıttaki fark yeniden adımlanmaz (eski fark sonradan eklenmez)
+            self._recon_open, self._recon_done, self._recon_wrote = [], [], []
             base = st.get("pause_t") if st.get("paused") and st.get("pause_t") else st.get("saved") or now
             gap = max(0.0, now - base)
             self.paused_total += gap
@@ -572,7 +581,7 @@ class Tracker(object):
     # birbirinin sağlamasıdır: tutar yanlış okunduysa ya da satır hiç okunamadıysa ikisi tutmaz. 4.19'da bu yalnızca
     # ÖLÇÜLÜR ve gösterilir (sayım değişmez): NPC satışı / harcama gibi coin olmayan değişimlerin gerçek oyunda nasıl
     # ayrıştığını görmek için ham kayıt da tutulur (Raporlar/saglama/<oturum>.csv: zaman, tür, değer).
-    RECON_COIN_GAP = 20.0            # cüzdandaki artışın 'coin' sayılması için bu kadar sn içinde bir coin satırı olmalı
+    RECON_COIN_GAP = 20.0            # cüzdandaki artışın 'coin' sayılması için bu kadar sn içinde bir toplama (satır / artış) olmalı
 
     def _recon_row(self, kind, value, now):
         """Ham kayıt satırı: c = sayılan coin satırı · g = altının yeni değeri · i = envanterdeki dolu slot ·
@@ -604,11 +613,22 @@ class Tracker(object):
             elif d > 0:
                 # Coin'e benzeyen artış: yakın zamanda coin toplanıyor VE tutar birkaç toplamanın toplamını aşmıyor
                 # (iki bakış arasında birkaç kutu birden toplanmış olabilir: o aralıkta sayılan coin de ölçüdür).
-                recent = [a for t, a in self.coin_log if now - t <= 300] or [a for _t, a in list(self.coin_log)[-10:]]
-                farming = bool(self.coin_log) and now - self.coin_log[-1][0] <= self.RECON_COIN_GAP
-                if farming and d <= max(3000, 4 * max(recent), 2 * pend):
+                # 4.21 (artık bu artışlar sayıma eklenebiliyor; satırı kaçan toplama 'diğer' sayılıp kaybolmasın):
+                #  * 'yakın zamanda coin toplanıyor' yalnızca okunan satıra bakmaz: coin'e benzeyen bir önceki ARTIŞ da sayılır
+                #    (satırlar art arda kaçıyorsa bağlam kopmasın);
+                #  * son coin satırlarında görülmüş bir tutarın AYNISI (742, 760...) ne zaman gelirse gelsin coin'dir:
+                #    moblar hep aynı tutarları düşürür (bir oturumda ~20 ayrı tutar); seyrek toplamada ya da uygulama yeniden
+                #    açıldıktan sonraki ilk toplamada satır kaçarsa da tamamlanır.
+                # (Süreyi uzatmak / 'toplama büyüklüğündeki her artış' demek denendi ve alınmadı: farm bittikten bir iki
+                # dakika sonra yapılan küçük bir satış coin sayılırdı.)
+                amounts = [a for _t, a in self.coin_log]
+                recent = [a for t, a in self.coin_log if now - t <= 300] or amounts[-10:]
+                ctx = max(self.coin_log[-1][0] if self.coin_log else 0.0, self._recon_ctx)     # son toplamanın (satır / artış) anı
+                farming = now - ctx <= self.RECON_COIN_GAP
+                if (farming and recent and d <= max(3000, 4 * max(recent), 2 * pend)) or d in amounts:
                     r["wallet"] += d
                     r["n"] += 1
+                    self._recon_ctx = now
                 else:
                     r["other"] += d
         self._recon_mark(now)
@@ -624,6 +644,113 @@ class Tracker(object):
             self._recon_last = (d, now)
         elif now - self._recon_last[1] >= self.RECON_SETTLE:
             self._recon_shown = d
+
+    RECON_ADD_AFTER = 20.0           # oturmuş fark bu kadar sn artmış kalırsa (satırı gelmezse) tutar coin'e eklenir
+    RECON_LATE = 180.0               # eklenen tutarın satırı bu kadar sn içinde gelirse ekleme geri alınır
+    RECON_WARN_N, RECON_WARN_WIN = 3, 300.0      # bu kadar sn içinde bu kadar ekleme: 'coin satırları okunamıyor' uyarısı
+
+    def _recon_fix(self, now, force=False):
+        """4.21 — sağlama sayımı DÜZELTİR (kilit altında; her turda check_timers çağırır; 'recon_fix' ayarı).
+
+        Cüzdan, görünürken, coin'in gerçeğidir: her toplama onu satırdaki tutar kadar artırır. Mesaj kutusu satırı
+        okunamazsa (bölge satırı kesiyor, kutunun üstü örtülü, hizalama kaçtı) coin eksik sayılır; 1.12.2026'daki oturumda
+        bölge hatası yüzünden 25 dakikada 217.000 coin'in 83.000'i böyle kaçtı ve ancak ekrana bakınca fark edildi.
+
+        Kural (o oturumun ve iki temiz oturumun ham kayıtlarıyla benzetildi: bozuk dönemde satırlar 134.176 + eklenen
+        84.420 = cüzdandaki 217.118 artışa %1 içinde; temiz 2.750 ve 699 satırlık oturumlarda hiç ekleme yok):
+          * fark = coin'e benzeyen cüzdan artışı − sayılan satırlar (4.19'dan beri ölçülüyor). OTURMUŞ fark = RECON_SETTLE
+            sn'dir değişmeyen fark (satır ile altın bir iki kare arayla işlenir: o oynama adım sayılmaz).
+          * Oturmuş fark ARTARSA (+x): cüzdan arttı, satırı yok / eksik -> ADAY. RECON_ADD_AFTER içinde fark geri inmezse
+            (satır geç sayılmadıysa) x coin'e EKLENİR. Okuyucu o sırada en alttaki satırı bekletiyorsa (yazısı kesik,
+            bir sonraki satırla okunacak) beklenir.
+          * Oturmuş fark AZALIRSA (−x): önce bekleyen adaylardan düşülür; sonra, son RECON_LATE içinde eklenmiş AYNI tutar
+            varsa o ekleme GERİ ALINIR (satırı geç geldi: çift sayım olmaz); kalanı 'fazla' (over) diye yazılır ve
+            sayımdan DÜŞÜLMEZ: satır okunmuştur; cüzdandaki artışı aynı anda yapılan bir harcama gizlemiş olabilir.
+          * 'Fazla' yazılmış bir tutarın AYNISI sonradan artış olarak gelirse (cüzdan bilgisi geç geldi) ikisi kapanır.
+        Sık ekleme, mesaj kutusunun okunamadığını gösterir: coin tamamlanır ama DROP satırları da kaçıyordur; RECON_WARN_WIN
+        içinde RECON_WARN_N ekleme olursa uyarılır ('alarm_read' açıksa uyarı olarak)."""
+        if not self.on("recon_fix", True):
+            return
+        r = self.recon
+        d, since = self._recon_last
+        if d != self._recon_base and (force or now - since >= self.RECON_SETTLE):
+            step, self._recon_base = d - self._recon_base, d
+            if step > 0:
+                for e in self._recon_wrote:
+                    if e[1] == step:                          # cüzdan bilgisi geç geldi: 'fazla' yazılan aynı tutar kapanır
+                        r["over"] -= step
+                        e[1] = step = 0
+                        break
+                if step:
+                    self._recon_open.append([since, step])
+            else:
+                x = -step
+                for e in sorted(self._recon_open, key=lambda e: (e[1] != x, -e[0])):     # bekleyen adaylar (aynı tutar önce)
+                    if not x:
+                        break
+                    y = min(e[1], x)
+                    e[1] -= y
+                    x -= y
+                if x:
+                    for e in self._recon_done:                # eklenmiş AYNI tutar: satırı geç geldi, ekleme geri alınır
+                        if e["x"] == x:
+                            self._recon_apply(-x, now, e)
+                            e["x"] = x = 0
+                            break
+                if x:
+                    r["over"] += x
+                    self._recon_wrote.append([now, x])
+            self._recon_open = [e for e in self._recon_open if e[1] > 0]
+            self._recon_done = [e for e in self._recon_done if e["x"] > 0]
+            self._recon_wrote = [e for e in self._recon_wrote if e[1] > 0]
+        hold = bool(getattr(self.log_reader, "held_now", False))
+        added = 0
+        for e in list(self._recon_open):
+            if force or (now - e[0] >= self.RECON_ADD_AFTER and not hold):
+                self._recon_open.remove(e)
+                self._recon_done.append(self._recon_apply(e[1], now))
+                self._recon_adds.append(now)
+                added += 1
+        self._recon_done = [e for e in self._recon_done if now - e["t"] <= self.RECON_LATE]
+        self._recon_wrote = [e for e in self._recon_wrote if now - e[0] <= self.RECON_LATE]
+        self._recon_adds = [t for t in self._recon_adds if now - t <= self.RECON_WARN_WIN]
+        if added and not force and len(self._recon_adds) >= self.RECON_WARN_N and now - self._recon_warn_t > 2 * self.RECON_WARN_WIN:
+            self._recon_warn_t = now
+            self._alarm("okuma", "COİN SATIRLARI OKUNAMIYOR: son %d dakikada %d toplamanın satırı mesaj kutusundan okunamadı. Coin "
+                                 "cüzdandaki artıştan tamamlanıyor ama DROP satırları da kaçıyor olabilir: Kurulum'da mesaj kutusu "
+                                 "bölgesini denetle (kutunun üstü örtülü mü, bölge son satırı kesiyor mu)"
+                        % (int(self.RECON_WARN_WIN // 60), len(self._recon_adds)), self.on("alarm_read"))
+
+    def _recon_apply(self, x, now, entry=None):
+        """Sağlamadan coin ekler (x > 0; dönüş: geri alma kaydı) ya da 'entry' ile verilen eklemeyi geri alır (x < 0).
+        Satırı okunan bir coin'in girdiği her yere girer: toplam, saatlik, 10 dakikalık dilim, parti tahmini, kesilen mob.
+        coin_lines DEĞİŞMEZ (satır okunmadı). (kilit altında)"""
+        r = self.recon
+        if x > 0:
+            entry = {"t": now, "x": x, "h": int((now - self.started) // 3600), "b": int((now - self.started) // 600),
+                     "party": self._coin_for_party(x)}
+            self.recon_log.append((now, x))
+            sign = 1
+        else:
+            sign = -1
+            for name, k, amt in entry["party"]:               # parti tahmini: eklenen neyse o geri alınır
+                ctr = getattr(self, name)
+                if ctr.get(k, 0) >= amt:
+                    ctr[k] -= amt
+                    if not ctr[k]:
+                        del ctr[k]
+            for i in range(len(self.recon_log) - 1, -1, -1):
+                if self.recon_log[i][1] == -x:
+                    del self.recon_log[i]
+                    break
+        self.hourly_coin[entry["h"]] += x
+        self.hourly_mobs[entry["h"]] += sign
+        self.coin_b[entry["b"]] += x
+        self.coins += x
+        r["fix"] += x
+        r["fix_n"] += sign
+        self._dirty()
+        return entry
 
     def _recon_flush(self, now, force=False):
         """Ham kaydı ara ara dosyaya ekler (30 sn'de bir; oturum bitince hemen)."""
@@ -653,14 +780,19 @@ class Tracker(object):
             self.recon_dir = None                             # yazılamıyor: bir daha denenmez
 
     def recon_summary(self, now=None):
-        """Sağlamanın özeti: {"wallet", "counted", "diff", "shown", "other", "spent", "n", "on"}.
-        diff: şu anki fark · shown: birkaç saniyedir değişmeyen fark (arayüz bunu gösterir) · on: altın şu an izleniyor."""
+        """Sağlamanın özeti: {"wallet", "counted", "diff", "shown", "other", "spent", "n", "on", "fix", "fix_n", "over",
+        "left", "fixing"}.
+        diff: şu anki fark · shown: birkaç saniyedir değişmeyen fark · on: altın şu an izleniyor · fix / fix_n: sağlamadan
+        eklenen coin ve kaç kez · left: DÜZELTİLMEMİŞ kalan fark (shown − fix: + ise eklenmeyi bekliyor ya da düzeltme
+        kapalı, − ise satırı sayılıp cüzdanda karşılığı görülmeyen coin) · fixing: düzeltme açık mı ('recon_fix')."""
         now = now or time.time()
         with self.lock:
             self._recon_mark(now)
             r = dict(self.recon)
             r["diff"] = r["wallet"] - r["counted"]
             r["shown"] = r["diff"] if self.ended else self._recon_shown
+            r["left"] = r["shown"] - r["fix"]
+            r["fixing"] = bool(self.on("recon_fix", True))
             r["on"] = bool(self.gold["now"] is not None and now - self._gold_seen <= self.GOLD_SEEN_GAP and not self.paused)
             return r
 
@@ -1040,12 +1172,14 @@ class Tracker(object):
     def _coin_for_party(self, amount):
         """Oyun, parti üyelerinin topladığı coin'i göstermez. Parti kazancını daha yakın tahmin etmek için diğer
         üyelere benim topladığım kadar coin yazılır (tahmini). Tutar, coin toplandığı anda partide olan üyelere
-        eklenir; sonradan katılan üye öncesini almaz. (kilit altında çağrılır)"""
+        eklenir; sonradan katılan üye öncesini almaz. (kilit altında çağrılır)
+        Dönüş: yapılan eklemelerin dökümü [(sayaç adı, anahtar, tutar)] (sağlama bir eklemeyi geri alırken kullanır)."""
+        out = []
         if not self.on("party_coin_est", True) or not self.party_known():
-            return
+            return out
         n_other = max(0, self.party_size() - 1)                        # panel seni de gösterir: diğerleri = toplam - 1
         if not n_other:
-            return
+            return out
         # Tahmin, ŞU AN paneldeki üyelere yazılır (üye girip çıktıkça değişir). Panelde sen de varsın; hangi satırın sen
         # olduğu bilinmiyorsa (adın henüz okunmadı / panelde bulunamadı) adı bilinenlere kişi kişi YAZILMAZ: yoksa kendi
         # karakterin de 'diğer üye' sayılıp coin'in iki kez sayılırdı (4.17: Ayarlar'daki ad eski kalınca parti toplamı
@@ -1056,10 +1190,15 @@ class Tracker(object):
         named = named[:n_other] if me_known else []
         for k in named:
             self.coin_est[k] += amount
+            out.append(("coin_est", k, amount))
         if n_other > len(named):
             self.coin_est[""] += amount * (n_other - len(named))
-        self.hourly_coin_est[int((time.time() - self.started) // 3600)] += amount * n_other
-        self.est_b[int((time.time() - self.started) // 600)] += amount * n_other
+            out.append(("coin_est", "", amount * (n_other - len(named))))
+        h, b = int((time.time() - self.started) // 3600), int((time.time() - self.started) // 600)
+        self.hourly_coin_est[h] += amount * n_other
+        self.est_b[b] += amount * n_other
+        out += [("hourly_coin_est", h, amount * n_other), ("est_b", b, amount * n_other)]
+        return out
 
     def _flush_pending(self, now):
         """'Picked up X' satırının ardından '<ad> got X' gelmediyse (partisiz oyun) eşyayı sana yazar."""
@@ -1197,6 +1336,8 @@ class Tracker(object):
             self.digits.flush()
         mins = int(self.cfg.get("genie_minutes", 5) or 5)
         with self.lock:
+            if not self.ended:
+                self._recon_fix(now)
             for nk, g in self.genie.items():
                 if g["stopped"] and not g["alarmed"] and now - g["stopped"] >= mins * 60:
                     g["alarmed"] = True
@@ -1851,6 +1992,7 @@ class Tracker(object):
                 self.resume()
             self.ended = time.time()
             self._flush_pending(float("inf"))
+            self._recon_fix(self.ended, force=True)          # bekleyen adaylar: satırı artık gelemez, eklenir
             self._recon_flush(self.ended, force=True)
         if self.digits is not None:
             self.digits.flush(force=True)
@@ -1868,8 +2010,8 @@ class Tracker(object):
     @property
     def mobs(self):
         """Kesilen mob sayısı. Her mobun kutusundan bir coin satırı gelir ('Picked up N Coins'); miktarı okunamayan
-        coin satırı da bir mobdur."""
-        return self.coin_lines + self.coin_bad
+        coin satırı da, satırı okunamayıp coin'i sağlamadan eklenen toplama da (4.21) bir mobdur."""
+        return self.coin_lines + self.coin_bad + self.recon.get("fix_n", 0)
 
     def snapshot(self):
         """Arayüz/rapor için kilit altında alınmış kopya.
@@ -1909,6 +2051,7 @@ class Tracker(object):
                 "gold_start": self.gold["start"], "gold_now": self.gold["now"],
                 "gold_net": (self.gold["now"] - self.gold["start"]) if self.gold["start"] is not None else None,
                 "recon": self.recon_summary(now),
+                "recon_feed": list(self.recon_log),          # (an, tutar): sağlamadan eklenen coin (canlı akış)
                 "digits": self.digits.summary() if self.digits is not None else None,
             })
             return s
@@ -2095,7 +2238,10 @@ class Tracker(object):
             "saglama": {"cuzdan_artisi": s["recon"]["wallet"], "sayilan_coin": s["recon"]["counted"], "fark": s["recon"]["diff"],
                         "gosterilen_fark": s["recon"]["shown"],
                         "diger_artis": s["recon"]["other"], "harcama": s["recon"]["spent"], "artis_sayisi": s["recon"]["n"],
-                        "izleniyor": s["recon"]["on"]},
+                        "izleniyor": s["recon"]["on"],
+                        # 4.21: sağlamadan eklenen coin · kaç kez · satırı sayılıp cüzdanda görülmeyen · düzeltilmemiş kalan fark
+                        "eklenen": s["recon"]["fix"], "ekleme_sayisi": s["recon"]["fix_n"], "fazla": s["recon"]["over"],
+                        "kalan_fark": s["recon"]["left"], "duzeltme": s["recon"]["fixing"]},
             "rakam_okuyucu": s.get("digits"),
             "droplar": {n: dict(c) for n, c in s["items"].items()},
             "son_olaylar": [{"saat": e[0], "tur": e[1], "metin": e[2], "seviye": e[3]} for e in s["events"][-15:]],

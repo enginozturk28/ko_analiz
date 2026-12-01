@@ -248,16 +248,27 @@ function feedGroups(filter) {
   const out = [];
   for (const f of src) {
     const g = out[out.length - 1];
-    if (g && filter !== 'valuable' && g.kind === f.kind && g.who === f.who && (f.kind === 'coin' || g.label === f.item)) { g.n++; g.value += f.value; g.first = f.ts; }
-    else out.push({ ts: f.ts, first: f.ts, t: f.t, who: f.who, label: f.item, item: f.kind === 'coin' ? 'Coin' : f.item, kind: f.kind, n: 1, value: f.value });
+    // (fix: satırı okunamayıp cüzdandaki artıştan eklenen coin, 4.21; okunan coin satırlarıyla aynı satırda toplanmaz)
+    if (g && filter !== 'valuable' && g.kind === f.kind && g.who === f.who && !g.fix === !f.fix && (f.kind === 'coin' || g.label === f.item)) { g.n++; g.value += f.value; g.first = f.ts; }
+    else out.push({ ts: f.ts, first: f.ts, t: f.t, who: f.who, label: f.item, item: f.kind === 'coin' ? 'Coin' : f.item, kind: f.kind, n: 1, value: f.value, fix: !!f.fix });
   }
   return out;
+}
+// 'Adet' sütunu: art arda gelen aynı satırlar tek satırda toplanır (bkz. feedGroups). Coin satırında '×5' yazıyordu ve parti
+// çarpanı sanılıyordu (4.20 ve öncesi): artık '5 kez' yazar (art arda 5 coin satırı; Değer sütunu bunların toplamıdır).
+// Eşyada '×3' adettir.
+function feedQty(g) {
+  if (g.n <= 1) return '<span class="q num"></span>';
+  const coin = g.kind === 'coin';
+  return '<span class="q num" title="' + (coin ? 'Art arda ' + g.n + ' coin satırı tek satırda toplandı; değer bunların toplamıdır' : 'Art arda ' + g.n + ' adet') + '">' +
+    (coin ? g.n + ' kez' : '×' + g.n) + '</span>';
 }
 function feedRowHtml(g, tlOn, noTag) {
   const coin = g.kind === 'coin';
   return '<span class="t" title="' + ago(g.ts) + '">' + g.t + '</span><span class="nm">' + esc(g.item) +
+    (g.fix ? ' <span class="tag fix" title="Bu coin’in satırı mesaj kutusundan okunamadı; tutar cüzdandaki artıştan eklendi (coin sağlaması)">sağlama</span>' : '') +
     (!noTag && (g.kind === 'valuable' || g.kind === 'track' || g.kind === 'unknown') ? ' <span class="tag ' + g.kind + '">' + KIND[g.kind] + '</span>' : '') + '</span>' +
-    '<span class="who">' + esc(g.who) + '</span><span class="q num">' + (g.n > 1 ? '×' + g.n : '') + '</span>' +
+    '<span class="who">' + esc(g.who) + '</span>' + feedQty(g) +
     '<span class="val num">' + (coin ? '+' + fCoin(g.value) : g.value ? fCoin(g.value) : '—') + '</span>' +
     (tlOn ? '<span class="tl num">' + (g.value ? fTL(tlOf(g.value)) : '') + '</span>' : '');
 }
@@ -383,9 +394,18 @@ PAGES.canli = {
     // ---- ek bilgiler
     let h = '';
     if (mine() && x.gold_net != null) h += '<span class="pill"><span class="mut">Altın net</span><b class="' + (x.gold_net >= 0 ? 'good' : 'bad') + '">' + (x.gold_net >= 0 ? '+' : '−') + fCoin(Math.abs(x.gold_net)) + '</b></span>';
-    // Coin sağlaması (4.19, gözlem): mesaj kutusundan sayılan coin ile cüzdandaki coin artışının farkı; sayımı değiştirmez
-    const rc = x.recon, rd = rc ? (rc.shown != null ? rc.shown : rc.diff) : 0;   // shown: birkaç sn'dir değişmeyen fark
-    if (mine() && rc && rc.n > 0) h +='<span class="pill" title="Gözlem: topladığın her coin cüzdanını aynı tutarda artırır. Envanter açıkken cüzdandaki coin artışı ' + fCoin(rc.wallet) + ', aynı sürede mesaj kutusundan sayılan coin ' + fCoin(rc.counted) + '. Fark, okunamayan ya da yanlış okunan coin satırlarını gösterir. Bu sürümde yalnızca ölçülür; sayım değişmez.' + (rc.on ? '' : ' Şu an altın görünmüyor (envanter kapalı): sağlama bekliyor.') + '"><span class="mut">Coin sağlaması</span><b>' + (rd === 0 ? 'tam' : (rd > 0 ? '+' : '−') + fCoin(Math.abs(rd))) + '</b></span>';
+    // Coin sağlaması: mesaj kutusundan sayılan coin ile cüzdandaki coin artışı karşılaştırılır. 4.19: yalnızca ölçülürdü;
+    // 4.21: satırı okunamayan coin cüzdandaki artıştan eklenir (rc.fix; rc.left = düzeltilmemiş kalan fark).
+    const rc = x.recon;
+    if (mine() && rc && rc.n > 0) {
+      const fix = rc.fix || 0, rd = rc.left != null ? rc.left : (rc.shown != null ? rc.shown : rc.diff);   // shown: birkaç sn'dir değişmeyen fark
+      const sgn = v => (v > 0 ? '+' : '−') + fCoin(Math.abs(v));
+      const tip = 'Topladığın her coin cüzdanını aynı tutarda artırır. Envanter açıkken cüzdandaki coin artışı ' + fCoin(rc.wallet) + ', aynı sürede mesaj kutusundan sayılan coin ' + fCoin(rc.counted) + '.' +
+        (rc.fixing === false ? ' Düzeltme kapalı: fark yalnızca ölçülür, sayım değişmez.' : ' Satırı okunamayan coin cüzdandaki artıştan eklenir' + (fix ? ': bu oturumda ' + fInt(rc.fix_n || 0) + ' kez, ' + fCoin(fix) + ' (o sırada drop satırları da kaçmış olabilir).' : '.')) +
+        (rd > 0 ? ' Kalan +' + fCoin(rd) + ': henüz eklenmedi (satırı bekleniyor) ya da düzeltme öncesinden kalan fark.' : rd < 0 ? ' Kalan −' + fCoin(-rd) + ': satırı sayıldı ama cüzdanda karşılığı görülmedi; sayımdan düşülmez.' : '') +
+        (rc.on ? '' : ' Şu an altın görünmüyor (envanter kapalı): sağlama bekliyor.');
+      h += '<span class="pill" title="' + tip + '"><span class="mut">Coin sağlaması</span><b>' + (fix > 0 ? sgn(fix) + ' eklendi' + (rd ? ' · fark ' + sgn(rd) : '') : rd === 0 ? 'tam' : sgn(rd)) + '</b></span>';
+    }
     const tv = mine() ? x.track_me : x.track_value;
     if (tv) h += '<span class="pill"><span class="mut">Kazanç dışı</span><b class="cyan">' + fCoin(tv) + '</b></span>';
     if (!mine() && x.est_on) h += '<span class="pill"><span class="mut">Diğer üyelerin coin’i tahminidir</span></span>';
@@ -820,7 +840,8 @@ const SET = [
   ['Envanter', 'Doluluk ve altın', [
     ['Envanter ve altın', [
       ['inv_enabled', 'Envanteri izle', 'envanter penceresi oyunda açık kalmalı', 'bool'], ['inv_free', 'Kaç boş slot kalınca uyarsın', '0 = tamamen dolunca', 'int'],
-      ['inv_warn_min', 'Dolmadan kaç dk önce haber versin', '0 = kapalı; Telegram\'a bilgi olarak gider', 'int'], ['gold_enabled', 'Envanterdeki altını oku', 'net bakiye değişimi', 'bool']]]]],
+      ['inv_warn_min', 'Dolmadan kaç dk önce haber versin', '0 = kapalı; Telegram\'a bilgi olarak gider', 'int'], ['gold_enabled', 'Envanterdeki altını oku', 'net bakiye değişimi', 'bool'],
+      ['recon_fix', 'Kaçan coin’i cüzdandan tamamla', 'satırı mesaj kutusundan okunamayan coin, envanterdeki altın artışından eklenir (envanter açıkken)', 'bool']]]]],
   ['Masraf', 'Genie, Magic Hammer ve iksirler', [
     ['Masraf hesabı', [
       ['cost_enabled', 'Masrafı hesapla', 'Canlı sayfasında masraf ve net kazanç görünür', 'bool'],

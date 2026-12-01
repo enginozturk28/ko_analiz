@@ -69,6 +69,9 @@ class LineReader(object):
         # fn(satır_görüntüsü, mavi_mi) -> metin | None: satır Tesseract'a gitmeden ÖNCE sorulur (4.20: rakam okuyucu coin
         # satırını şablonlardan okuyabiliyorsa metni döndürür; o satır için Tesseract çağrılmaz)
         self.pre_text = None
+        # Son karede en alttaki satır BEKLETİLDİ mi (yarım / yazısı kesik: bir sonraki satır gelince okunacak). Coin
+        # sağlaması bunu sorar (4.21): satırı bekleyen bir toplama 'kaçtı' sayılıp cüzdandan eklenmesin.
+        self.held_now = False
 
     def reset(self, grid=False):
         """Satır hafızasını siler (görünen satırlar yeniden 'okunmuş' sayılır). grid: kutunun kendisi değişti (bölge
@@ -246,6 +249,7 @@ class LineReader(object):
 
     def read(self, frame, want):
         """want(mavi_mi) -> bool : o satır okunsun mu. Dönüş: [(mavi_mi, metin)]"""
+        self.held_now = False
         if self.crop_right:
             frame = frame[:, :max(40, frame.shape[1] - self.crop_right)]
         H = frame.shape[0]
@@ -391,6 +395,7 @@ class LineReader(object):
             self.stats["last"] = out[-1][1][:40]
         self.prev = (sigs, blue, done, cmpf)
         self._ok_frame = frame
+        self.held_now = bool(held)
         if held:                                              # bekletilen satır henüz okunmadı: 'görüldü' geçmişine girmez
             cur = [(i, sg) for i, sg in cur if i not in held]
         self.blue_hist.appendleft(cur)

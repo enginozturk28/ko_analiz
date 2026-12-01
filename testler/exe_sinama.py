@@ -111,6 +111,8 @@ if info:
         check("4.19 arayüzü: coin sağlaması satırı (gözlem)", "Coin sağlaması" in js and "x.recon" in js)
         check("4.19: rakam okuyucu ayarı var ve açık", cfg.get("digit_shadow") is True, cfg.get("digit_shadow"))
         check("4.20: rakam okuyucu asıl kipte (altını ve coin tutarını o okur)", cfg.get("digit_primary") is True, cfg.get("digit_primary"))
+        check("4.21: sağlama sayımı düzeltir (ayar açık; arayüzde anahtar, 'sağlama' etiketi ve '5 kez' yazımı)",
+              cfg.get("recon_fix") is True and "'recon_fix'" in js and "tag fix" in js and "' kez'" in js, cfg.get("recon_fix"))
         upd = st.get("upd") or {}
         print("  --- güncelleme durumu: %s" % (upd.get("label") or "(henüz denetlenmedi)"))
         if not str(cfg.get("ub_api_id") or "").strip():          # API bilgisi yokken: Telegram'a BAĞLANMADAN hata dönmeli

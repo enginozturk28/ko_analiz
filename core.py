@@ -8,7 +8,7 @@ import cv2
 
 import safeio
 
-VERSION = "4.20"
+VERSION = "4.21"
 FROZEN = getattr(sys, "frozen", False)
 # Ayarlar, raporlar, geçmiş: exe'nin / betiğin yanında. Gömülü dosyalar (Tesseract): exe'nin içinde.
 APP_DIR = os.path.dirname(os.path.abspath(sys.executable if FROZEN else __file__))
@@ -140,6 +140,7 @@ DEFAULT_CONFIG = {
     "digit_shadow": True,   # 4.19: rakam okuyucu çalışsın (öğrenir, Tesseract'la karşılaştırılır)
     "digit_primary": True,  # 4.20: okuyucu hazır olduğunda altını ve coin tutarını O okusun (emin değilse Tesseract);
                             # kapalıysa 4.19'daki gibi yalnızca gölgede çalışır, sayım Tesseract'ındır
+    "recon_fix": True,      # 4.21: satırı okunamayan coin, cüzdandaki artıştan eklensin (kapalıysa sağlama yalnızca ölçülür)
     # güncelleme (depodaki version.json + KO_Takip.exe; 4.17: GitHub)
     "update_check": True, "update_auto": False,
     "update_repo": "https://github.com/enginozturk28/ko_analiz", "update_branch": "main",
@@ -1420,10 +1421,17 @@ def _notes(s):
     if (s.get("cost") or {}).get("party"):
         notes.append("Parti masrafı TAHMİNİDİR: her üyenin senin kadar masraf yaptığı varsayılır "
                      "(senin masrafın × üye sayısı).")
-    if (s.get("recon") or {}).get("n"):
+    rcn = s.get("recon") or {}
+    if rcn.get("n") and (rcn.get("fixing") or rcn.get("fix")):
+        notes.append("Sağlama: topladığın her coin cüzdanını aynı tutarda artırır. Envanter açıkken cüzdandaki coin artışı ile "
+                     "aynı sürede sayılan coin karşılaştırılır; satırı mesaj kutusundan okunamayan coin cüzdandaki artıştan "
+                     "eklenir%s. Satırı sayılıp cüzdanda karşılığı görülmeyen coin sayımdan düşülmez." % (
+                         " (bu oturumda %d kez, %s coin: o sıradaki DROP satırları da kaçmış olabilir)" % (
+                             rcn.get("fix_n", 0), fmt_int(rcn.get("fix", 0))) if rcn.get("fix") else ""))
+    elif rcn.get("n"):
         notes.append("Sağlama (gözlem): topladığın her coin cüzdanını aynı tutarda artırır. Envanter açıkken cüzdandaki coin "
                      "artışı ile aynı sürede sayılan coin karşılaştırılır; fark, okunamayan ya da yanlış okunan satırları "
-                     "gösterir. Bu sürümde yalnızca ölçülür.")
+                     "gösterir. Düzeltme kapalı ('recon_fix'): yalnızca ölçülür.")
     if s["coin_bad"]:
         notes.append("%d coin satırının miktarı okunamadı; toplam coin biraz eksik olabilir." % s["coin_bad"])
     bad = int(s.get("read_bad_sec") or 0)
@@ -1454,7 +1462,13 @@ def build_report(t):
         lines.append("Altın      : %s → %s  (net %s%s, harcamalar dahil)" % (
             fmt_int(s["gold_start"]), fmt_int(s["gold_now"]), "+" if s["gold_net"] >= 0 else "-", fmt_int(abs(s["gold_net"]))))
     rc = s.get("recon") or {}
-    if rc.get("n"):                                          # 4.19 (gözlem): bkz. Tracker.recon_summary
+    if rc.get("n") and (rc.get("fixing") or rc.get("fix")):  # 4.21: sağlama sayımı düzeltir (bkz. Tracker._recon_fix)
+        left = int(rc.get("left") or 0)
+        lines.append("Sağlama    : cüzdandaki coin artışı %s · satırlardan sayılan %s · sağlamadan eklenen %s%s · kalan fark %s" % (
+            fmt_int(rc["wallet"]), fmt_int(rc["counted"]), fmt_int(rc.get("fix", 0)),
+            " (%d kez)" % rc.get("fix_n", 0) if rc.get("fix") else "",
+            "yok" if left == 0 else ("+" if left > 0 else "-") + fmt_int(abs(left))))
+    elif rc.get("n"):                                        # düzeltme kapalı (4.19 / 4.20 davranışı): yalnızca ölçülür
         d = int(rc.get("diff") or 0)
         lines.append("Sağlama    : cüzdandaki coin artışı %s · aynı sürede sayılan coin %s · fark %s  (gözlem; sayımı değiştirmez)" % (
             fmt_int(rc["wallet"]), fmt_int(rc["counted"]), "yok" if d == 0 else ("+" if d > 0 else "-") + fmt_int(abs(d))))

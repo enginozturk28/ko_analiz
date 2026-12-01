@@ -823,6 +823,9 @@ class Engine(object):
                 for t, who, label in (s.get("drops") or [])[-160:]]
         feed += [{"ts": t, "who": s["main"], "item": "%s coin" % core.fmt_int(n), "value": n, "kind": "coin"}
                  for t, n in s.get("coin_feed") or []]
+        # 4.21: satırı okunamayıp cüzdandaki artıştan eklenen coin (akışta 'sağlama' etiketiyle ayrı satırda görünür)
+        feed += [{"ts": t, "who": s["main"], "item": "%s coin" % core.fmt_int(n), "value": n, "kind": "coin", "fix": True}
+                 for t, n in s.get("recon_feed") or []]
         feed.sort(key=lambda x: -x["ts"])
         for f in feed:
             f["t"] = datetime.datetime.fromtimestamp(f["ts"]).strftime("%H:%M:%S")
