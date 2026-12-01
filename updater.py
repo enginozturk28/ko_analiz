@@ -207,6 +207,11 @@ def download(info, dest_dir, progress=None, cancel=None, timeout=30):
                     if progress and time.time() - t_last > 0.2:
                         t_last = time.time()
                         progress(got, total)
+                f.flush()
+                try:
+                    os.fsync(f.fileno())     # diske zorla: yeni exe yerine konduktan hemen sonra elektrik giderse içi boş kalmasın
+                except OSError:
+                    pass
             if info.get("size") and got != info["size"]:
                 raise UpdateError("dosya boyutu tutmuyor (%d / %d bayt) — indirme yarım kalmış olabilir" % (got, info["size"]))
             if _sha256(tmp) != info["sha256"]:

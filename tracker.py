@@ -610,6 +610,11 @@ class Tracker(object):
                 if new:
                     f.write("zaman,tur,deger\n")
                 f.write("\n".join(rows) + "\n")
+                f.flush()
+                try:
+                    os.fsync(f.fileno())                      # (elektrik kesintisinde eklenen satırlar boş kalmasın)
+                except OSError:
+                    pass
         except Exception:
             self.recon_dir = None                             # yazılamıyor: bir daha denenmez
 

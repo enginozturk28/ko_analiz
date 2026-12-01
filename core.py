@@ -6,7 +6,9 @@ import os, re, sys, json, time, difflib, datetime, html, collections, threading
 import numpy as np
 import cv2
 
-VERSION = "4.19"
+import safeio
+
+VERSION = "4.19.1"
 FROZEN = getattr(sys, "frozen", False)
 # Ayarlar, raporlar, geçmiş: exe'nin / betiğin yanında. Gömülü dosyalar (Tesseract): exe'nin içinde.
 APP_DIR = os.path.dirname(os.path.abspath(sys.executable if FROZEN else __file__))
@@ -201,14 +203,21 @@ def _valid_box(v):
             and v[2] > v[0] and v[3] > v[1])
 
 
+def _config_dict(raw):
+    d = json.loads(raw)
+    if not isinstance(d, dict):
+        raise ValueError("ayar dosyası bir sözlük değil")
+    return d
+
+
 def load_config(path):
+    """Ayarlar: varsayılanların üzerine dosyadaki değerler. Dosya yoksa varsayılanlar. Dosya VAR ama okunamıyorsa
+    (elektrik kesintisinde yarım kalmış, elle bozulmuş) bir önceki sağlam sürüm ('<dosya>.onceki') kullanılır ve bozuk
+    dosya '.bozuk' adıyla saklanır (bkz. safeio): 4.19'a kadar bu durumda sessizce varsayılanlara dönülüyor, ilk
+    kayıtta da bütün ayarlar (Telegram, bölgeler, masraf) varsayılanlarla eziliyordu."""
     cfg = json.loads(json.dumps(DEFAULT_CONFIG))
-    try:
-        with open(path, "r", encoding="utf-8") as f:
-            user = json.load(f)
-    except (OSError, ValueError):
-        return cfg
-    if not isinstance(user, dict):
+    user, _src = safeio.load(path, _config_dict)
+    if user is None:
         return cfg
     if "regions" in user and "regions_space" not in user:
         user["regions_space"] = "screen"        # v2.0 ve öncesi: ekran koordinatı
@@ -371,10 +380,8 @@ def normalize_config(cfg):
 
 
 def save_config(path, cfg):
-    tmp = path + ".tmp"
-    with open(tmp, "w", encoding="utf-8") as f:
-        json.dump(cfg, f, ensure_ascii=False, indent=2)
-    os.replace(tmp, path)          # yarım yazılmış ayar dosyası kalmasın
+    """Ayarları dayanıklı yazar: diske zorlanır, bir önceki sürüm '<dosya>.onceki' olarak kalır (bkz. safeio)."""
+    safeio.write(path, json.dumps(cfg, ensure_ascii=False, indent=2), keep=True)
 
 
 def clamp_box(box, W, H, min_w=20, min_h=8):

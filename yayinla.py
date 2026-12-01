@@ -22,7 +22,8 @@ Yayın düzeni (4.19'dan itibaren)
   listesi bilgisi güncellenir).
 
 Depoya GİRMEYENLER (.gitignore): ko_takip.json (Telegram token'ı burada!), durum.json, gecmis.json,
-esyalar.json, oturum_devam.dat, rakam_sablon.dat, Raporlar\\ ve hata kayıtları. Bunlar kişisel veridir.
+esyalar.json, oturum_devam.dat, rakam_sablon.dat, Raporlar\\ ve hata kayıtları; bunların '.onceki' / '.bozuk' / '.tmp'
+kopyaları da (4.19.1: dayanıklı yazım). Bunlar kişisel veridir.
 
 Derlemeden ve yayından önce hızlı testler çalışır (testler/calistir.py --hizli, ~1 dk); biri geçmezse durulur.
 
@@ -39,6 +40,9 @@ EXE = "KO_Takip.exe"
 VERSION_FILE = "version.json"         # 4.18'e kadarki uygulamaların sürüm bilgisi (4.19'da donar)
 MANIFEST_FILE = "surum.json"          # 4.19+: asıl sürüm bilgisi (exe GitHub Releases'te: "release" = etiket)
 PERSONAL = ("ko_takip.json", "durum.json", "gecmis.json", "esyalar.json", "oturum_devam.dat", "rakam_sablon.dat", "Raporlar")
+# kişisel dosyaların yan kopyaları (safeio: bir önceki sürüm / bozuk dosya / yazım sırasındaki geçici dosya).
+# 'ko_takip.json.onceki' içinde de Telegram token'ı vardır.
+PERSONAL_SUFFIX = (".onceki", ".bozuk", ".tmp")
 ARGS = sys.argv[1:]
 YES = "--evet" in ARGS
 
@@ -389,7 +393,7 @@ def unstage(path):
 def commit(msg, release_note=""):
     """Sahnelenmiş değişiklik varsa commit'ler. Dönüş: commit'lenen dosya sayısı."""
     staged = git_out("diff", "--cached", "--name-only").splitlines()
-    bad = [f for f in staged if f.split("/")[0] in PERSONAL]
+    bad = [f for f in staged if f.split("/")[0] in PERSONAL or f.endswith(PERSONAL_SUFFIX)]
     if bad:
         git("reset", "-q", quiet=True, check=False)
         die("kişisel dosyalar eklenmek üzereydi, durduruldu: %s (.gitignore'u kontrol et)" % ", ".join(bad[:5]))

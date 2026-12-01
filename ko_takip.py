@@ -19,6 +19,7 @@ try:
     import ko_telegram as tgmod
     import updater
     import autodetect
+    import safeio
     import runtime
     from runtime import (FROZEN, APP_DIR, CFG_PATH, REPORT_DIR, SHOT_DIR, ERR_LOG, ITEMS_PATH, HISTORY_PATH, STATUS_PATH,
                          CAPTURE_DIAG_PATH, log_error, grab_game, write_capture_diag, save_cfg_file, set_autostart,
@@ -2234,8 +2235,7 @@ class App(tk.Tk):
     def _autosave(self):
         try:
             os.makedirs(REPORT_DIR, exist_ok=True)
-            with open(os.path.join(REPORT_DIR, "_otomatik_kayit.txt"), "w", encoding="utf-8") as f:
-                f.write(core.build_report(self.worker.tracker))
+            safeio.write(os.path.join(REPORT_DIR, "_otomatik_kayit.txt"), core.build_report(self.worker.tracker))
         except Exception:
             log_error("otomatik kayıt", traceback.format_exc())
 

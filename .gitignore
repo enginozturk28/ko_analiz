@@ -12,6 +12,11 @@ hata_kaydi.txt*
 yakalama_teshis.txt
 Raporlar/
 teshis/
+# 4.19.1 (dayanıklı yazım): kişisel dosyaların bir önceki / bozuk kopyaları ve yazım sırasındaki geçici dosyalar
+# ('ko_takip.json.onceki' içinde de Telegram token'ı vardır)
+*.onceki
+*.bozuk
+*.tmp
 
 # --- İkinci Telegram hesabının oturumu (hesabın tam anahtarı): ASLA depoya girmez
 *.session

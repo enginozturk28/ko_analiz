@@ -22,6 +22,8 @@ import os, json, time, pickle, threading, collections
 import numpy as np
 import cv2
 
+import safeio
+
 INK_T = 0.30            # bir piksel bu değerin üstündeyse 'yazı'
 GAP_LOW = 0.25          # sütunun en parlak pikseli bunun altındaysa sütun boştur (harf arası)
 GAP_MIN = 0.45          # ... ya da bunun altında ve iki komşusundan da sönükse (birbirine değen harfler: '4' ile '0')
@@ -416,9 +418,7 @@ def save(reader, path, profile):
     """Öğrenilen şekilleri dosyaya yazar. profile: şekillerin geçerli olduğu görüntü düzeni (ör. '1920x1080@1.10')."""
     try:
         d = dict(reader.dump(), profile=str(profile), saved=time.time())
-        with open(path + ".tmp", "wb") as f:
-            pickle.dump(d, f, protocol=4)
-        os.replace(path + ".tmp", path)
+        safeio.write(path, pickle.dumps(d, protocol=4))      # diske zorlanır (elektrik kesintisinde yarım kalmasın)
         return True
     except Exception:
         return False
@@ -579,9 +579,6 @@ class Shadow(object):
                 out = {"t": time.strftime("%Y-%m-%d %H:%M:%S"), "profile": self.profile, "toplam": sm["total"],
                        "bu_calisma": {k: sm[k] for k in self.FIELDS}, "bilinen_rakam": sm["ready"], "sekil": sm["shapes"],
                        "celiski": sm["conflicts"], "saklanan_ornek": self._n_samples}
-                tmp = os.path.join(self.out_dir, "ozet.json.tmp")
-                with open(tmp, "w", encoding="utf-8") as f:
-                    json.dump(out, f, ensure_ascii=False, indent=1)
-                os.replace(tmp, os.path.join(self.out_dir, "ozet.json"))
+                safeio.write(os.path.join(self.out_dir, "ozet.json"), json.dumps(out, ensure_ascii=False, indent=1))
             except Exception:
                 pass

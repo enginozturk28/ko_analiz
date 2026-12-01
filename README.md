@@ -62,3 +62,5 @@ eski sürümler oradan 4.19'a güncellenir, 4.19 da sonrakileri `surum.json` üz
 
 Kişisel dosyalar (`ko_takip.json`, `gecmis.json`, `esyalar.json`, `durum.json`, `oturum_devam.dat`,
 `rakam_sablon.dat`, `Raporlar\`, ikinci hesabın oturumu `ko_arama.session`) `.gitignore` ile depo dışında tutulur.
+Ayarlar, eşya listesi, geçmiş ve oturum kaydı diske zorlanarak yazılır ve bir önceki sürümleri `<dosya>.onceki`
+adıyla saklanır (`safeio.py`; okunamayan dosya `<dosya>.bozuk` olur). Bu kopyalar da kişiseldir ve depo dışındadır.

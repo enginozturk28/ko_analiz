@@ -7,12 +7,12 @@ güncellemeyi ve fiyat listesini yürütür. Klasik (tkinter) arayüz aynı işl
 
 İş parçacıkları: işçi (oyunu okur) -> self.q -> motor döngüsü (_loop); HTTP istekleri ayrı iş parçacıklarından
 gelir. Paylaşılan durum self.lock altındadır."""
-import os, sys, time, json, queue, base64, pickle, threading, datetime, traceback, collections
+import io, os, sys, time, json, queue, base64, pickle, threading, datetime, traceback, collections
 
 import numpy as np
 import cv2
 
-import core, capture, tracker, itemdb, updater, autodetect, market, overlay, ko_arama
+import core, capture, tracker, itemdb, updater, autodetect, market, overlay, ko_arama, safeio
 import ko_telegram as tgmod
 import tray as traymod
 import runtime as kt           # Worker, grab_game, dosya yolları, hata kaydı (iki arayüzün ortak çalışma zamanı)
@@ -118,12 +118,35 @@ class Engine(object):
             self._resume_boot()
         except Exception:
             kt.log_error("oturum kaydı (açılış)", traceback.format_exc())
+        self._io_notes()                              # açılışta okunamayan dosya oldu mu (ayarlar, eşyalar, geçmiş, oturum)
         self._setup_tray()
         self._t = threading.Thread(target=self._loop, daemon=True)
         self._t.start()
         threading.Thread(target=self._watchdog, name="bekci", daemon=True).start()
 
     # ================================================================== yardımcılar
+    IO_NAMES = {"ko_takip.json": "Ayar dosyası", "esyalar.json": "Eşya listesi", "gecmis.json": "Geçmiş",
+                "oturum_devam.dat": "Oturum kaydı"}
+
+    def _io_notes(self):
+        """Okunamayan (elektrik kesintisinde yarım kalmış, elle bozulmuş) dosyalar için bir kez haber verir: uygulama bir
+        önceki sağlam kayıtla açıldıysa kullanıcı bunu bilmeli (bkz. safeio)."""
+        try:
+            for name, src, bad in safeio.take_notes():
+                what = self.IO_NAMES.get(name, name)
+                if src == "onceki":
+                    msg = "%s okunamadı (elektrik kesintisi ya da bozuk dosya); bir önceki kayıttan yüklendi." % what
+                else:
+                    msg = "%s okunamadı ve bir önceki kaydı da yok; %s." % (
+                        what, "oturuma devam edilemiyor" if name == "oturum_devam.dat" else "varsayılanla açıldı")
+                # (kilitli dosya yerinden oynatılmaz; üzerine yazılacak olursa eski içeriği o zaman '.bozuk' olur)
+                msg += " Bozuk dosya '%s.bozuk' adıyla saklandı." % name if bad else \
+                       " Dosya o an başka bir program tarafından kullanılıyordu."
+                diag(msg)
+                self.event(msg, "warn")
+        except Exception:
+            kt.log_error("dosya bildirimi", traceback.format_exc())
+
     def event(self, text, kind="info", shot=None):
         with self.lock:
             self._ev_id += 1
@@ -162,23 +185,31 @@ class Engine(object):
                       info={"spot": self.cfg.get("spot", ""), "main": snap["main"], "started": snap["started"],
                             "active_sec": int(snap.get("active_sec") or 0), "coins": int(snap["coins"]),
                             "value_me": int(snap["value_me"]), "value_total": int(snap["value_total"])})
-            path = self._resume_path()
-            with open(path + ".tmp", "wb") as f:
-                pickle.dump(st, f, protocol=4)
-            os.replace(path + ".tmp", path)
+            # Diske ZORLANARAK yazılır ve bir önceki kayıt '.onceki' olarak kalır (bkz. safeio). 4.19'a kadar zorlanmıyordu:
+            # 01.12.2026'da elektrik kesilince son kayıt tamamı sıfır bir dosya olarak kaldı ve 21 saatlik oturum kayboldu.
+            safeio.write(self._resume_path(), pickle.dumps(st, protocol=4), keep=True)
             self._resume = self._resume_summary(st)
         except Exception:
             kt.log_error("oturum kaydı", traceback.format_exc())
 
+    @staticmethod
+    def _resume_parse(raw):
+        st = _PlainUnpickler(io.BytesIO(raw)).load()
+        if not isinstance(st, dict):
+            raise ValueError("oturum kaydı bir sözlük değil")
+        return st
+
     def _resume_read(self):
-        """Kayıtlı oturum durumu ya da None (dosya yok / okunamıyor / başka biçim sürümü)."""
+        """Kayıtlı oturum durumu ya da None (dosya yok / okunamıyor / başka biçim sürümü). Dosya var ama okunamıyorsa
+        bir önceki kayıt (en çok RESUME_EVERY sn eski) kullanılır."""
         try:
-            with open(self._resume_path(), "rb") as f:
-                st = _PlainUnpickler(f).load()
-        except OSError:
-            return None
+            st, _src = safeio.load(self._resume_path(), self._resume_parse, binary=True)
         except Exception:
             kt.log_error("oturum kaydı okunamadı", traceback.format_exc())
+            return None
+        finally:
+            self._io_notes()
+        if st is None:
             return None
         if not isinstance(st, dict) or st.get("v") not in tracker.Tracker.STATE_OK or not isinstance(st.get("data"), dict):
             diag("oturum kaydı bu sürümle uyumlu değil; yok sayıldı")
@@ -250,11 +281,7 @@ class Engine(object):
         """Kayıtlı oturumdan vazgeçilir ('Gerek yok'). Raporlanmış oturumun raporu ve Geçmiş kaydı yerinde kalır."""
         with self.lock:
             self._resume = None
-            for p in (self._resume_path(), self._resume_path() + ".tmp"):
-                try:
-                    os.remove(p)
-                except OSError:
-                    pass
+            safeio.remove(self._resume_path())           # yedeğiyle birlikte: vazgeçilen oturum sonradan geri gelmesin
             return True
 
     def resume_finish(self):
@@ -587,8 +614,8 @@ class Engine(object):
                     self.last_autosave = now
                     try:
                         os.makedirs(kt.REPORT_DIR, exist_ok=True)
-                        with open(os.path.join(kt.REPORT_DIR, "_otomatik_kayit.txt"), "w", encoding="utf-8") as f:
-                            f.write(core.build_report(tr))
+                        # (diske zorlanır: 01.12.2026'da oturum kaydı elektrik kesintisinde bozulunca oturum bu metinden kurtarıldı)
+                        safeio.write(os.path.join(kt.REPORT_DIR, "_otomatik_kayit.txt"), core.build_report(tr))
                     except Exception:
                         kt.log_error("otomatik kayıt", traceback.format_exc())
                 if now - self._resume_t >= self.RESUME_EVERY:      # oturuma devam / çökmede kurtarma kaydı

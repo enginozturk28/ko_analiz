@@ -2,15 +2,29 @@
 """Eşya listesi (fiyat, tür, takma adlar) ve oturum geçmişi; ikisi de JSON dosyasında."""
 import os, re, json, time, copy, collections, datetime
 
+import safeio
+
 KINDS = ("normal", "valuable", "track", "junk")
 KIND_LABELS = {"normal": "Normal", "valuable": "Değerli", "track": "Kazanç dışı", "junk": "Değersiz"}
 
 
 def _atomic_write(path, data):
-    tmp = path + ".tmp"
-    with open(tmp, "w", encoding="utf-8") as f:
-        json.dump(data, f, ensure_ascii=False, indent=1)
-    os.replace(tmp, path)
+    """Eşya listesi / geçmiş: diske zorlanarak yazılır, bir önceki sürüm '<dosya>.onceki' olarak kalır (bkz. safeio)."""
+    safeio.write(path, json.dumps(data, ensure_ascii=False, indent=1), keep=True)
+
+
+def _items_doc(raw):
+    d = json.loads(raw)
+    if not (isinstance(d, dict) and isinstance(d.get("items"), list)):
+        raise ValueError("eşya listesinin biçimi tanınmadı")
+    return d
+
+
+def _history_doc(raw):
+    d = json.loads(raw)
+    if not isinstance(d, list):
+        raise ValueError("geçmişin biçimi tanınmadı")
+    return d
 
 
 def parse_price(s):
@@ -81,12 +95,9 @@ class ItemDB(object):
     @classmethod
     def load(cls, path, seed_names=()):
         db = cls(path)
-        data = None
-        try:
-            with open(path, encoding="utf-8") as f:
-                data = json.load(f)
-        except (OSError, ValueError, TypeError):
-            pass
+        # Dosya var ama okunamıyorsa bir önceki sağlam sürüm kullanılır (bkz. safeio); 4.19'a kadar bu durumda yerleşik
+        # listeye dönülüyor ve fiyatları / türleri elle girilmiş liste ilk kayıtta eziliyordu.
+        data = safeio.load(path, _items_doc)[0] if path else None
         if isinstance(data, dict) and isinstance(data.get("items"), list):
             old = int(data.get("v", 1) or 1) < cls.SCHEMA
             for it in data["items"]:
@@ -400,13 +411,11 @@ class History(object):
     def __init__(self, path):
         self.path = path
         self.sessions = []
-        try:
-            with open(path, encoding="utf-8") as f:
-                data = json.load(f)
-            if isinstance(data, list):
-                self.sessions = [s for s in data if isinstance(s, dict) and s.get("id")]
-        except (OSError, ValueError):
-            pass
+        # Dosya var ama okunamıyorsa bir önceki sağlam sürüm kullanılır (bkz. safeio); 4.19'a kadar bu durumda geçmiş boş
+        # açılıyor ve ilk oturum kaydında bütün eski oturumların üzerine yazılıyordu.
+        data = safeio.load(path, _history_doc)[0] if path else None
+        if isinstance(data, list):
+            self.sessions = [s for s in data if isinstance(s, dict) and s.get("id")]
 
     def save(self):
         _atomic_write(self.path, self.sessions)

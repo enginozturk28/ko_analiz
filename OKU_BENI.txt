@@ -1,5 +1,29 @@
-KO TAKIP v4.19 - kullanim
-=========================
+KO TAKIP v4.19.1 - kullanim
+===========================
+
+4.19.1 DUZELTME (ELEKTRIK KESINTISINDE OTURUM, AYARLAR VE GECMIS KAYBOLMAZ)
+- BELIRTI: gece elektrik kesilip bilgisayar kapaninca uygulama acilista 'oturuma devam et' onermedi; saatlerdir suren
+  oturum Gecmis'e de yazilmamisti. Oturum kaydi (oturum_devam.dat) dogru boyutta ama tamami sifirdi.
+- NEDEN: dosyalar 'gecici dosyaya yaz, sonra adini degistir' yontemiyle yaziliyordu ama icerik diske ZORLANMIYORDU.
+  Windows ad degisikligini hemen, icerigi birkac saniye sonra diske isler; arada elektrik giderse dosyanin ici bos
+  kalir. Uygulama cokerse (Windows ayakta) bu olmaz: 4.17'deki 'cokmede oturum kaybolmaz' yalnizca o durumu
+  karsiliyordu. Ayni risk ayar dosyasinda (ko_takip.json), esya listesinde ve gecmiste de vardi; ustelik okunamayan
+  ayar dosyasi sessizce varsayilanlarla, okunamayan gecmis BOS aciliyor ve ilk kayitta eski verinin uzerine
+  yaziliyordu.
+- COZUM:
+    * Oturum kaydi, ayarlar, esya listesi ve gecmis artik diske zorlanarak yazilir: elektrik hangi anda giderse gitsin
+      dosya ya eski ya yeni haliyle TAMDIR.
+    * Bu dort dosyanin bir onceki surumu yaninda '<dosya>.onceki' adiyla durur. Asil dosya yine de okunamazsa (disk
+      hatasi, elle duzenlerken yapilan yazim hatasi) uygulama bir onceki surumle acilir, asil dosyayi ondan onarir ve
+      Olaylar'a haber dusurur. Okunamayan dosya silinmez: '<dosya>.bozuk' adiyla saklanir.
+    * Oturum kaydinin bir onceki surumu en cok 1 dakika eskidir: 'devam et' onerilir, en cok son dakika kaybolur.
+    * Bes dakikada bir yazilan rapor (Raporlar\_otomatik_kayit.txt), rakam sablonlari, saglama kaydi ve guncellemede
+      indirilen yeni exe de diske zorlanir.
+- BILMEN GEREKEN: bir dosyayi SIFIRLAMAK icin silersen '.onceki' kopyasini da sil (ornegin ko_takip.json ve
+  ko_takip.json.onceki). Yalnizca asil dosya silinirse uygulama varsayilanla acilir; '.onceki' yerinde kalir ama
+  kullanilmaz. '.onceki' ve '.bozuk' dosyalari kisiseldir (ayar yedeginde Telegram bilgilerin de vardir): kimseyle
+  paylasma.
+- Sayim, okuma ve arayuz bu surumde degismedi.
 
 4.19 YENILIK (GOZLEM: COIN SAGLAMASI - SAYILAN COIN, CUZDANDAKI ARTISLA KARSILASTIRILIR)
 - Topladigin her coin cuzdanini (envanterdeki altini) ayni tutarda artirir. Uygulama artik mesaj kutusundan

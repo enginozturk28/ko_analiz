@@ -193,6 +193,17 @@ m, v = json.loads(uzakta("surum.json") or b"{}"), json.loads(uzakta("version.jso
 s("sürüm dosyaları ve depodaki exe değişmedi", m.get("version") == "4.20" and v.get("version") == "4.19"
   and hashlib.sha256(uzakta("KO_Takip.exe") or b"").hexdigest() == h419, (m.get("version"), v.get("version")))
 
+# --- 5) kişisel dosyaların yan kopyaları (4.19.1: '<dosya>.onceki' / '.bozuk' / '.tmp') ---
+print("5) kişisel dosyaların yedek kopyaları depoya giremez")
+for yan in ("ko_takip.json.onceki", "gecmis.json.bozuk", "oturum_devam.dat.tmp"):
+    with open(os.path.join(WORK, yan), "w") as f:              # (bu denemede .gitignore'da YOK: betiğin kendi denetimi sınanır)
+        f.write('{"tg_token": "gizli"}')
+    code, out = sh(sys.executable, os.path.join(WORK, "yayinla.py"), "--sadece-kod", "--not", "yan dosya", "--evet", "--fiyat-yok")
+    s("%s: betik durur, dosya uzak depoya gitmez" % yan, code != 0 and "kişisel dosyalar" in out and uzakta(yan) is None, out[-200:])
+    os.remove(os.path.join(WORK, yan))
+gi = open(os.path.join(KOK, ".gitignore"), encoding="utf-8").read().split("\n")
+s("gerçek .gitignore yan kopyaları yok sayıyor (*.onceki, *.bozuk, *.tmp)", all(x in gi for x in ("*.onceki", "*.bozuk", "*.tmp")))
+
 # ====================================================================== B) updater.py (taklit sunucu)
 print("B) uygulama tarafı: sürüm bilgisi ve indirme adresi")
 exe19, exe20 = b"MZ" + b"x19" * 5000, b"MZ" + b"x20" * 6000
