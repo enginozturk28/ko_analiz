@@ -317,24 +317,36 @@ def find_docked(frame, scale=1.0):
         return dx, yy
 
     # Sekme yazıları: sağda All / Status / Item / System (mesaj kutusunun altında), solda Whisper / Shout / Party /
-    # Clan / Alliance / Chatroom (sohbet yazı alanının altında). İki kutu da alta aynı hizada tutunur; alt kenar,
-    # bulunan TÜM sekme yazılarının ortancasından hesaplanır (tek bir yazının kaymış okunması sonucu bozmasın).
+    # Clan / Alliance / Chatroom (sohbet yazı alanının altında).
     rdx, ry = anchor([(key, W - ex * k) for key, ex in RIGHT_TABS], False, 4 * k)
     ldx, ly = anchor([(key, ex * k) for key, ex in LEFT_TABS], True, 0)
-    ys = sorted(ry + ly)
     home = int(round(H - 73 * k))                    # kutular yerindeyken (ekranın altına yaslı) alt kenarları
-    y1 = int(round(ys[len(ys) // 2] - 8 * k)) if ys else home
-    # Kutular yerindeyse (ekranın altına yaslı) sekme yazısının birkaç piksel farklı okunması gerçek bir taşınma
-    # değil OCR oynamasıdır: bilinen konuma oturt. (Alt kenar birkaç piksel yukarı kayarsa en yeni satır kırpılır.)
-    if abs(y1 - home) <= 8:
-        y1 = home
+
+    def bottom(ys):
+        """Sekme yazılarının ortancasından kutunun alt kenarı (tek bir yazının kaymış okunması sonucu bozmasın).
+        Kutu yerindeyse (ekranın altına yaslı) sekme yazısının birkaç piksel farklı okunması gerçek bir taşınma
+        değil OCR oynamasıdır: bilinen konuma oturtulur."""
+        if not ys:
+            return home
+        y = int(round(sorted(ys)[len(ys) // 2] - 8 * k))
+        return home if abs(y - home) <= 8 else y
+
+    # 4.19.2: her kutunun alt kenarı KENDİ sekme yazılarından bulunur. 4.19.1'e kadar iki tarafın yazıları birlikte
+    # oylanıyordu ('iki kutu da alta aynı hizada tutunur'): sohbet tarafı (altı yazı) çoğunlukta olduğu için mesaj
+    # kutusunun yerini de o belirliyordu. Sohbet kutusu oyunda başka bir yükseklikte durabilir: gerçek bir oyunda
+    # (ölçek 1.0) sol sekmeler 13 piksel yukarıdaydı, mesaj kutusu bölgesi 11 piksel yukarıda bulundu ve alt kenarı
+    # EN YENİ satırı ortasından kesti; coin ve drop satırlarının yarısı sayılmadı.
+    y1 = bottom(ry) if ry else bottom(ly)
+    yc = bottom(ly) if ly else y1
     box = _clip([W - 491 * k, y1 - 272 * k, W - 2, y1], W, H)
     fit = fit_log_box(frame, box)                 # kutu oyunda genişletilmiş / daraltılmış olabilir
-    out["log"] = (fit or box, FOUND if (ry or fit) else DEFAULT)
+    box = fit or box
+    box = fit_log_bottom(frame, box, k) or box    # (emniyet) alt kenar yine de bir satırı kesiyorsa aşağı alınır
+    out["log"] = (box, FOUND if (ry or fit) else DEFAULT)
     dx = sorted(ldx)[len(ldx) // 2] if ldx else 0
     if abs(dx) <= 8:
         dx = 0
-    out["chat"] = (_clip([193 * k + dx, y1 - 163 * k, 570 * k + dx, y1], W, H), FOUND if ly else DEFAULT)
+    out["chat"] = (_clip([193 * k + dx, yc - 163 * k, 570 * k + dx, yc], W, H), FOUND if ly else DEFAULT)
     return out
 
 
@@ -398,6 +410,67 @@ def fit_log_box(frame, box, pad=8):
     if abs(nx - int(box[0])) < 4 or int(box[2]) - nx < 200:
         return None
     return [nx, int(box[1]), int(box[2]), int(box[3])]
+
+
+def fit_log_bottom(frame, box, scale=1.0):
+    """Mesaj kutusu bölgesinin alt kenarı EN ALTTAKİ yazı satırını kesiyorsa kenar o satırın altına alınır.
+    Dönüş: yeni kutu ya da None (kesilen satır yok / emin olunamadı).
+
+    Neden (4.19.2): en yeni satır hep en alttadır. Bölgenin alt kenarı onu keserse satır yarım okunur ve sayılmaz;
+    gerçek bir oturumda coin ve drop satırlarının yarısı böyle kayboldu (bkz. find_docked). Bölge elle de böyle
+    çizilebilir. Takip sırasında Follower bunu düzenli denetler: bölge kendiliğinden düzelir.
+    Kesilen şeyin bir MESAJ SATIRI olduğundan emin olunur:
+      * kenarın üstünde en az çeyrek satır yüksekliğinde yazı vardır (kutunun altındaki sekme yazıları kenardan SONRA
+        başlar: kenar onlara değse de üstünde yazı olmaz),
+      * yazı öbeği bir satırdan yüksek değildir,
+      * üstündeki satırlarla aynı x'ten başlar (mesaj satırları sola yaslıdır; sekme yazıları başka yerde başlar).
+    Kenar en çok bir satır aşağı iner ve altındaki ilk yazıya (sekme çubuğu) girmez."""
+    H, W = frame.shape[:2]
+    x0, y0, x1, y1 = [int(v) for v in box]
+    P = 16.0 * float(scale or 1.0)                   # satır aralığı (ölçek 1.0'da 16 piksel)
+    xa, xb = max(0, x0), min(W, max(x0 + 40, x1 - 38))
+    ya, yb = max(0, y1 - int(round(5 * P))), min(H, y1 + int(round(1.6 * P)))
+    e0 = y1 - ya                                     # kenarın şerit içindeki piksel satırı
+    if e0 < int(P) or yb - y1 < 3 or xb - xa < 80:
+        return None
+    m = core.text_mask(frame[ya:yb, xa:xb])
+    on = m.sum(axis=1) >= 2
+    if not (on[e0 - 1] and on[e0]):
+        return None                                  # kenar yazıyı kesmiyor
+    a = e0 - 1
+    while a > 0 and on[a - 1]:
+        a -= 1
+    e = e0
+    while e < len(on) and on[e]:
+        e += 1
+    if e >= len(on) or e0 - a < max(3, int(round(0.25 * P))) or e - a > 1.3 * P:
+        return None
+
+    def left(s, t):
+        cols = np.flatnonzero(m[s:t].sum(axis=0) >= 2)
+        return int(cols[0]) if len(cols) else None
+
+    lefts, i = [], 0
+    while i < a:                                     # kenarın üstündeki tam satırların başladığı x
+        if not on[i]:
+            i += 1
+            continue
+        s = i
+        while i < a and on[i]:
+            i += 1
+        if 0.4 * P <= i - s <= 1.3 * P and s > 0:
+            x = left(s, i)
+            if x is not None:
+                lefts.append(x)
+    x = left(a, e)
+    if len(lefts) < 2 or x is None or abs(x - sorted(lefts)[len(lefts) // 2]) > 6:
+        return None
+    ny = max(a + int(round(P)), e + 1)               # satırın hücresinin sonu (alt uzantılar için pay)
+    nxt = next((j for j in range(e, len(on)) if on[j]), None)
+    if nxt is not None:
+        ny = min(ny, nxt - 1)                        # altındaki yazıya (sekme çubuğu) girme
+    ny = min(H, ya + ny)
+    return [x0, y0, x1, ny] if ny - y1 >= 2 else None
 
 
 def _log_rows(frame, box):
@@ -579,7 +652,9 @@ class Follower(object):
                     out["inventory"], out["gold"] = inv[0], inv[1]
         if now - self._log_t >= self.LOG_EVERY and cfg["regions"].get("log"):
             self._log_t = now
-            fit = fit_log_box(frame, cfg["regions"]["log"])
+            # genişlik (4.10) ve alt kenar (4.19.2: en alttaki satırı kesen bölge kendiliğinden düzelir)
+            fit = fit_log_box(frame, cfg["regions"]["log"]) or \
+                fit_log_bottom(frame, cfg["regions"]["log"], cfg.get("ui_scale"))
             if fit and fit == self._log_new:              # iki denetim üst üste aynı sonucu verdi: gerçekten değişmiş
                 out["log"], self._log_new = fit, None
             else:

@@ -39,6 +39,10 @@ class LineReader(object):
     HIST = 4                        # önceki kaç karenin satırlarıyla karşılaştırılır
     RUN_MIN = 4                     # kısmi hizalama: kutunun dibinden yukarı art arda en az bu kadar satır birebir eşleşmeli
     HOLD_MAX = 8                    # altta yarım görünen satır en çok bu kadar kare bekletilir (sonra olduğu gibi okunur)
+    # Bir satırın yazı yüksekliğinin (alt uzantılarıyla: g, p, y) satır aralığına oranı: 16 px aralıkta 13 px, 18 px'te
+    # 14 px. En alttaki satırın görünen kısmı bundan kısaysa yazısı KESİKTİR ('Picked up' -> 'Picked un', 'got' -> 'aot'
+    # ya da daha kötüsü): olduğu gibi okunmaz, yukarı kayana kadar bekletilir (bkz. _held).
+    FULL = 0.8
 
     def __init__(self, crop_right=38):
         self.crop_right = crop_right
@@ -55,7 +59,8 @@ class LineReader(object):
         self.gaps = 0
         self.cache = collections.deque(maxlen=300)        # (imza, metin)
         self.stats = {"rows": 0, "blue": 0, "ocr": 0, "align_fail": 0, "last": "", "cached": 0,
-                      "skipped": 0, "late": 0, "pitch": 0.0, "veto": 0, "giveup": 0, "partial": 0, "held": 0}
+                      "skipped": 0, "late": 0, "pitch": 0.0, "veto": 0, "giveup": 0, "partial": 0, "held": 0,
+                      "cut": 0}                # cut: en alttaki satırın yazısının kesik göründüğü kare sayısı
         self._hold = None               # altta yarım görünen, bekletilen satır: [imza, kaç karedir]
         self._ok_frame = None           # son hizalanan kare (teşhis için)
         self.on_giveup = None           # teşhis: fn(son_hizalanan_kare, şimdiki_kare) — hizalamadan vazgeçildiğinde
@@ -216,15 +221,21 @@ class LineReader(object):
                     break
         return seen
 
-    def _held(self, sig):
+    def _held(self, sig, cut=False):
         """Altta yarım görünen satır bekletilsin mi? Aynı satır HOLD_MAX kareden uzun bekliyorsa (kutu kaymıyor:
-        ardından yeni satır gelmedi) artık bekletilmez, olduğu gibi okunur."""
+        ardından yeni satır gelmedi) artık bekletilmez, olduğu gibi okunur.
+        cut: satırın YAZISI kesik (bölgenin alt kenarı harflerin içinden geçiyor; bkz. FULL). Böyle bir satır olduğu
+        gibi okunursa yanlış okunur, sayılmaz ve 'okundu' işaretlendiği için yukarı kayıp tam göründüğünde de
+        okunmaz: KAYBOLUR. 4.19.1'e kadar her yarım satır HOLD_MAX kare (2 sn) sonra olduğu gibi okunuyordu: satırlar
+        arası 2 saniyeyi geçtikçe (gerçek oyunda sık sık) en yeni satır kayboluyordu; bölgenin alt kenarı 4 piksel
+        yukarıda kalan bir oturumda coin ve drop satırlarının yarısı sayılmadı. Kesik satır artık süresiz bekletilir;
+        bir sonraki satır gelince yukarı kayar ve tam hâliyle okunur."""
         h = self._hold
         if h is not None and _strict(h[0], sig) <= 8.0:
             h[1] += 1
         else:
             self._hold = h = [sig, 1]
-        if h[1] > self.HOLD_MAX:
+        if h[1] > self.HOLD_MAX and not cut:
             self._hold = None
             return False
         return True
@@ -324,11 +335,16 @@ class LineReader(object):
             # Altta yarım görünen yeni satır: oyun, kutunun yüksekliği satır aralığının tam katı değilse EN YENİ satırı
             # yarım çizer (alt uzantılar kesik: 'Picked up' -> 'Picked un', 'got' -> 'aot' okunur ve satır sayılmaz).
             # Bir sonraki satır gelince yukarı kayıp tam görünür; o zaman okunur. Kutu kaymıyorsa HOLD_MAX kare sonra
-            # olduğu gibi okunur.
-            if b >= H - 1 and tops[i] - 1 + P > H and self._held(sigs[i]):
-                self.stats["held"] += 1
-                held.add(i)
-                continue
+            # olduğu gibi okunur; yazısı kesikse (görünen kısım bir satırın yazı yüksekliğinden kısa) hiç 'olduğu gibi'
+            # okunmaz: bir sonraki satır gelene kadar bekletilir.
+            if b >= H - 1 and tops[i] - 1 + P > H:
+                cut = H - max(0, tops[i]) < int(round(self.FULL * p))
+                if cut:
+                    self.stats["cut"] += 1
+                if self._held(sigs[i], cut):
+                    self.stats["held"] += 1
+                    held.add(i)
+                    continue
             if i in seen:                                     # hizalama yanılsa bile: bu satır zaten görülmüştü
                 done[i] = True
                 self.stats["veto"] += 1

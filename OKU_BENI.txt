@@ -1,5 +1,45 @@
-KO TAKIP v4.19.1 - kullanim
+KO TAKIP v4.19.2 - kullanim
 ===========================
+
+4.19.2 DUZELTME (MESAJ KUTUSU BOLGESI EN YENI SATIRI KESIYORDU: COIN VE DROPLARIN YARISI SAYILMIYORDU)
+- BELIRTI: oyunun arayuz olcegi 1.0 iken (varsayilan olcek) uygulama mesaj kutusunu 11 piksel yukarida buldu. Bolgenin
+  alt kenari en alttaki (en yeni) satiri ortasindan kesti: 25 dakikada cuzdan 172.000 coin artarken 98.000 coin
+  sayildi; drop satirlarinin da yarisi kacti. 'Coin saglamasi' gostergesi (4.19) farki aninda gosterdi.
+- NEDEN 1 (bolge bulma): mesaj kutusunun alt kenari, alttaki BUTUN sekme yazilarinin (solda sohbet: Whisper, Shout,
+  Party...; sagda mesaj kutusu: All, Status, Item, System) ortancasindan hesaplaniyordu. Sohbet tarafinda alti yazi
+  vardir: yeri o belirliyordu. Sohbet kutusu oyunda baska bir yukseklikte durabiliyor (13 piksel yukaridaydi).
+- NEDEN 2 (okuyucu): altta yarim gorunen satir 2 saniye bekletilip 'oldugu gibi' okunuyordu. Yazisi kesik satir yanlis
+  okunur ve sayilmaz; 'okundu' isaretlendigi icin yukari kayip tam gorundugunde de okunmaz. Satirlar arasi 2 saniyeyi
+  gectikce (gercek oyunda sik sik) en yeni satir kayboluyordu.
+- COZUM:
+    * Mesaj kutusunun yeri artik KENDI sekme yazilarindan bulunur; sohbet kutusu da kendi sekmelerinden.
+    * Alt kenari bir satiri kesen bolge takip sirasinda kendiliginden asagi alinir (yaklasik 25 saniyede; Olaylar'a
+      'bolge guncellendi' duser). Elle cizilmis bolgeler icin de gecerlidir.
+    * Okuyucu, yazisi kesik satiri artik 'oldugu gibi' OKUMAZ: bir sonraki satir gelip onu yukari kaydirana kadar
+      bekletir, sonra tam haliyle okur. Kesik bolgeyle bile satir kaybolmaz (yalnizca bir satir gec sayilir).
+    * Sorun bir dakikadan uzun surerse (otomatik izleme kapali, kutunun alti taninamadi) Olaylar'a bir kez
+      'en alt satir kesiliyor' uyarisi duser.
+- OLCUM (ayni oturumdan 200 saniyelik gercek kayit): eski bolge + eski okuyucu 32 coin satirinin 17'sini, 11 dropun
+  5'ini sayiyordu. Yeni bolgeyle 32 / 32 ve 11 / 11; toplam coin cuzdandaki artisa esit (24.040). Eski kesik bolgeyle
+  bile yeni okuyucu 31 / 32 sayiyor (kalan biri kaydin son satiri: ardindan satir gelmedi).
+- SENIN YAPMAN GEREKEN: yok. Bolgen kesikse uygulama kendisi duzeltir; Kurulum'da 'Otomatik bul' da dogru bulur.
+
+4.19.2 DUZELTME (PARTI PANELINDE YANLIS OKUNAN AD 'YENI UYE' OLARAK KALIYORDU)
+- BELIRTI: raporda 'INaughtyHartery', 'Navabtytvater', 'SilentBosslh' gibi, birkac bin coin'lik tahmini coin almis
+  'uyeler' goruluyordu. Bunlar gercek uyelerin (NaughtyHunter, SilentBoss) parti panelindeki bozuk okunuslariydi.
+- NEDEN: 4.18'den beri panelde ayni yazimla tekrar tekrar okunan bilinmeyen ad yeni uye sayilir (parti kendiliginden
+  taninsin diye). Panel yazisi oyun dunyasinin ustunde durur; ayni bozuk okuma ust uste gelebilir. 4.17'nin ikiz ad
+  kurali (2+ harf uzun ad baska kisidir: PressDreas / PressDreasen) sonuna 'lh' eklenmis adi da ayri kisi sayiyordu.
+- COZUM:
+    * Slotundaki kesinlesmis uyeye cok benzeyen okuma (SilentBoss -> SilentBosslh) o uyenin kendisidir: kisi acilmaz.
+    * Bambaska ama tutarli bir yazim o an yine yeni uye sayilir (gercek bir degisim olabilir). Kisi sayisi degismeden
+      ayni slotta, bu oturumda dropu olan bir uye okunursa ve o ad hic dogrulanmadiysa (drop satirinda gecmedi, 10
+      dakikadan kisa gorundu) bozuk okumaydi: tahmini coin'i o uyeye tasinir, ad listeden silinir, ayni yazim bir
+      daha kisi acmaz.
+    * Bozuk okuma Ayarlar'daki 'bilinen adlar'dan partide olmayan birine eslenirse de (NaughtyThief'in slotunda
+      'PressNaughtyThief') ayni kural gecerlidir: tahmini coin'i asil uyeye tasinir (bilinen ad listede kalir).
+    * Drop satirinda gorulmus, uzun sure partide kalmis ya da kisi sayisi degiserek ayrilmis uyelere dokunulmaz.
+- Eski oturumlarin raporlarindaki bu adlar degismez.
 
 4.19.1 DUZELTME (ELEKTRIK KESINTISINDE OTURUM, AYARLAR VE GECMIS KAYBOLMAZ)
 - BELIRTI: gece elektrik kesilip bilgisayar kapaninca uygulama acilista 'oturuma devam et' onermedi; saatlerdir suren

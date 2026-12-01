@@ -68,8 +68,10 @@ def render(lines, pitch, scale, cap, first_top, H, anchor="alt", cover=None, noi
 
 
 def run(name, pitch, mix, frames=260, seed=1, max_step=3, first_top=5, cap_ratio=0.68, H=272, anchor="alt", cycle=False,
-        covers=()):
-    """covers: [(ilk_kare, son_kare, y0, y1)] — o karelerde kutunun [y0, y1) satırları örtülür."""
+        covers=(), seyrek=None):
+    """covers: [(ilk_kare, son_kare, y0, y1)] — o karelerde kutunun [y0, y1) satırları örtülür.
+    seyrek: verilirse her 'seyrek' karede TEK satır gelir (gerçek oyundaki gibi: satırlar arasında saniyeler geçer;
+    en yeni satır kutunun dibinde uzun süre bekler)."""
     rnd = random.Random(seed)
     # oyundaki gibi: büyük harf yüksekliği satır aralığının ~2/3'ü; alt uzantılı satır altındakine neredeyse değer
     scale = round(cap_ratio * pitch) / float(cv2.getTextSize("A", cv2.FONT_HERSHEY_SIMPLEX, 1.0, 1)[0][1])
@@ -109,7 +111,7 @@ def run(name, pitch, mix, frames=260, seed=1, max_step=3, first_top=5, cap_ratio
         add(-1)
     got = []
     for fr in range(frames):
-        for _ in range(rnd.choice([0, 0, 1, 1, 2, max_step])):
+        for _ in range((1 if fr % seyrek == 0 else 0) if seyrek else rnd.choice([0, 0, 1, 1, 2, max_step])):
             add(fr)
         cov = next(((y0, y1) for a, b, y0, y1 in covers if a <= fr <= b), None)
         for blue, text in r.read(render(lines, pitch, scale, cap, first_top, H, anchor, cov, noise), lambda b: True):
@@ -166,6 +168,12 @@ res = [
     # 4.14: kutunun üst yarısı bir süre başka pencereyle örtülür (beceri penceresi, ipucu kutusu)
     run("üstü örtülen kutu, 16 px", 16, 0.4, seed=43, covers=[(60, 75, 0, 120), (150, 170, 0, 150)]),
     run("üstü örtülen kutu + döngü, 16 px", 16, 0.5, seed=47, cycle=True, covers=[(60, 75, 0, 120), (150, 170, 0, 150)]),
+    # 4.19.2: satırlar SEYREK gelirken (aralarında 3 sn) en yeni satır altta kesik. 4.19.1'e kadar kesik satır 2 sn sonra
+    # 'olduğu gibi' okunuyor, yanlış okunup kayboluyordu (gerçek oturumda coin ve drop satırlarının yarısı).
+    run("seyrek akış, son satırın yazısı kesik, 16 px", 16, 0.6, frames=520, seed=53, first_top=2, H=330, anchor="ust", seyrek=12),
+    run("seyrek akış, son satır yarım (2), 16 px", 16, 0.6, frames=520, seed=59, first_top=2, H=333, anchor="ust", seyrek=12),
+    run("seyrek akış, yalnızca dibi eksik, 16 px", 16, 0.6, frames=520, seed=61, first_top=2, H=335, anchor="ust", seyrek=12),
+    run("seyrek akış, son satır kesik, 18 px", 18, 0.6, frames=520, seed=67, first_top=2, H=300, anchor="ust", seyrek=12),
 ]
 print("okuyucu sınamaları:", "TAMAM" if all(res) else "HATA")
 sys.exit(0 if all(res) else 1)

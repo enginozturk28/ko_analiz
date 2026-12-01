@@ -8,7 +8,7 @@ import cv2
 
 import safeio
 
-VERSION = "4.19.1"
+VERSION = "4.19.2"
 FROZEN = getattr(sys, "frozen", False)
 # Ayarlar, raporlar, geçmiş: exe'nin / betiğin yanında. Gömülü dosyalar (Tesseract): exe'nin içinde.
 APP_DIR = os.path.dirname(os.path.abspath(sys.executable if FROZEN else __file__))
@@ -857,6 +857,15 @@ class NameBook(object):
             key = self.party.add(nm)
             self.soft.add(key)
         return ("p", key)
+
+    def drop(self, key):
+        """Panelden öğrenilmiş ve hiç doğrulanmamış (soft) bir üyeyi defterden siler: adı, başka bir üyenin bozuk
+        okunuşuydu (bkz. Tracker._panel_ghosts). Kesinleşmiş ya da elle sabitlenmiş üyeler silinmez. Dönüş: silindi mi."""
+        if key and key[0] == "p" and key[1] in self.soft and key[1] not in self.party.fixed:
+            self.party.spell.pop(key[1], None)
+            self.soft.discard(key[1])
+            return True
+        return False
 
     def respell(self, key, nm):
         """Panelden öğrenilmiş (soft) üyenin yazımını değiştirir (panelde çoğunluk başka yazımda / drop satırında görüldü)."""

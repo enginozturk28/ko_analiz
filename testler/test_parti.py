@@ -252,4 +252,116 @@ ekran_adi(tr, "SilentArcher", 2)
 panel(tr, ["SilentArcher", "SamGG", "NaughtyThief"], tekrar=4, can={2: 10})
 ev = [e[2] for e in tr.snapshot()["events"]]
 s_("liste boşsa herkes izlenir", any(e.startswith("NaughtyThief canı") for e in ev) and tr.snapshot()["state"]["hp"], ev)
+print("14) Kesinleşmiş üyenin slotunda bozuk okuma: hayalet üye oluşmaz / kalmaz (4.19.2)")
+
+
+def uclu():
+    """Üç kişilik parti; iki üye de drop satırında doğrulanmış (adları kesin)."""
+    t = takipci()
+    ekran_adi(t, "SilentArcher", 2)
+    panel(t, ["SilentArcher", "NaughtyThief", "SilentBoss"], tekrar=4)
+    satirlar(t, "SilentBoss got Wings of Harpy", "NaughtyThief got Wings of Harpy")
+    return t
+
+
+adlar = lambda t: sorted(t.names.party.spell)
+tr = uclu()
+panel(tr, ["SilentArcher", "NaughtyThief", "SilentBosslh"], tekrar=5)     # adın sonuna simge parçası 'harf' diye eklenmiş
+s_("slottaki kesin üyeye çok benzeyen okuma o üyedir: yeni kişi açılmaz", uyeler(tr)[2] == ("SilentBoss", True)
+   and adlar(tr) == ["NaughtyThief", "SilentArcher", "SilentBoss"], (uyeler(tr), adlar(tr)))
+satirlar(tr, "Picked up 100 Coins")
+s_("tahmini coin gerçek üyeye yazılır", tr.snapshot()["coin_est"] == {"NaughtyThief": 100, "SilentBoss": 100}, tr.snapshot()["coin_est"])
+panel(tr, ["SilentArcherl", "NaughtyThief", "SilentBoss"], tekrar=5)
+s_("kendi adının bozuk okunuşu da sensin (kendine tahmini coin yazılmaz)", uyeler(tr)[0] == ("SilentArcher", True)
+   and [m["me"] for m in tr.snapshot()["party_hp"]] == [True, False, False] and "SilentArcherl" not in adlar(tr), uyeler(tr))
+
+tr = uclu()
+panel(tr, ["SilentArcher", "NaughtyThief", "Navabtytvater"], tekrar=5)    # hiç benzemeyen ama tutarlı bozuk okuma (son 6 okumanın 5'i)
+s_("bambaşka tutarlı bir yazım o an yeni üye sayılır (gerçek bir değişim olabilir)", uyeler(tr)[2] == ("Navabtytvater", True), uyeler(tr))
+satirlar(tr, "Picked up 100 Coins")
+s_("o sürede tahmini coin o ada yazılır", tr.snapshot()["coin_est"].get("Navabtytvater") == 100, tr.snapshot()["coin_est"])
+panel(tr, ["SilentArcher", "NaughtyThief", "SilentBoss"], tekrar=6)       # asıl üye aynı slota geri döndü
+s = tr.snapshot()
+s_("asıl üye geri dönünce o ad ona katılır: hayalet kişi kalmaz, tahmini coin'i taşınır", uyeler(tr)[2] == ("SilentBoss", True)
+   and "Navabtytvater" not in s["items"] and s["coin_est"] == {"NaughtyThief": 100, "SilentBoss": 100}
+   and "Navabtytvater" not in adlar(tr), (uyeler(tr), list(s["items"]), s["coin_est"], adlar(tr)))
+panel(tr, ["SilentArcher", "NaughtyThief", "Navabtytvater"], tekrar=6)    # aynı bozuk okuma yinelendi
+s_("aynı bozuk yazım bir daha kişi açmaz", uyeler(tr)[2] == ("SilentBoss", True) and "Navabtytvater" not in adlar(tr), (uyeler(tr), adlar(tr)))
+
+tr = uclu()
+t0 = time.time()
+panel(tr, ["SilentArcher", "NaughtyThief", "YeniUye"], tekrar=5, now=t0)  # SilentBoss çıktı, yerine (aynı slota) başkası girdi
+satirlar(tr, "Picked up 100 Coins")
+panel(tr, ["SilentArcher", "NaughtyThief"], tekrar=4, now=t0 + 60)         # YeniUye ayrıldı (kişi sayısı değişti)
+panel(tr, ["SilentArcher", "NaughtyThief", "SilentBoss"], tekrar=4, now=t0 + 120)
+s = tr.snapshot()
+s_("kişi sayısı değişerek ayrılan üye gerçektir: katılmaz, tahmini coin'i onda kalır", s["coin_est"].get("YeniUye") == 100
+   and "YeniUye" in s["items"] and uyeler(tr)[2] == ("SilentBoss", True), (s["coin_est"], list(s["items"])))
+
+tr = uclu()
+t0 = time.time()
+panel(tr, ["SilentArcher", "NaughtyThief", "UzunKalan"], tekrar=5, now=t0)
+satirlar(tr, "Picked up 100 Coins")
+panel(tr, ["SilentArcher", "NaughtyThief", "UzunKalan"], tekrar=2, now=t0 + tr.GHOST_LIFE + 60)   # 10 dakikadan uzun süre partide
+panel(tr, ["SilentArcher", "NaughtyThief", "SilentBoss"], tekrar=6, now=t0 + tr.GHOST_LIFE + 120)
+s = tr.snapshot()
+s_("uzun süre partide kalmış ad gerçek üyedir: yerine eski üye gelse de katılmaz", s["coin_est"].get("UzunKalan") == 100
+   and uyeler(tr)[2] == ("SilentBoss", True), (s["coin_est"], uyeler(tr)))
+
+tr = uclu()
+panel(tr, ["SilentArcher", "NaughtyThief", "Gercekuye"], tekrar=5)
+satirlar(tr, "Picked up 100 Coins", "Gercekuye got Mirage Dagger")        # drop satırında doğrulandı
+panel(tr, ["SilentArcher", "NaughtyThief", "SilentBoss"], tekrar=6)
+s = tr.snapshot()
+s_("drop satırında görülmüş ad gerçek üyedir: katılmaz", s["items"].get("Gercekuye") == {"Mirage Dagger": 1}
+   and s["coin_est"].get("Gercekuye") == 100, (dict(s["items"]), s["coin_est"]))
+
+tr = takipci()
+ekran_adi(tr, "SilentArcher", 2)
+panel(tr, ["SilentArcher", "Xqzwvkpt"], tekrar=3)                         # boş slotta ilk okuma bozuk (önceki üye yok)
+satirlar(tr, "Picked up 100 Coins", "NaughtyThief got Wings of Harpy")    # gerçek üye drop satırından tanındı
+panel(tr, ["SilentArcher", "NaughtyThief"], tekrar=6)
+s = tr.snapshot()
+s_("ilk okuması bozuk olan slotta kesin üye okununca bozuk ad ona katılır", "Xqzwvkpt" not in s["items"]
+   and s["coin_est"] == {"NaughtyThief": 100} and "Xqzwvkpt" not in adlar(tr), (list(s["items"]), s["coin_est"], adlar(tr)))
+tr = uclu()
+panel(tr, ["SilentArcher", "NaughtyThief", "Navabtytvater"], tekrar=5)    # ilk bozuk okuma
+satirlar(tr, "Picked up 100 Coins")
+panel(tr, ["SilentArcher", "NaughtyThief", "iNadgheyHunrer"], tekrar=5)   # sonra başka bir bozuk okuma (aynı slot)
+satirlar(tr, "Picked up 100 Coins")
+panel(tr, ["SilentArcher", "NaughtyThief", "SilentBoss"], tekrar=6)
+s = tr.snapshot()
+s_("art arda iki farklı bozuk okuma da asıl üyeye katılır", s["coin_est"] == {"NaughtyThief": 200, "SilentBoss": 200}
+   and adlar(tr) == ["NaughtyThief", "SilentArcher", "SilentBoss"], (s["coin_est"], adlar(tr)))
+print("15) Bozuk okuma, Ayarlar'daki partide olmayan bir 'bilinen ad'a eşlenirse (4.19.2)")
+BILINEN = "NaughtyThief, SilentBoss, PressNaughtyThief"        # başka karakter takımının adı da listede
+tr = takipci(members=BILINEN)
+ekran_adi(tr, "SilentArcher", 2)
+panel(tr, ["SilentArcher", "NaughtyThief", "SilentBoss"], tekrar=4)
+satirlar(tr, "Picked up 100 Coins", "SilentBoss got Wings of Harpy", "NaughtyThief got Wings of Harpy")
+panel(tr, ["SilentArcher", "PressNaughtyThief", "SilentBoss"], tekrar=5)   # NaughtyThief'in slotu yanlış ada eşlendi
+s_("o an slot o bilinen ada geçer (gerçek bir değişim de olabilir)", uyeler(tr)[1] == ("PressNaughtyThief", True), uyeler(tr))
+satirlar(tr, "Picked up 100 Coins")
+s_("o sürede tahmini coin o ada yazılır; asıl üyeninki yerinde durur", tr.snapshot()["coin_est"] == {"NaughtyThief": 100, "SilentBoss": 200,
+                                                                                               "PressNaughtyThief": 100}, tr.snapshot()["coin_est"])
+panel(tr, ["SilentArcher", "NaughtyThief", "SilentBoss"], tekrar=6)
+s = tr.snapshot()
+s_("asıl üye (dropu olan) aynı slota dönünce tahmini coin ona taşınır; listede hayalet kalmaz", s["coin_est"] == {"NaughtyThief": 200, "SilentBoss": 200}
+   and "PressNaughtyThief" not in s["items"], (s["coin_est"], list(s["items"])))
+s_("Ayarlar'daki bilinen ad defterde kalır (silinmez)", "PressNaughtyThief" in tr.names.party.spell, sorted(tr.names.party.spell))
+
+tr = takipci(members=BILINEN)                                  # aynı durum, ama henüz kimsenin dropu yok
+ekran_adi(tr, "SilentArcher", 2)
+panel(tr, ["SilentArcher", "NaughtyThief", "SilentBoss"], tekrar=4)
+satirlar(tr, "Picked up 100 Coins")
+panel(tr, ["SilentArcher", "PressNaughtyThief", "SilentBoss"], tekrar=5)
+satirlar(tr, "Picked up 100 Coins")
+s_("dropu olmayan gerçek üye, yerine okunan ada KATILMAZ (hangisinin gerçek olduğu henüz belli değil)",
+   tr.snapshot()["coin_est"] == {"NaughtyThief": 100, "SilentBoss": 200, "PressNaughtyThief": 100}, tr.snapshot()["coin_est"])
+panel(tr, ["SilentArcher", "NaughtyThief", "SilentBoss"], tekrar=6)
+s_("üye geri döndü ama henüz drop satırında doğrulanmadı: beklenir", tr.snapshot()["coin_est"].get("PressNaughtyThief") == 100, tr.snapshot()["coin_est"])
+satirlar(tr, "NaughtyThief got Wings of Harpy")
+panel(tr, ["SilentArcher", "NaughtyThief", "SilentBoss"])
+s_("üye drop satırında doğrulanınca yanlış adın tahmini coin'i ona taşınır", tr.snapshot()["coin_est"] == {"NaughtyThief": 200, "SilentBoss": 200},
+   tr.snapshot()["coin_est"])
 s_.bitir()

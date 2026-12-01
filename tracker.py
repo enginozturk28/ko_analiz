@@ -139,6 +139,8 @@ class Tracker(object):
             # vazgeçme, biten sorun dönemlerinin toplam süresi
             self._giveups = collections.deque()
             self._giveup_n = self.log_reader.stats["giveup"]
+            # en alttaki satır bölgenin alt kenarında kesik mi (bkz. _cut_health): sayaç, art arda kesik kare, son an
+            self._cut_n, self._cut_run, self._cut_t, self._cut_warned = self.log_reader.stats.get("cut", 0), 0, 0.0, False
             self.read = {"since": 0.0, "last": 0.0, "bad_sec": 0.0}
             self._flags = {}                 # durum -> onu 'var' sayan kaynaklar (ölüm: "dialog" yazısı, "hp" can 0)
             self._pos = {"dc": 0, "dead": 0}
@@ -736,6 +738,7 @@ class Tracker(object):
         self._save_lines("log", [t for _b, t in lines])
         now = time.time()
         self._read_health(st["giveup"], now)
+        self._cut_health(st.get("cut", 0), now)
         with self.lock:
             for blue, text in lines:
                 if blue or not only_blue:
@@ -786,6 +789,29 @@ class Tracker(object):
                 q.clear()
                 self.log("okuma", "Mesaj kutusu yeniden izlenebiliyor (yaklaşık %s izlenemedi; o sürede gelen satırlar "
                                   "kaçmış olabilir)" % core.fmt_dur(max(1, d)))
+
+    CUT_WARN = 240                   # en alttaki satır bu kadar karede kesik görünürse (saniyede 4 turda ~1 dk) haber verilir
+
+    def _cut_health(self, cut, now):
+        """Bölgenin alt kenarı EN ALTTAKİ satırı kesiyor mu? (4.19.2)
+
+        En yeni satır hep en alttadır; bölge onu ortasından keserse yarım okunur. Gerçek bir oturumda (ölçek 1.0, bölge
+        11 piksel yukarıda bulunmuştu) coin ve drop satırlarının yarısı böyle kayboldu. Artık okuyucu böyle bir satırı
+        yukarı kayana kadar bekletir (kaybetmez; bkz. LineReader._held) ve bölge izleme kenarı kendiliğinden aşağı alır
+        (autodetect.fit_log_bottom). İkisi de sorunu çözemiyorsa (otomatik izleme kapalı, kutunun altı tanınamadı)
+        satırlar hep bir sonraki satır gelince sayılır: oturumda bir kez haber verilir."""
+        new = cut - self._cut_n
+        self._cut_n = cut
+        if new > 0:
+            self._cut_run += new
+            self._cut_t = now
+        elif now - self._cut_t > 60.0:
+            self._cut_run = 0
+        if self._cut_run >= self.CUT_WARN and not self._cut_warned:
+            self._cut_warned = True
+            self.log("okuma", "Mesaj kutusunun en alt satırı bölgenin alt kenarında kesiliyor: satırlar ancak bir sonraki "
+                              "satır gelince sayılabiliyor. Kurulum'da mesaj kutusu bölgesinin alt kenarını birkaç piksel "
+                              "aşağı al.")
 
     def read_bad_seconds(self):
         """Mesaj kutusunun bu oturumda izlenemediği toplam süre (süren sorun dahil)."""
@@ -1283,6 +1309,8 @@ class Tracker(object):
             for s in slots:
                 raw = raw_names.get(s["slot"])
                 key = self.names.match(raw)[0] if raw else None
+                if key is None and raw:
+                    key = self._panel_alias(s["slot"], raw)   # o slottaki kesin üyenin bozuk okunuşu mu
                 pn["votes"].setdefault(s["slot"], collections.deque(maxlen=12)).append((key, raw))
         out, used = {}, set()
         strength = lambda s: -sum(1 for k, _r in pn["votes"].get(s["slot"], ()) if k)
@@ -1295,30 +1323,121 @@ class Tracker(object):
             elif not key and prev and any(k == prev for k, _r in list(pn["votes"].get(slot, ()))[-6:]):
                 key = prev                      # son okumalarda oylar eşit / kararsız: son kararı koru
             if key and key not in used:
+                if key != prev:
+                    self._panel_arrival(slot, key, prev)
                 pn["last"][slot] = key
                 used.add(key)
                 self._panel_spelling(slot, key)
                 out[slot] = (key, self._disp(key), None)
             else:
                 out[slot] = (None, "Üye %d" % (slot + 1), hint)
+        self._panel_ghosts(out)
         return out
 
     def _panel_member(self, slot, raw, prev, used):
         """Panelde tutarlı okunan bilinmeyen adı üye olarak deftere ekler; kişi anahtarını döndürür. (kilit altında)
         Slotun önceki kişisi de panelden öğrenilmişse ve adı hiçbir drop satırında doğrulanmadıysa (hâlâ 'soft'), o ad
         bu adın bozuk okunuşuydu: eskisi yenisine katılır (tahmini coin'i ve zayıf benzerlikle ona yazılmış dropları
-        taşınır), listede hayalet kişi kalmaz."""
+        taşınır), listede hayalet kişi kalmaz.
+        Slotun önceki kişisi KESİNLEŞMİŞ bir üyeyse yeni ad onun bozuk okunuşu olabilir: kimin yerine geldiği not edilir
+        (bkz. _panel_arrival), o üye slota geri dönerse yeni ad ona katılır (bkz. _panel_ghosts)."""
         key = self.names.add_panel(raw)
         if key is None:
             return None
         v = self._pn["votes"][slot]
         self._pn["votes"][slot] = collections.deque(((key if r == raw else k, r) for k, r in v), maxlen=v.maxlen)
+        now = time.time()
         if prev and prev != key and prev not in used and prev[0] == "p" and prev[1] in self.names.soft \
                 and prev != self.main_key:
             self._move_person(prev, key)
             self.names.merge(prev, key)
+            b = (self._pn.get("born") or {}).pop(prev, None)    # bozuk okuma başka bir bozuk okumaya döndü: kökeni aynı
+            if b and key not in self._mine() and not self.items.get(key):
+                self._pn["born"].setdefault(key, [b[0], slot, b[2], now, self._pn["n"]])
         self._dirty()
         return key
+
+    def _panel_arrival(self, slot, key, prev):
+        """Bir slota YENİ biri oturdu: panelde ilk kez görülen ya da o slottaki üyenin yerini alan ad. Gerçek bir üye mi,
+        yoksa o slottaki üyenin bozuk okunuşu mu olduğu sonradan anlaşılır (bkz. _panel_ghosts); kimin yerine geldiği not
+        edilir: [yerini aldığı üye ya da None, slot, geliş, son görülme, o andaki kişi sayısı]. (kilit altında)
+        Bozuk okuma iki yoldan 'üye' olur: aynı bozuk yazım üst üste okununca yeni kişi açılır ('Navabtytvater'), ya da
+        bozuk okuma Ayarlar'daki 'bilinen adlar'dan birine eşlenir (partide olmayan 'PressNaughtyThief'). İkisi de
+        burada kaydedilir. Kendi karakterin ve bu oturumda dropu olan üyeler şüpheli değildir: kaydedilmez."""
+        born = self._pn.setdefault("born", {})
+        if key in born or key in self._mine() or self.items.get(key):
+            return
+        b = born.get(prev) if prev else None            # yerini aldığı ad da şüpheliyse köken onunkidir
+        now = time.time()
+        born[key] = [b[0] if b else prev, slot, now, now, self._pn["n"]]
+
+    ALIAS_MIN = 0.8                  # panel okuması slotun kesin üyesine en az bu kadar benziyorsa onun bozuk okunuşudur
+    GHOST_LIFE = 600.0               # panelden öğrenilmiş ad bu süreden uzun partide kaldıysa gerçek üyedir (katılmaz)
+
+    def _panel_alias(self, slot, raw):
+        """Bilinen hiçbir üyeye bağlanamayan panel okuması, o SLOTTAKİ kesinleşmiş üyenin bozuk okunuşu mu? Öyleyse o
+        üyenin anahtarı, değilse None. (kilit altında)
+
+        Panel yazısı oyun dünyasının üstünde durur; adın sonuna simge / çerçeve parçası 'harf' diye eklenebilir
+        ('SilentBoss' -> 'SilentBosslh'). 4.17'nin ikiz ad kuralı (2+ harf uzun ad başka kişidir: 'PressDreas' /
+        'PressDreasen') böyle okumayı o üyeye bağlamaz; aynı bozuk yazım üç kez okununca da 4.18 onu YENİ ÜYE sayıyordu:
+        listede hayalet kişiler oluşuyor, tahmini coin onlara yazılıyordu. İkiz adlar aynı anda partideyken herkes
+        KENDİ slotunda kendi adıyla okunur; slot değişmeden gelen çok benzer bir yazım ise o slottaki üyenin kendisidir.
+        Daha önce hayalet olduğu anlaşılmış bir yazım (bkz. _panel_ghosts) doğrudan asıl üyeye bağlanır."""
+        d = core._nk(core._clean_name(raw))
+        if len(d) < 4:
+            return None
+        k = (self._pn.get("alias") or {}).get(d)
+        if k is not None and k[1] in self.names.party.spell:
+            return k
+        prev = self._pn["last"].get(slot)
+        if not prev or prev[0] != "p" or prev[1] in self.names.soft or prev[1] not in self.names.party.spell:
+            return None
+        return prev if core._ratio(d, core._nk(self.names.display(prev))) >= self.ALIAS_MIN else None
+
+    def _panel_ghosts(self, out):
+        """Panelde yanlış okunup 'üye' sayılmış adları asıl üyeye geri katar. (kilit altında)
+
+        Bir slotta tutarlı ama bilinmeyen bir yazım okunursa ('NaughtyHunter' -> 'Navabtytvater') ya da okuma partide
+        olmayan bilinen bir ada eşlenirse ('PressNaughtyThief') bunun gerçek bir üye mi yoksa bozuk okuma mı olduğu o
+        an bilinemez: ad slota oturur ve tahmini coin alır. Sonra KİŞİ SAYISI DEĞİŞMEDEN aynı slotta, bu oturumda drop
+        satırında doğrulanmış bir üye okunursa (slotun asıl üyesi geri döndü) ve o ad hiç doğrulanmadıysa (hiçbir drop
+        satırında geçmedi, kısa süre göründü) bozuk okumaydı: tahmini coin'i o üyeye taşınır; panelden öğrenilmiş ad
+        defterden silinir ve aynı yazım bir daha kişi açmaz (Ayarlar'daki bilinen ad defterde kalır).
+        Kişi sayısı değiştiyse üye gerçekten ayrılmıştır: dokunulmaz. Slotta henüz doğrulanmamış biri varsa beklenir.
+        4.18 - 4.19.1'de böyle adlar raporda birkaç bin coin'lik 'üyeler' olarak kalıyordu."""
+        born = self._pn.get("born")
+        if not born:
+            return
+        now, n = time.time(), self._pn["n"]
+        at = {k: slot for slot, (k, _d, _h) in out.items() if k}
+        mine = self._mine()
+        for s, (a, slot, t0, t1, n0) in list(born.items()):
+            if self.items.get(s) or s in mine or t1 - t0 > self.GHOST_LIFE:
+                del born[s]                                   # drop satırında doğrulandı / uzun süredir partide: gerçek kişi
+                continue
+            if s in at:
+                born[s][1], born[s][3], born[s][4] = at[s], now, n      # hâlâ panelde
+                continue
+            if n != n0 or now - t1 > self.GHOST_LIFE:
+                del born[s]                                   # kişi sayısı değişti (gerçekten ayrıldı) / çoktandır yok
+                continue
+            x = out.get(slot, (None,))[0]
+            if x is None or x[0] != "p" or x[1] in self.names.soft or (a is not None and x != a):
+                continue                                      # slot okunamıyor ya da başka şüpheli ad var: beklenir
+            if not (self.items.get(x) or x == self.main_key):
+                continue                                      # slottaki üye henüz drop satırında doğrulanmadı: beklenir
+            del born[s]
+            soft = s[0] == "p" and s[1] in self.names.soft
+            alias = core._nk(self.names.display(s))
+            self._move_person(s, x)
+            if soft and self.names.drop(s):
+                self._pn.setdefault("alias", {})[alias] = x
+            for sl, v in list(self._pn["votes"].items()):
+                self._pn["votes"][sl] = collections.deque(((x if k == s else k, r) for k, r in v), maxlen=v.maxlen)
+            if x == self.main_key:
+                self._uncredit(x)                             # kendine tahmini coin yazılmaz
+            self._dirty()
 
     def _panel_spelling(self, slot, key):
         """Panelden öğrenilmiş (henüz drop satırında görülmemiş) üyenin yazımı paneldeki çoğunluk okumasını izler:
@@ -1904,7 +2023,7 @@ class Tracker(object):
             "uyari": s["dbg"].get("warn") or "",
             "oyun_kare_hizi": s["dbg"].get("fps_game", {}),
             "log_okuma": {k: self.log_reader.stats.get(k) for k in ("rows", "pitch", "align_fail", "giveup", "partial", "held",
-                                                                    "late", "veto", "skipped", "ocr")},
+                                                                    "cut", "late", "veto", "skipped", "ocr")},
             "coin_satiri": self.coin_lines, "kesilen_mob": s["mobs"],
             "baslangic": datetime.datetime.fromtimestamp(s["started"]).isoformat(timespec="seconds"),
             "sure_sn": s["active_sec"],

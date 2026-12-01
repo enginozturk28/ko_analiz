@@ -1,0 +1,98 @@
+# -*- coding: utf-8 -*-
+"""Mesaj kutusu bölgesi ve okuyucu, GERÇEK oyun kareleriyle (uzun test; Tesseract ve yerel veri gerekir). 4.19.2.
+
+Veri depoda yoktur (testler/veri/, başka oyuncuların adlarını içerir); yoksa test atlanır:
+  olcek100_1/   arayüz ölçeği 1,0: mesaj kutusu kareleri ÇEVRESİYLE (log_*.png, her yanda pay), altın alanı
+                (altin_*.png), tam kareler (tam_*.png), meta.json. 200 saniyelik gerçek farm: 32 coin satırı, 11 drop.
+  olcek110_1/   arayüz ölçeği 1,1: tam kareler (tam_*.png)
+
+O oturumda uygulama mesaj kutusunu [1509, 724, 1918, 996] olarak bulmuştu: alt kenar en yeni satırı ortasından
+kesiyor (satırlar 988-998 arasında), coin satırlarının 32'de 17'si sayılıyordu. Denetlenen:
+1) bölge bulma artık kutuyu satır kesmeyecek yerde buluyor; eski kesik bölge kendiliğinden onarılıyor
+2) okuyucu, ESKİ kesik bölgeyle bile satır kaybetmiyor (yalnızca kaydın son satırı, ardından satır gelmediği için bekler)
+3) düzeltilmiş bölgeyle her coin satırı sayılıyor ve toplam, cüzdandaki artışa eşit"""
+import os, sys, glob, json, time
+sys.dont_write_bytecode = True
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import ortak
+from ortak import Sayac
+import numpy as np
+import core, autodetect as ad
+
+s = Sayac()
+D = os.path.join(ortak.VERI, "olcek100_1")
+if not ortak.tesseract_var():
+    s.atla("Tesseract yok: gerçek karelerle bölge / okuyucu ölçümü yapılamadı")
+    s.bitir()
+if not os.path.exists(os.path.join(D, "meta.json")):
+    s.atla("testler/veri/olcek100_1 yok (yerel kayıt): gerçek karelerle bölge / okuyucu ölçümü yapılamadı")
+    s.bitir()
+meta = json.load(open(os.path.join(D, "meta.json"), encoding="utf-8"))
+ESKI, pad, frames = meta["regions"]["log"], meta["pad"], meta["frames"]
+x_off, y_off = ESKI[0] - pad[0], ESKI[1] - pad[1]          # mesaj kutusu kesitinin ekrandaki yeri
+
+
+def kesiyor(fr, box):
+    """Kutunun alt kenarı bir yazı satırını kesiyor mu (kenarın üstünde en az 3 piksel yazı olan öbek)."""
+    x0, _y0, x1, y1 = box
+    on = core.text_mask(fr[y1 - 40:min(fr.shape[0], y1 + 24), x0:x1 - 38]).sum(axis=1) >= 2
+    if not (on[39] and on[40]):
+        return False
+    a = 39
+    while a > 0 and on[a - 1]:
+        a -= 1
+    return 40 - a >= 3
+
+
+print("1) bölge bulma (tam kareler)")
+tam = sorted(glob.glob(os.path.join(D, "tam_*.png")))
+s("ölçek 1,0 tam kareleri var", len(tam) >= 3, len(tam))
+for p in tam[:4]:
+    fr = ortak.oku(p)
+    r = ad.detect(fr)
+    lb = r["regions"]["log"]
+    ad_ = os.path.basename(p)
+    s("%s: eski bölge son satırı kesiyordu (veri doğru)" % ad_, kesiyor(fr, ESKI))
+    s("%s: mesaj kutusu satır kesmeyecek yerde bulunur (alt kenar 1007)" % ad_, lb[3] == 1007 and not kesiyor(fr, lb) and r["info"]["log"]["how"] == ad.FOUND, lb)
+    fit = ad.fit_log_bottom(fr, ESKI, 1.0)
+    s("%s: eski kesik bölge kendiliğinden onarılır (alt kenar 1004, başka kenar değişmez)" % ad_,
+      fit == ESKI[:3] + [1004] and not kesiyor(fr, fit), fit)
+for p in sorted(glob.glob(os.path.join(ortak.VERI, "olcek110_1", "tam_*.png")))[:2]:
+    fr = ortak.oku(p)
+    lb = ad.detect(fr)["regions"]["log"]
+    s("%s (ölçek 1,1): bölge dünkü yerinde, onarım gerekmiyor" % os.path.basename(p), lb == [1462, 701, 1918, 1000]
+      and ad.fit_log_bottom(fr, lb, 1.098) is None, lb)
+
+print("2) okuyucu (200 saniyelik gerçek kayıt)")
+gfiles = sorted(glob.glob(os.path.join(D, "altin_*.png")))
+g0 = next((v for v in (core.read_gold(ortak.oku(f)) for f in gfiles[:12]) if v), None)
+g1 = next((v for v in (core.read_gold(ortak.oku(f)) for f in reversed(gfiles[-12:])) if v), None)
+cuzdan = (g1 - g0) if g0 and g1 else None
+s("cüzdandaki artış okundu", bool(cuzdan) and 15000 < cuzdan < 40000, (g0, g1))
+
+
+def oynat(box, adim=0.25):
+    """Kareleri uygulamanın hızıyla (saniyede 4 tur) gerçek takipçiden geçirir: (coin satırı, coin, drop, okuyucu sayaçları)."""
+    tr = ortak.takipci(main="SilentArcher", inv_enabled=False, gold_enabled=False)
+    x0, y0, x1, y1 = box[0] - x_off, box[1] - y_off, box[2] - x_off, box[3] - y_off
+    last = frames[0][1] - adim
+    for num, t in frames:
+        if t - last < adim:
+            continue
+        last = t
+        tr.process_log(np.ascontiguousarray(ortak.oku(os.path.join(D, "log_%05d.png" % num))[y0:y1, x0:x1]))
+    tr._flush_pending(time.time() + 99)
+    sn = tr.snapshot()
+    return sn["coin_lines"], sn["coins"], sum(sum(c.values()) for c in sn["items"].values()), dict(tr.log_reader.stats), [a for _t, a in tr.coin_log]
+
+
+iyi = oynat([ESKI[0], 712, ESKI[2], 1004])
+s("düzeltilmiş bölge: her coin satırı sayılır, toplam cüzdandaki artışa eşit", iyi[1] == cuzdan and iyi[0] >= 30 and iyi[3]["cut"] == 0,
+  (iyi[0], iyi[1], cuzdan))
+bulunan = oynat([ESKI[0], 735, ESKI[2], 1007])
+s("bölge bulmanın şimdi verdiği kutu: aynı sonuç", bulunan[:3] == iyi[:3], (bulunan[:3], iyi[:3]))
+kesik = oynat(ESKI)
+s("eski kesik bölge: okuyucu satır kaybetmez (yalnızca kaydın son satırı bekler)", kesik[4] == iyi[4][:-1] and kesik[2] == iyi[2]
+  and kesik[3]["giveup"] == 0, (kesik[0], iyi[0], kesik[2], iyi[2]))
+s("... kesik satır 'olduğu gibi' okunmak yerine bekletilmiştir", kesik[3]["cut"] > 50 and kesik[3]["held"] >= kesik[3]["cut"], kesik[3])
+s.bitir()
