@@ -7,6 +7,6 @@
   "notes": "Coin sağlaması (gözlem): envanter açıkken sayılan coin cüzdandaki artışla karşılaştırılır, fark Canlı sayfasında görünür (sayım değişmez); altın yalnızca değişince okunur (işlemci yükü azalır); rakamları şeklinden tanıyan yeni okuyucu arka planda denenir (sayımı etkilemez); güncellemeler artık GitHub Releases'ten iner (4.19 köprü sürümdür, yapman gereken bir şey yok)",
   "prices": {
     "file": "esyalar.varsayilan.json",
-    "sha256": "0fb49d6c9328662042438134423cef6e91a68154b360f41b2f2666411eec4624"
+    "sha256": "39fdd82a74c719c138211653ea82a3c0e63d0ff745fc833fa84316b70d04a9f3"
   }
 }
