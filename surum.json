@@ -1,13 +1,13 @@
 {
-  "version": "4.20",
-  "date": "2026-12-01 14:43",
+  "version": "4.21",
+  "date": "2026-12-01 17:46",
   "exe": "KO_Takip.exe",
-  "size": 126290341,
-  "sha256": "d02706b9122d208be5e63dfa9c1cbf18c142fdd3fc9548c1fd2682068ea56f23",
-  "notes": "Altını ve coin tutarını artık uygulamanın kendi rakam okuyucusu okur, Tesseract yedekte: arayüz ölçeği 1.0'da 'Altın net'in aniden çöküp düzelmesi ve sağlamadaki sahte harcamalar biter (sayım ve arayüz değişmedi); parti panelinde seçili üyenin çerçevesi adın sonuna harf eklemez",
+  "size": 126298114,
+  "sha256": "ca46b5be121953d6c952949aa9dd6445ed0b492df69a93d06bf49b6fc7f2a0da",
+  "notes": "Satırı mesaj kutusundan okunamayan coin artık cüzdandaki (envanterdeki altın) artıştan tamamlanır; 5 dakikada 3 kez olursa 'coin satırları okunamıyor' uyarısı gelir (envanter açık olmalı; Ayarlar > Envanter'den kapatılabilir). Canlı akışta art arda coin satırları '×5' yerine '5 kez' yazar",
   "prices": {
     "file": "esyalar.varsayilan.json",
-    "sha256": "0fb49d6c9328662042438134423cef6e91a68154b360f41b2f2666411eec4624"
+    "sha256": "39fdd82a74c719c138211653ea82a3c0e63d0ff745fc833fa84316b70d04a9f3"
   },
-  "release": "v4.20"
+  "release": "v4.21"
 }
