@@ -109,7 +109,7 @@
    "aliases": [],
    "junk": false,
    "name": "Blessed Elemental Scroll",
-   "price": 997777,
+   "price": 999998,
    "track": false,
    "valuable": true
   },
@@ -143,7 +143,7 @@
    "aliases": [],
    "junk": false,
    "name": "Blessed Upgrade Scroll",
-   "price": 2347000,
+   "price": 2344000,
    "track": false,
    "valuable": true
   },
@@ -328,7 +328,7 @@
    "aliases": [],
    "junk": false,
    "name": "Elixir Staff",
-   "price": 999999,
+   "price": 799999,
    "track": false,
    "valuable": true
   },
@@ -526,7 +526,7 @@
    "aliases": [],
    "junk": false,
    "name": "Iron Bow",
-   "price": 2877777,
+   "price": 2749990,
    "track": false,
    "valuable": true
   },
@@ -534,7 +534,7 @@
    "aliases": [],
    "junk": false,
    "name": "Iron Impact",
-   "price": 1795000,
+   "price": 1750000,
    "track": false,
    "valuable": true
   },
@@ -551,7 +551,7 @@
    "bg": 0,
    "junk": false,
    "name": "Kekuri Ring",
-   "price": 12999999,
+   "price": 13750000,
    "track": false,
    "valuable": true
   },
@@ -982,7 +982,7 @@
    "aliases": [],
    "junk": false,
    "name": "Raptor",
-   "price": 6150000,
+   "price": 5600000,
    "track": false,
    "valuable": true
   },
@@ -1089,7 +1089,7 @@
    "aliases": [],
    "junk": false,
    "name": "Shard",
-   "price": 13000000,
+   "price": 14200000,
    "track": false,
    "valuable": true
   },
