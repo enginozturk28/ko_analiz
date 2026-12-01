@@ -1,13 +1,13 @@
 {
-  "version": "4.19.2",
-  "date": "2026-12-01 11:52",
+  "version": "4.20",
+  "date": "2026-12-01 14:43",
   "exe": "KO_Takip.exe",
-  "size": 126284924,
-  "sha256": "28386e5db4670d352b4406e84d7ca37c051f0278af27373dc286ae119b54dc65",
-  "notes": "Mesaj kutusu bölgesi en yeni satırı kesmez: kutu kendi sekmelerinden bulunur, kesik bölge kendiliğinden düzelir ve yazısı kesik satır bekletilip tam hâliyle okunur (arayüz ölçeği 1.0'da coin ve drop satırlarının yarısı sayılmıyordu); parti panelinde yanlış okunan ad artık hayalet üye olarak kalmaz",
+  "size": 126290341,
+  "sha256": "d02706b9122d208be5e63dfa9c1cbf18c142fdd3fc9548c1fd2682068ea56f23",
+  "notes": "Altını ve coin tutarını artık uygulamanın kendi rakam okuyucusu okur, Tesseract yedekte: arayüz ölçeği 1.0'da 'Altın net'in aniden çöküp düzelmesi ve sağlamadaki sahte harcamalar biter (sayım ve arayüz değişmedi); parti panelinde seçili üyenin çerçevesi adın sonuna harf eklemez",
   "prices": {
     "file": "esyalar.varsayilan.json",
-    "sha256": "c81280a3ca4098afe7f6867aaf81a27d54fe20b3fa55a11e8b36c690de2a2709"
+    "sha256": "0fb49d6c9328662042438134423cef6e91a68154b360f41b2f2666411eec4624"
   },
-  "release": "v4.19.2"
+  "release": "v4.20"
 }
