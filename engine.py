@@ -749,6 +749,7 @@ class Engine(object):
                     "mine": s.get("mine") or [s["main"]], "main_src": s.get("main_src", ""),
                     "coins_party": s.get("coins_party", s["coins"]), "value_me": s["value_me"], "value_total": s["value_total"],
                     "gold_net": s.get("gold_net"), "gold_now": s.get("gold_now"), "rates": core.rates(s),
+                    "recon": s.get("recon"),                 # coin sağlaması (4.19, gözlem): bkz. Tracker.recon_summary
                     "track_value": sum((s.get("track_value") or {}).values()),
                     "track_me": sum((s.get("track_value") or {}).get(n, 0) for n in (s.get("mine") or [s["main"]])),
                     "me": {k: s["me"].get(k) for k in ("seen", "hp", "mp", "cur", "max")},

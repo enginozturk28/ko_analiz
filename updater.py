@@ -2,20 +2,30 @@
 """KO Takip — otomatik güncelleme (GitHub ya da Forgejo/Gitea deposu üzerinden, ek kütüphane yok).
 
 Nasıl çalışır
-  1) Depodaki version.json okunur:  {"version": "4.3", "exe": "KO_Takip.exe", "size": N, "sha256": "...", "notes": "..."}
-  2) Sürüm daha yeniyse KO_Takip.exe indirilir; boyutu ve SHA-256 özeti version.json ile karşılaştırılır.
+  1) Depodaki sürüm bilgisi okunur:  {"version": "4.3", "exe": "KO_Takip.exe", "size": N, "sha256": "...", "notes": "..."}
+     Önce surum.json'a bakılır (4.19+); yoksa version.json'a (4.18'e kadarki düzen, başka depolar).
+  2) Sürüm daha yeniyse KO_Takip.exe indirilir; boyutu ve SHA-256 özeti sürüm bilgisiyle karşılaştırılır.
      Tutmuyorsa dosya atılır, hiçbir şey değişmez.
   3) Uygulama kapanır; küçük bir yardımcı betik eski exe'yi KO_Takip.eski.exe yapar, yenisini yerine koyar
      ve uygulamayı yeniden açar. Bir şey ters giderse eski exe geri konur.
 Ayarlar, eşya listesi, geçmiş ve raporlar exe'nin yanındaki ayrı dosyalardır; güncelleme bunlara dokunmaz.
-Yayınlama tarafı: yayinla.py exe'yi oluşturur, version.json'u yazar ve depoya gönderir."""
+
+Exe nerede durur (4.19)
+  4.18'e kadar exe deponun içindeydi (Git LFS). GitHub'ın ücretsiz LFS kotası aylık 10 GiB indirme / 10 GiB depolamadır;
+  indirme kotası dolunca ay sonuna kadar kimse güncelleyemez, eski exe'ler de depodan silinemez. 4.19'dan itibaren exe
+  GitHub Releases'e yüklenir (boyut ve indirme sınırı yok): surum.json'daki "release" alanı sürümün etiketidir, exe
+  <depo>/releases/download/<etiket>/KO_Takip.exe adresinden iner. version.json ve depodaki exe 4.19'da DONAR (köprü
+  sürüm): 4.18 ve öncesi oradan 4.19'a güncellenir, 4.19 da sonraki sürümleri surum.json'dan görür.
+Yayınlama tarafı: yayinla.py exe'yi oluşturur, GitHub Releases'e yükler, surum.json'u yazar ve depoya gönderir."""
 import os, re, sys, json, time, hashlib, tempfile, subprocess, urllib.request, urllib.error, urllib.parse
 
 DEFAULT_REPO = "https://github.com/enginozturk28/ko_analiz"
 OLD_REPOS = ("https://git.uxidee.com/engin/ko_analiz",)     # 4.16'ya kadarki depo: ayarda bu yazıyorsa yenisine çevrilir
 DEFAULT_BRANCH = "main"
 EXE_NAME = "KO_Takip.exe"
-VERSION_FILE = "version.json"
+VERSION_FILE = "version.json"        # 4.18'e kadarki istemcilerin okuduğu sürüm bilgisi (4.19'da donar)
+MANIFEST_FILE = "surum.json"         # 4.19+: asıl sürüm bilgisi ("release": exe'nin GitHub Releases etiketi)
+TAG_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,39}$")
 UA = "KO-Takip-Guncelleme"
 LFS_MAGIC = b"version https://git-lfs"
 FROZEN = getattr(sys, "frozen", False)
@@ -71,6 +81,26 @@ def file_urls(base, branch, path, lfs_first=False):
     return [media, raw] if lfs_first else [raw, media]
 
 
+def release_url(base, tag, exe):
+    """GitHub Releases'teki exe'nin adresi; depo GitHub'da değilse ya da etiket geçersizse None. Adres sürüm bilgisinden
+    ALINMAZ, depo adresinden KURULUR: sürüm bilgisi değiştirilse bile başka bir siteden dosya indirilemez."""
+    u = urllib.parse.urlsplit(base or "")
+    tag = str(tag or "")
+    if u.netloc.lower() not in ("github.com", "www.github.com") or not TAG_RE.match(tag):
+        return None
+    return "https://github.com/%s/releases/download/%s/%s" % (u.path.strip("/"), urllib.parse.quote(tag, safe=""),
+                                                              urllib.parse.quote(os.path.basename(exe)))
+
+
+def exe_urls(info):
+    """Exe'nin indirileceği adresler. Sürüm GitHub Releases'teyse yalnızca oradan iner (depodaki exe köprü sürümde
+    donmuştur: ondan indirilen dosya yeni sürümün özetini tutmaz); değilse depodan (LFS)."""
+    rel = release_url(info.get("base"), info.get("release"), info.get("exe") or EXE_NAME)
+    if rel:
+        return [rel]
+    return file_urls(info["base"], info["branch"], info["exe"], lfs_first=True)
+
+
 def _open(url, timeout=20):
     rq = urllib.request.Request(url, headers={"User-Agent": UA, "Cache-Control": "no-cache", "Pragma": "no-cache"})
     return urllib.request.urlopen(rq, timeout=timeout)
@@ -90,27 +120,32 @@ def _friendly(e):
 
 # ------------------------------------------------------------------ denetle
 def check(cfg, current_version, timeout=15):
-    """Dönüş: {"ok": True, "available": bool, "version", "notes", "date", "size", "sha256", "exe", "base", "branch"}
-    ya da {"ok": False, "error": metin}. Ağ hatası uygulamayı asla durdurmaz."""
+    """Dönüş: {"ok": True, "available": bool, "version", "notes", "date", "size", "sha256", "exe", "base", "branch",
+               "release": GitHub Releases etiketi ya da "", "manifest": okunan dosyanın adı}
+    ya da {"ok": False, "error": metin}. Ağ hatası uygulamayı asla durdurmaz.
+    Önce surum.json'a bakılır; depoda yoksa (4.19 öncesi düzen, başka bir depo) version.json'a."""
     base, branch = repo_base(cfg), repo_branch(cfg)
     last = None
-    for url in file_urls(base, branch, VERSION_FILE):
-        try:
-            with _open(url + "?t=%d" % int(time.time()), timeout) as r:
-                raw = r.read(256 * 1024)
-            if raw.startswith(LFS_MAGIC):
-                continue
-            info = json.loads(raw.decode("utf-8-sig"))
-            if not isinstance(info, dict) or not info.get("version"):
-                raise UpdateError("version.json geçersiz")
-            exe = os.path.basename(str(info.get("exe") or EXE_NAME))
-            return {"ok": True, "available": is_newer(info["version"], current_version),
-                    "version": str(info["version"]), "notes": str(info.get("notes") or ""),
-                    "date": str(info.get("date") or ""), "size": int(info.get("size") or 0),
-                    "sha256": str(info.get("sha256") or "").lower(), "exe": exe, "base": base, "branch": branch,
-                    "prices": info.get("prices") if isinstance(info.get("prices"), dict) else None}
-        except Exception as e:
-            last = e
+    for name in (MANIFEST_FILE, VERSION_FILE):
+        for url in file_urls(base, branch, name):
+            try:
+                with _open(url + "?t=%d" % int(time.time()), timeout) as r:
+                    raw = r.read(256 * 1024)
+                if raw.startswith(LFS_MAGIC):
+                    continue
+                info = json.loads(raw.decode("utf-8-sig"))
+                if not isinstance(info, dict) or not info.get("version"):
+                    raise UpdateError("%s geçersiz" % name)
+                exe = os.path.basename(str(info.get("exe") or EXE_NAME))
+                tag = str(info.get("release") or "")
+                return {"ok": True, "available": is_newer(info["version"], current_version),
+                        "version": str(info["version"]), "notes": str(info.get("notes") or ""),
+                        "date": str(info.get("date") or ""), "size": int(info.get("size") or 0),
+                        "sha256": str(info.get("sha256") or "").lower(), "exe": exe, "base": base, "branch": branch,
+                        "release": tag if release_url(base, tag, exe) else "", "manifest": name,
+                        "prices": info.get("prices") if isinstance(info.get("prices"), dict) else None}
+            except Exception as e:
+                last = e
     return {"ok": False, "error": _friendly(last) if last else "sürüm bilgisi okunamadı"}
 
 
@@ -146,11 +181,11 @@ def download(info, dest_dir, progress=None, cancel=None, timeout=30):
     """Yeni exe'yi dest_dir'e indirir ve doğrular; dönen yol 'KO_Takip.yeni.exe'.
     progress(indirilen_bayt, toplam_bayt) ara ara çağrılır; cancel() True dönerse indirme bırakılır."""
     if not info.get("sha256") or len(info["sha256"]) != 64:
-        raise UpdateError("version.json'da SHA-256 özeti yok; güvenli doğrulanamadığı için kurulmadı")
+        raise UpdateError("sürüm bilgisinde SHA-256 özeti yok; güvenli doğrulanamadığı için kurulmadı")
     tmp = os.path.join(dest_dir, "KO_Takip.indir")
     final = os.path.join(dest_dir, "KO_Takip.yeni.exe")
     last = None
-    for url in file_urls(info["base"], info["branch"], info["exe"], lfs_first=True):
+    for url in exe_urls(info):
         try:
             with _open(url, timeout) as r, open(tmp, "wb") as f:
                 total = int(r.headers.get("Content-Length") or 0) or info.get("size") or 0

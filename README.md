@@ -16,11 +16,13 @@ oyuna dokunmaz, oyun belleğini okumaz.
 - Eşya türleri: normal, değerli, kazanç dışı (sayılır ama kazanca katılmaz), değersiz
 - + seviyesi: her drop +1 sayılır; farklı düşen drop elle işaretlenir, eşyaya + seviyesine göre fiyat girilebilir
 - Oturum raporları, geçmiş, spot karşılaştırması
+- Coin sağlaması (gözlem): sayılan coin, envanterdeki altının artışıyla karşılaştırılır; kaçan satır görünür olur
 - Uygulama içinden güncelleme; fiyat listesi güncellemeyle birlikte gelir
 
 ## Kullanım
 
-1. Bu depodan **KO_Takip.exe** dosyasını indir, boş bir klasöre koy ve çalıştır. Python ya da başka kurulum gerekmez.
+1. [Releases](https://github.com/enginozturk28/ko_analiz/releases/latest) sayfasından **KO_Takip.exe** dosyasını
+   indir, boş bir klasöre koy ve çalıştır. Python ya da başka kurulum gerekmez.
 2. Oyun açıkken **Kurulum → Otomatik bul → Kaydet**, sonra **Canlı → Takibi başlat**.
 3. Ayrıntılar: [OKU_BENI.txt](OKU_BENI.txt)
 
@@ -28,9 +30,12 @@ Ayarlar, eşya listesi, geçmiş ve raporlar exe'nin yanındaki dosyalarda tutul
 
 ## Güncelleme
 
-Uygulama açılışta ve 6 saatte bir bu depodaki `version.json` dosyasına bakar. Yeni sürüm varsa üstteki sürüm
-etiketi altın rengine döner; tıklayınca yeni exe iner, boyutu ve SHA-256 özeti doğrulanır, uygulama yeni sürümle
-yeniden açılır. *Ayarlar → Güncelleme* altından otomatik kurulum açılabilir.
+Uygulama açılışta ve 6 saatte bir bu depodaki `surum.json` dosyasına bakar. Yeni sürüm varsa üstteki sürüm
+etiketi altın rengine döner; tıklayınca yeni exe GitHub Releases'ten iner, boyutu ve SHA-256 özeti doğrulanır,
+uygulama yeni sürümle yeniden açılır. *Ayarlar → Güncelleme* altından otomatik kurulum açılabilir.
+
+4.18 ve öncesi `version.json` dosyasına ve depodaki (Git LFS) exe'ye bakar; bu ikisi 4.19'da dondu (köprü sürüm):
+eski sürümler oradan 4.19'a güncellenir, 4.19 da sonrakileri `surum.json` üzerinden görür.
 
 ## Geliştirme / yayınlama (yazar)
 
@@ -40,17 +45,20 @@ yeniden açılır. *Ayarlar → Güncelleme* altından otomatik kurulum açılab
   `webui/` (arayüz) → `shell.py` (Edge uygulama kipi penceresi) · `overlay.py` (oyun üstü saydam mini pencere).
   Okuma: `capture.py`, `detectors.py`, `autodetect.py`, `tracker.py`; `runtime.py` iki arayüzün ortak çalışma
   zamanıdır (dosya yolları, hata kaydı, oyunu okuyan işçi). `ko_takip.py` yalnızca eski tkinter arayüzüdür.
+  `digits.py` rakam okuyucudur (rakamları şeklinden tanır; 4.19'da gölge kipte: öğrenir, Tesseract'la
+  karşılaştırır, sayımı etkilemez).
   Bildirim: `ko_telegram.py` (bot, menü, CallMeBot) · `ko_arama.py` (ikinci Telegram hesabıyla çaldırma; Telethon).
 - Testler: `python testler/calistir.py` (hepsi) · `--hizli` (gerçek görüntü taramaları hariç, ~1 dk) ·
   `python testler/calistir.py karakter` (adı uyanlar). Testler çalışan uygulamaya ve kişisel dosyalara dokunmaz.
   Oyundan alınmış gerçek görüntüler depoda yoktur; onları isteyen bölümler `Raporlar/Goruntuler` ve
   `testler/veri/` klasörlerine bakar, yoksa atlanır. `python testler/duzenek.py` arayüzü oyun olmadan, örnek
   verilerle açar (adres çıktıya yazılır).
-- `yayinla.py` — derleme ve yayın tek dosyada: `python yayinla.py --surum 4.9 --not "..." --evet` sürüm numarası →
-  `KO_Takip.exe` (PyInstaller + gömülü Tesseract) → `version.json` → `git commit` + `git push`. Yalnızca exe için
-  `--sadece-derle`. Yazarın eşya listesinden `esyalar.varsayilan.json` (dağıtılan fiyat listesi) üretilir.
-  Derlemeden ve yayından önce hızlı testler çalışır; biri geçmezse durur (`--test-yok` ile atlanır).
+- `yayinla.py` — derleme ve yayın tek dosyada: `python yayinla.py --surum 4.20 --not "..." --evet` sürüm numarası →
+  `KO_Takip.exe` (PyInstaller + gömülü Tesseract) → kaynak `git push` → exe GitHub Releases'e (`gh`) →
+  `surum.json` + `git push` (duyuru en son: yarıda kalan yayın kimseyi bozuk güncellemeye götürmez; aynı komut
+  kaldığı yerden sürer). Yalnızca exe için `--sadece-derle`. Yazarın eşya listesinden `esyalar.varsayilan.json`
+  (dağıtılan fiyat listesi) üretilir. Derlemeden ve yayından önce hızlı testler çalışır; biri geçmezse durur
+  (`--test-yok` ile atlanır). Yayın düzeni `testler/test_yayin.py` ile GitHub'a dokunmadan sınanır.
 
-Kişisel dosyalar (`ko_takip.json`, `gecmis.json`, `esyalar.json`, `durum.json`, `Raporlar\`, ikinci hesabın oturumu
-`ko_arama.session`) `.gitignore` ile
-depo dışında tutulur.
+Kişisel dosyalar (`ko_takip.json`, `gecmis.json`, `esyalar.json`, `durum.json`, `oturum_devam.dat`,
+`rakam_sablon.dat`, `Raporlar\`, ikinci hesabın oturumu `ko_arama.session`) `.gitignore` ile depo dışında tutulur.

@@ -77,6 +77,10 @@ def takipci(main="", members="", items=None, **cfg_over):
     olaylar = []
     tr = tracker.Tracker(cfg, lambda k, t, l="info": olaylar.append((k, t, l)), db)
     tr.olaylar = olaylar
+    # Takipçi, mesaj kutusu hizalanamayınca teşhis görüntüsünü uygulamanın KENDİ klasörüne (Raporlar/teshis_hizalama)
+    # yazar ve yalnızca son 20 olayı saklar. Test takipçisi oraya yazmamalı: kullanıcının gerçek olaylarını döndürüp
+    # siler (1.12.2026'da gerçek karelerle yapılan denemeler dört gerçek olayı böyle sildi).
+    tr.log_reader.on_giveup = None
     return tr
 
 
@@ -233,6 +237,75 @@ def yazi_ciz(img, text, x, y, px, bgr):
     except ImportError:
         pass
     cv2.putText(img, text, (x, y + px), cv2.FONT_HERSHEY_SIMPLEX, px / 27.0, bgr, 1, cv2.LINE_AA)
+    return img
+
+
+# ------------------------------------------------------------------ oyundaki gibi çizilmiş yazı (rakam okuyucu testleri)
+_YT = {}
+SARI, MAVI, BEYAZ = (60, 200, 235), (245, 170, 150), (235, 235, 235)        # BGR: altın · coin/drop satırı · düz satır
+
+
+def yazi_tipi(px):
+    """Oyunun yazı tipine benzeyen bir ekran yazı tipi (Tahoma / Arial); yoksa None."""
+    if px not in _YT:
+        _YT[px] = None
+        try:
+            from PIL import ImageFont
+            for name in ("tahoma.ttf", "arial.ttf", "DejaVuSans.ttf"):
+                try:
+                    _YT[px] = ImageFont.truetype(name, px)
+                    break
+                except OSError:
+                    continue
+        except ImportError:
+            pass
+    return _YT[px]
+
+
+def oyun_yazisi(img, text, x, y, px, bgr):
+    """Yazıyı OYUNDAKİ GİBİ çizer (yazi_ciz'den farkı): her harf tam piksele oturur (aynı harf her yerde aynı
+    piksellerdir), harfler arasında 1 piksel, kelimeler arasında ~yarım satır boşluk vardır. Dönüş: yazının bittiği x."""
+    import numpy as np
+    from PIL import Image, ImageDraw
+    f = yazi_tipi(px)
+    pil = Image.fromarray(np.ascontiguousarray(img[:, :, ::-1]))
+    d = ImageDraw.Draw(pil)
+    cx = int(x)
+    for ch in text:
+        if ch == " ":
+            cx += int(round(px * 0.5))
+            continue
+        d.text((cx, y), ch, font=f, fill=(bgr[2], bgr[1], bgr[0]))
+        cx += int(round(f.getlength(ch))) + 1
+    img[:] = np.asarray(pil)[:, :, ::-1]
+    return cx
+
+
+def yazi_genisligi(text, px):
+    f = yazi_tipi(px)
+    return sum(int(round(px * 0.5)) if ch == " " else int(round(f.getlength(ch))) + 1 for ch in text)
+
+
+def altin_alani(deger, px=13, tohum=0):
+    """Envanterdeki altın alanı: koyu panel, üstte çerçeve çizgisi, sağda simge parçası, sağa yaslı sarı sayı
+    ('12,300,963'). tohum: zemindeki hafif parazit (aynı tohum = birebir aynı görüntü)."""
+    import numpy as np, cv2
+    img = np.full((22, 150, 3), (14, 15, 13), np.uint8)
+    img[1, :] = (40, 42, 38)
+    img[3:22, 128:150] = (26, 52, 44)
+    cv2.circle(img, (140, 5), 9, (150, 140, 20), 2)
+    rng = np.random.RandomState(tohum)
+    img = np.clip(img.astype(np.int16) + rng.randint(-2, 3, img.shape), 0, 255).astype(np.uint8)
+    txt = format(int(deger), ",")
+    oyun_yazisi(img, txt, 122 - yazi_genisligi(txt, px), 2, px, SARI)
+    return img
+
+
+def mesaj_satiri(text, renk=MAVI, px=13, tohum=1, x=8):
+    """Mesaj kutusundan bir satır: yarı saydam kutunun arkasından geçen (kareden kareye değişen) koyu zemin üstünde yazı."""
+    import numpy as np
+    img = (zemin(420, px + 7, "gece", tohum).astype(np.float32) * 0.9).astype(np.uint8)
+    oyun_yazisi(img, text, x, 1, px, renk)
     return img
 
 

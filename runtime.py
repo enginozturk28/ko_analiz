@@ -164,6 +164,35 @@ def required_regions(cfg):
     return req
 
 
+DIGITS_PATH_NAME = "rakam_sablon.dat"      # öğrenilen rakam şekilleri (kişisel: bu bilgisayarın ekranına özgü)
+
+
+def digits_profile(cfg):
+    """Öğrenilen rakam şekillerinin geçerli olduğu görüntü düzeni: oyun görüntüsünün boyutu + arayüz ölçeği. Biri
+    değişince şekiller de değişir; eski şekiller kullanılmaz, yenileri öğrenilir."""
+    size = list(cfg.get("regions_size") or [])
+    try:
+        sc = float(cfg.get("ui_scale") or 1.0)
+    except (TypeError, ValueError):
+        sc = 1.0
+    return "%sx%s@%.2f" % ((size + ["?", "?"])[0], (size + ["?", "?"])[1], sc)
+
+
+def attach_observers(tr, cfg):
+    """4.19'un iki GÖZLEM aracını takipçiye bağlar (ikisi de sayımı etkilemez, yalnızca Raporlar'a kayıt yazar):
+      * rakam okuyucu, gölge kipte ('digit_shadow' ayarı): Raporlar/rakam_golge + rakam_sablon.dat
+      * coin sağlamasının ham kaydı: Raporlar/saglama/<oturum>.csv
+    Takipçi bunlar bağlanmadan da çalışır (testler dosya yazmasın diye varsayılan olarak bağlı değildir)."""
+    try:
+        tr.recon_dir = os.path.join(REPORT_DIR, "saglama")
+        if cfg.get("digit_shadow", True):
+            import digits
+            tr.digits = digits.Shadow(os.path.join(APP_DIR, DIGITS_PATH_NAME), digits_profile(cfg),
+                                      os.path.join(REPORT_DIR, "rakam_golge"))
+    except Exception:
+        log_error("gözlem araçları", traceback.format_exc())
+
+
 # ======================================================================= işçi
 class Worker(threading.Thread):
     """Oyun görüntüsünü alıp bölgeleri işleyen arka plan iş parçacığı.
@@ -175,6 +204,7 @@ class Worker(threading.Thread):
         self.cfg, self.q = cfg, q
         self.stop_ev = threading.Event()
         self.tracker = tracker.Tracker(cfg, lambda k, t, l="info": q.put((k, t, l)), db)
+        attach_observers(self.tracker, cfg)
         self.errors = 0
         self._consec = 0
         self.last_tick = time.time()
@@ -275,7 +305,9 @@ class Worker(threading.Thread):
                             jobs.append(("party_hp", tr.process_party_hp))
                         if tick % 6 == 3 and self.cfg.get("inv_enabled"):
                             jobs.append(("inventory", tr.process_inventory))
-                        if tick % 6 == 5 and self.cfg.get("gold_enabled"):
+                        # altın: her iki turda bir BAKILIR, yalnızca görüntüsü değişince okunur (4.18'e kadar altı turda bir,
+                        # her seferinde üç Tesseract çağrısıyla okunuyordu; bkz. Tracker.process_gold)
+                        if tick % 2 == 1 and self.cfg.get("gold_enabled"):
                             jobs.append(("gold", tr.process_gold))
                         if tick % 6 == 0:
                             jobs.append(("alert", tr.process_alert))

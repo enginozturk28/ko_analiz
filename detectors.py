@@ -59,6 +59,7 @@ class LineReader(object):
         self._hold = None               # altta yarım görünen, bekletilen satır: [imza, kaç karedir]
         self._ok_frame = None           # son hizalanan kare (teşhis için)
         self.on_giveup = None           # teşhis: fn(son_hizalanan_kare, şimdiki_kare) — hizalamadan vazgeçildiğinde
+        self.on_text = None             # fn(satır_görüntüsü, metin, mavi_mi): Tesseract'la okunan her satır (rakam okuyucu)
 
     def reset(self, grid=False):
         """Satır hafızasını siler (görünen satırlar yeniden 'okunmuş' sayılır). grid: kutunun kendisi değişti (bölge
@@ -339,19 +340,25 @@ class LineReader(object):
                 dec["new_blue"].append(i)
             text = None if blue[i] else self._cached(sigs[i])
             if text is None:
-                todo.append((len(out), i, core.prep_for_ocr(frame[max(0, a - 2):b + 2], 4)))
+                raw = frame[max(0, a - 2):b + 2]
+                todo.append((len(out), i, core.prep_for_ocr(raw, 4), raw))
             else:
                 self.stats["cached"] += 1
             done[i] = True
             out.append((blue[i], text))
         if todo:
             # bu turun bütün yeni satırları tek Tesseract çağrısında okunur (satır başına süreç başlatılmaz)
-            for (pos, i, _im), text in zip(todo, core.ocr_lines([t[2] for t in todo])):
+            for (pos, i, _im, raw), text in zip(todo, core.ocr_lines([t[2] for t in todo])):
                 text = (text or "").strip()
                 self.stats["ocr"] += 1
                 if not blue[i]:
                     self.cache.append((sigs[i], text))
                 out[pos] = (blue[i], text)
+                if self.on_text:
+                    try:
+                        self.on_text(raw, text, blue[i])
+                    except Exception:
+                        pass
         if out:
             self.stats["last"] = out[-1][1][:40]
         self.prev = (sigs, blue, done, cmpf)

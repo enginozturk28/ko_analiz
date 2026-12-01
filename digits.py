@@ -1,0 +1,587 @@
+# -*- coding: utf-8 -*-
+"""KO Takip — rakam okuyucu (4.19: GÖLGE KİPTE; sayımı etkilemez).
+
+Oyunun yazıları hep aynı yazı tipiyle çizilir: bir rakam her seferinde (neredeyse) aynı piksellerden oluşur. Tesseract
+ise genel amaçlı bir okuyucudur: her çağrıda ayrı bir süreç başlar (~85 ms) ve nadiren de olsa rakam karıştırır.
+Bu modül rakamları ŞEKLİNDEN tanır: yazıyı harflere böler, her harfi daha önce öğrendiği rakam şekilleriyle karşılaştırır.
+
+Şekiller kullanıcının KENDİ ekranında öğrenilir (hazır şablon dağıtılmaz): arayüz ölçeği, çözünürlük ve yazı tipi
+bilgisayardan bilgisayara değişir. Öğretmen Tesseract'tır: onun okuduğu sayı ile yazının harf sayısı tutuyorsa her
+harf o rakamın örneği sayılır. Tek tük yanlış okuma şablonu bozmaz: bir şekil ancak aynı etiketle birkaç kez
+görülünce 'biliniyor' sayılır; başka bir rakamın şekline benzeyen örnek 'çelişki' diye atılır.
+
+4.19'da okuyucu yalnızca ÖĞRENİR ve Tesseract'la KARŞILAŞTIRILIR (bkz. Shadow): sonuçlar Raporlar/rakam_golge altına
+yazılır; uyum tamsa sonraki sürümde asıl okuyucu olur.
+
+Kavramlar
+  mürekkep haritası  ink_map(): yazı pikselleri 0..1 (renk ve zemin parlaklığından bağımsız)
+  harf (glyph)       mürekkep haritasında, sütun boşluklarıyla ayrılan parça: (x0, x1, y0, y1)
+  kelime             harf aralığı dar, kelime aralığı geniştir (satır yüksekliğine göre)
+  şekil kümesi       GlyphSet: etiket -> o etiketin görülen biçimleri (ortalama yama, kaç kez görüldü)"""
+import os, json, time, pickle, threading, collections
+import numpy as np
+import cv2
+
+INK_T = 0.30            # bir piksel bu değerin üstündeyse 'yazı'
+GAP_LOW = 0.25          # sütunun en parlak pikseli bunun altındaysa sütun boştur (harf arası)
+GAP_MIN = 0.45          # ... ya da bunun altında ve iki komşusundan da sönükse (birbirine değen harfler: '4' ile '0')
+FLOOR = 0.20            # yamada bunun altındaki mürekkep sıfır sayılır (zeminden kalan parazit karşılaştırmayı bozmasın)
+MIN_H = 5               # bundan kısa yazı okunmaz (piksel)
+SAME_T = 0.12           # örnek ile kendi şablonu arasındaki fark en çok bu kadar olur (0 = aynı, 1 = hiç örtüşmüyor)
+NEW_T = 0.07            # bu farkın altındaysa aynı biçimin örneğidir (ortalamaya katılır); üstündeyse yeni biçim
+MARGIN = 0.05           # en iyi etiket ile ikinci etiket arasındaki fark en az bu kadar olmalı
+# Gerçek karelerde ölçülen farklar (30.11.2026): aynı rakam / kelime kendi şablonuna en çok 0,07 (yarı saydam kutunun
+# arkasından görüntü geçen eski kayıt; güncel kayıtta 0,002), başka bir rakama en az 0,15; coin olmayan satırların
+# kelimeleri kalıp kelimelere en az 0,32 uzakta. Eşikler bu aralığın içinde, kendi şablonuna yakın tarafta tutulur.
+WORD_SAME_T = 0.12      # kalıp kelimeler ('Picked', 'up', 'Coins.')
+WORD_NEW_T = 0.08
+TRUST_N = 3             # bir biçim bu kadar kez aynı etiketle görülünce 'biliniyor'
+MAX_VAR = 10            # etiket başına en çok biçim (arayüz ölçeği değişince eskiler düşer)
+
+
+def ink_map(bgr):
+    """Yazı piksellerinin 0..1 haritası. Zemin yerel olarak çıkarılır (yarı saydam kutunun arkasından geçen görüntü
+    haritayı bozmasın), parlaklık satırın kendi en parlak yazısına göre ölçeklenir (mavi / sarı / beyaz yazı aynı çıkar)."""
+    if bgr is None or bgr.size == 0:
+        return np.zeros((0, 0), np.float32)
+    mx = bgr.max(axis=2) if bgr.ndim == 3 else bgr
+    mx = mx.astype(np.float32)
+    k = max(5, (min(mx.shape[0], 40) // 2) | 1)             # yazının çizgi kalınlığından geniş pencere
+    bg = cv2.morphologyEx(mx, cv2.MORPH_OPEN, np.ones((k, k), np.uint8))
+    d = mx - bg
+    pk = float(np.percentile(d, 99.5)) if d.size else 0.0
+    if pk < 24:                                              # yazı yok (düz zemin)
+        return np.zeros_like(mx)
+    return np.clip(d / pk, 0.0, 1.0)
+
+
+def _runs(v, thr=0):
+    """Mantıksal / sayısal dizide eşiğin üstündeki aralıklar: [(başlangıç, bitiş)]."""
+    on = np.asarray(v) > thr
+    if not on.any():
+        return []
+    d = np.diff(np.concatenate(([0], on.astype(np.int8), [0])))
+    return list(zip(np.where(d == 1)[0].tolist(), np.where(d == -1)[0].tolist()))
+
+
+def text_band(ink):
+    """Yazının satır aralığı (y0, y1) ya da None. Kesiti baştan sona geçen yatay çizgiler (çerçeve) yazı sayılmaz."""
+    if ink.size == 0:
+        return None
+    B = ink > INK_T
+    w = B.shape[1]
+    rows = B.sum(axis=1)
+    rows[rows > 0.7 * w] = 0
+    best = None
+    for a, b in _runs(rows):
+        if b - a >= MIN_H and (best is None or b - a > best[1] - best[0]):
+            best = (a, b)
+    return best
+
+
+def glyphs(ink, band=None):
+    """Yazıyı harflere böler: [(x0, x1, y0, y1)] soldan sağa. Kesitin kenarına değen ya da yazıya göre çok geniş
+    parçalar (simge, çerçeve köşesi) atılır."""
+    band = band or text_band(ink)
+    if band is None:
+        return []
+    a, b = band
+    sub = ink[a:b]
+    H, W = sub.shape
+    # Harf arası: sütunun en parlak pikseli sönükse. Bazı harf çiftleri birbirine değer ('4'ün yatay çizgisi sağındaki
+    # rakama): aradaki sütun tam boş değildir ama iki komşusundan da sönüktür (yerel en düşük).
+    col = np.concatenate(([1.0], sub.max(axis=0), [1.0]))
+    mid = col[1:-1]
+    gap = (mid < GAP_LOW) | ((mid < GAP_MIN) & (mid <= col[:-2]) & (mid <= col[2:]))
+    out = []
+    for x0, x1 in _runs(~gap):
+        if x1 - x0 > 1.6 * H:
+            continue
+        if (x0 == 0 or x1 == W) and x1 - x0 > 0.5 * H:
+            continue
+        part = sub[:, x0:x1]
+        if float(part.max()) < 0.5:                          # çekirdeği olmayan sönük leke
+            continue
+        rr = _runs((part > INK_T).any(axis=1))               # (üst satırdan sarkan kuyruk gibi ayrı lekeler alınmaz)
+        if not rr:
+            continue
+        y0, y1 = max(rr, key=lambda r: r[1] - r[0])
+        out.append((x0, x1, a + y0, a + y1))
+    return out
+
+
+def body_height(gl):
+    """Harf gövdesinin tipik yüksekliği: ortanca. (En yükseğe göre ölçmek yanıltır: alanın kenarındaki simge parçası
+    yazıdan yüksek olabilir; virgül / nokta gibi küçük işaretler de ortancayı değiştirmez.)"""
+    hs = sorted(g[3] - g[2] for g in gl)
+    return hs[len(hs) // 2] if hs else 0
+
+
+def words(gl):
+    """Harfleri kelimelere böler. Kelime aralığı satır yüksekliğinin ~yarısı, harf aralığı 1-2 pikseldir."""
+    if not gl:
+        return []
+    gap = max(3.0, 0.45 * body_height(gl))
+    out, cur = [], [gl[0]]
+    for p, g in zip(gl, gl[1:]):
+        if g[0] - p[1] >= gap:
+            out.append(cur)
+            cur = [g]
+        else:
+            cur.append(g)
+    out.append(cur)
+    return out
+
+
+def number_glyphs(gl):
+    """Sayı alanındaki (altın) rakam harfleri: en kalabalık harf öbeği alınır, binlik ayraçları (virgül / nokta: kısa ve
+    satırın altında) atılır. Dönüş: (rakam harfleri, ayraç sayısı)."""
+    if not gl:
+        return [], 0
+    H = body_height(gl)
+    groups, cur = [], [gl[0]]
+    for p, g in zip(gl, gl[1:]):
+        if g[0] - p[1] > max(4.0, 0.9 * H):
+            groups.append(cur)
+            cur = [g]
+        else:
+            cur.append(g)
+    groups.append(cur)
+    grp = max(groups, key=len)
+    H = body_height(grp)
+    body = [g for g in grp if abs((g[3] - g[2]) - H) <= 2]
+    if not body:
+        return [], 0
+    tops, bots = sorted(g[2] for g in body), sorted(g[3] for g in body)
+    top, bot = tops[len(tops) // 2], bots[len(bots) // 2]
+    kinds = []                                              # 'd' rakam · 's' ayraç · 'x' yazıya ait olmayan parça
+    for g in grp:
+        if abs(g[2] - top) <= 2 and abs(g[3] - bot) <= 2:
+            kinds.append("d")
+        elif g[3] - g[2] <= 0.6 * H and g[2] >= top + 0.45 * H:
+            kinds.append("s")
+        else:
+            kinds.append("x")
+    while kinds and kinds[0] == "x":                        # öbeğin ucundaki yabancı parçalar (simge, çerçeve) atılır
+        kinds.pop(0)
+        grp = grp[1:]
+    while kinds and kinds[-1] == "x":
+        kinds.pop()
+        grp = grp[:-1]
+    if "x" in kinds:                                        # sayının ORTASINDA yabancı parça: alan güvenilir değil
+        return [], 0
+    return [g for g, k in zip(grp, kinds) if k == "d"], kinds.count("s")
+
+
+def _clean(p):
+    """Zemin parazitini (FLOOR altı) sıfırlar; kalan 0..1 aralığına yeniden yayılır."""
+    return np.ascontiguousarray(np.clip((p - FLOOR) / (1.0 - FLOOR), 0.0, 1.0), dtype=np.float32)
+
+
+def patch(ink, g):
+    x0, x1, y0, y1 = g
+    return _clean(ink[y0:y1, x0:x1])
+
+
+def distance(p, t):
+    """İki harf yaması arasındaki fark: 0 = aynı, 1 = hiç örtüşmüyor. Kenar eşiği yüzünden yama 1 piksel geniş / dar ya da
+    kaymış çıkabilir: en çok 1 piksellik boyut farkına izin verilir ve en iyi hizalama aranır."""
+    hp, wp = p.shape
+    ht, wt = t.shape
+    if abs(hp - ht) > 1 or abs(wp - wt) > 1:
+        return 9.0
+    H, W = max(hp, ht) + 2, max(wp, wt) + 2
+    T = np.zeros((H, W), np.float32)
+    T[1:1 + ht, 1:1 + wt] = t
+    tot = float(p.sum() + t.sum())
+    if tot <= 0:
+        return 9.0
+    best = 9.0
+    for dy in range(0, H - hp + 1):
+        for dx in range(0, W - wp + 1):
+            P = np.zeros((H, W), np.float32)
+            P[dy:dy + hp, dx:dx + wp] = p
+            d = float(np.abs(P - T).sum()) / tot
+            if d < best:
+                best = d
+    return best
+
+
+class GlyphSet(object):
+    """Bir yazı alanının (altın alanı / mesaj kutusu) öğrenilmiş şekilleri: etiket -> [[ortalama yama, görülme sayısı]]."""
+
+    def __init__(self):
+        self.cls = {}
+        self.conflicts = 0
+
+    def match(self, p):
+        """Dönüş: (etiket, fark, ikinci etiketin farkı, o biçim kaç kez görüldü). Hiç şekil yoksa (None, 9, 9, 0)."""
+        best, second = (None, 9.0, 0), 9.0
+        for lab, vs in self.cls.items():
+            d, n = 9.0, 0
+            for img, cnt in vs:
+                x = distance(p, img)
+                if x < d:
+                    d, n = x, cnt
+            if d < best[1]:
+                second = best[1]
+                best = (lab, d, n)
+            elif d < second:
+                second = d
+        return best[0], best[1], second, best[2]
+
+    def read(self, p, same_t=SAME_T):
+        """Yamanın etiketi; emin değilse None (bilinmeyen şekil, az görülmüş şekil ya da iki etikete birden yakın).
+        Karar yalnızca GÜVENİLEN biçimlere (TRUST_N kez görülmüş) dayanır; başka bir etiketin herhangi bir biçimi
+        (az görülmüş olsa da) aynı ölçüde yakınsa karar verilmez."""
+        best, d_best = None, 9.0
+        any_d = {}
+        for lab, vs in self.cls.items():
+            d_tr = d_any = 9.0
+            for img, cnt in vs:
+                x = distance(p, img)
+                if x < d_any:
+                    d_any = x
+                if cnt >= TRUST_N and x < d_tr:
+                    d_tr = x
+            any_d[lab] = d_any
+            if d_tr < d_best:
+                best, d_best = lab, d_tr
+        if best is None or d_best > same_t:
+            return None
+        if any(d - d_best < MARGIN for lab, d in any_d.items() if lab != best):
+            return None
+        return best
+
+    def learn(self, p, label, new_t=NEW_T):
+        """Örneği etiketin şekillerine katar. Dönüş: 'same' (bilinen biçim) | 'new' (yeni biçim) | 'conflict' (başka bir
+        etiketin BİLİNEN biçimine daha çok benziyor: öğretmen yanılmış olabilir, örnek atılır)."""
+        lab, d, _d2, n = self.match(p)
+        if lab is not None and lab != label and d <= NEW_T and n >= TRUST_N:
+            self.conflicts += 1
+            return "conflict"
+        vs = self.cls.setdefault(label, [])
+        bi, bd = -1, 9.0
+        for i, (img, _cnt) in enumerate(vs):
+            x = distance(p, img)
+            if x < bd:
+                bi, bd = i, x
+        if bi >= 0 and bd <= new_t and vs[bi][0].shape == p.shape:
+            img, cnt = vs[bi]
+            k = min(cnt, 30)
+            vs[bi] = [(img * k + p) / (k + 1), cnt + 1]
+            return "same"
+        if bi >= 0 and bd <= new_t:                          # aynı biçim, 1 piksel farklı kesilmiş: yalnızca sayılır
+            vs[bi][1] += 1
+            return "same"
+        vs.append([p.astype(np.float32), 1])
+        if len(vs) > MAX_VAR:                                # en az görülen biçim düşer (eski arayüz ölçeği)
+            vs.remove(min(vs[:-1], key=lambda v: v[1]))
+        return "new"
+
+    def known(self, label):
+        return any(cnt >= TRUST_N for _img, cnt in self.cls.get(label, ()))
+
+    def count(self):
+        return sum(len(v) for v in self.cls.values())
+
+    def dump(self):
+        return {"cls": {lab: [[img.shape, img.astype(np.float32).tobytes(), int(cnt)] for img, cnt in vs]
+                        for lab, vs in self.cls.items()}, "conflicts": int(self.conflicts)}
+
+    @classmethod
+    def load(cls, d):
+        s = cls()
+        try:
+            for lab, vs in (d.get("cls") or {}).items():
+                s.cls[str(lab)] = [[np.frombuffer(raw, np.float32).reshape(tuple(shape)).copy(), int(cnt)]
+                                   for shape, raw, cnt in vs]
+            s.conflicts = int(d.get("conflicts") or 0)
+        except Exception:
+            return cls()
+        return s
+
+
+COIN_WORDS = ("Picked", "up", None, "Coins.")       # coin satırının kelimeleri (None = tutar)
+
+
+class DigitReader(object):
+    """Rakam okuyucu. İki ayrı şekil kümesi tutar: 'gold' (envanterdeki altın alanı) ve 'log' (mesaj kutusu): yazı tipi
+    boyutu ve rengi iki alanda farklıdır."""
+
+    def __init__(self):
+        self.sets = {"gold": GlyphSet(), "log": GlyphSet()}
+
+    # ---------------------------------------------------------------- sayı alanı (altın)
+    def _number(self, bgr):
+        ink = ink_map(bgr)
+        digs, sep = number_glyphs(glyphs(ink))
+        return ink, digs, sep
+
+    def read_number(self, bgr, kind="gold"):
+        """Alandaki sayı (int) ya da None (yazı yok / bir rakamdan emin değil)."""
+        ink, digs, _sep = self._number(bgr)
+        if not digs or len(digs) > 10:
+            return None
+        s = self.sets[kind]
+        out = []
+        for g in digs:
+            lab = s.read(patch(ink, g))
+            if lab is None or not lab.isdigit():
+                return None
+            out.append(lab)
+        return int("".join(out))
+
+    def learn_number(self, bgr, value, kind="gold"):
+        """Öğretmenin (Tesseract) okuduğu değerle alanın harflerini eşler. Harf sayısı tutmuyorsa öğrenilmez (False)."""
+        ink, digs, _sep = self._number(bgr)
+        txt = str(int(value))
+        if len(digs) != len(txt):
+            return False
+        s = self.sets[kind]
+        for g, ch in zip(digs, txt):
+            s.learn(patch(ink, g), ch)
+        return True
+
+    # ---------------------------------------------------------------- coin satırı (mesaj kutusu)
+    @staticmethod
+    def _line(bgr):
+        ink = ink_map(bgr)
+        return ink, words(glyphs(ink))
+
+    @staticmethod
+    def _word_patch(ink, w):
+        x0, x1 = w[0][0], w[-1][1]
+        y0, y1 = min(g[2] for g in w), max(g[3] for g in w)
+        return _clean(ink[y0:y1, x0:x1])
+
+    def read_coin_line(self, bgr):
+        """Satır bir coin satırı mı, tutarı ne? Dönüş: (coin_mi, tutar).
+          coin_mi: True / False / None (None = kalıp kelimeler henüz öğrenilmedi, karar verilemez)
+          tutar:   int ya da None (coin satırı ama bir rakamdan emin değil)"""
+        ink, ws = self._line(bgr)
+        s = self.sets["log"]
+        if not all(s.known("w:" + w) for w in COIN_WORDS if w):
+            return None, None
+        if len(ws) != len(COIN_WORDS):
+            return False, None
+        for w, name in zip(ws, COIN_WORDS):
+            if name and s.read(self._word_patch(ink, w), WORD_SAME_T) != "w:" + name:
+                return False, None
+        out = []
+        for g in ws[2]:
+            lab = s.read(patch(ink, g))
+            if lab is None or not lab.isdigit():
+                return True, None
+            out.append(lab)
+        return True, int("".join(out))
+
+    def learn_coin_line(self, bgr, amount):
+        """Tesseract'ın 'Picked up <amount> Coins.' diye okuduğu satırdan rakamları ve kalıp kelimeleri öğrenir."""
+        ink, ws = self._line(bgr)
+        txt = str(int(amount))
+        if len(ws) != len(COIN_WORDS) or len(ws[2]) != len(txt):
+            return False
+        s = self.sets["log"]
+        for g, ch in zip(ws[2], txt):
+            s.learn(patch(ink, g), ch)
+        for w, name in zip(ws, COIN_WORDS):
+            if name:
+                s.learn(self._word_patch(ink, w), "w:" + name, WORD_NEW_T)
+        return True
+
+    # ---------------------------------------------------------------- saklama
+    def dump(self):
+        return {"v": 1, "sets": {k: s.dump() for k, s in self.sets.items()}}
+
+    def load(self, d):
+        if isinstance(d, dict) and d.get("v") == 1:
+            for k in self.sets:
+                self.sets[k] = GlyphSet.load((d.get("sets") or {}).get(k) or {})
+        return self
+
+    def ready(self, kind):
+        """O alanda 0-9 rakamlarının kaçı biliniyor."""
+        return sum(1 for ch in "0123456789" if self.sets[kind].known(ch))
+
+
+class _Plain(pickle.Unpickler):
+    """Yalnızca yalın veri (sözlük, liste, bayt, sayı) okur: dosya değiştirilmiş olsa bile kod çalıştırılamaz."""
+
+    def find_class(self, module, name):
+        raise pickle.UnpicklingError("beklenmeyen tür: %s.%s" % (module, name))
+
+
+def save(reader, path, profile):
+    """Öğrenilen şekilleri dosyaya yazar. profile: şekillerin geçerli olduğu görüntü düzeni (ör. '1920x1080@1.10')."""
+    try:
+        d = dict(reader.dump(), profile=str(profile), saved=time.time())
+        with open(path + ".tmp", "wb") as f:
+            pickle.dump(d, f, protocol=4)
+        os.replace(path + ".tmp", path)
+        return True
+    except Exception:
+        return False
+
+
+def load(path, profile):
+    """Dosyadaki şekiller; düzen (çözünürlük / arayüz ölçeği) değişmişse ya da dosya okunamıyorsa boş okuyucu."""
+    r = DigitReader()
+    try:
+        with open(path, "rb") as f:
+            d = _Plain(f).load()
+        if isinstance(d, dict) and d.get("profile") == str(profile):
+            r.load(d)
+    except Exception:
+        pass
+    return r
+
+
+class Shadow(object):
+    """Gölge kip: rakam okuyucuyu Tesseract'la yan yana çalıştırır, sonucu KARŞILAŞTIRIR ve ondan ÖĞRENİR. Sayıma
+    dokunmaz. Sayaçlar (alan başına):
+      same    ikisi aynı değeri okudu
+      diff    farklı okudular (örnek görüntü saklanır: hangisinin haklı olduğuna sonradan bakılır)
+      unsure  okuyucu emin değildi (bilinmeyen / az görülmüş şekil)
+      learn   bu okumadan şekil öğrenildi
+      skip    harf sayısı tutmadığı için öğrenilemedi
+    Coin satırı tanıma (kalıp kelimelerle): hit = coin satırını tanıdı, miss = tanıyamadı, false = coin olmayan satırı
+    coin sandı, ok = coin olmayan satıra coin demedi.
+
+    Okuma iş parçacığı (line / gold) ile arayüz (summary) aynı anda çalışabilir: sayaçlar kilit altındadır.
+    Raporlar/rakam_golge altına yazılanlar: ozet.json (bu çalışmanın ve BÜTÜN çalışmaların toplam sayaçları),
+    farklar.jsonl + PNG'ler (farklı okunan / tanınamayan / emin olunamayan alanların kayıpsız görüntüleri; en çok KEEP)."""
+    KEEP = 300                       # saklanan örnek görüntü (bütün çalışmalar boyunca en çok)
+    KEEP_UNSURE = 60                 # ... bunların en çok kaçı 'emin değil' örneği olabilir (bir çalışmada)
+    SAVE_EVERY = 120.0
+    FIELDS = ("gold", "coin", "line")
+
+    def __init__(self, path=None, profile="", out_dir=None):
+        self.path, self.profile, self.out_dir = path, str(profile), out_dir
+        self.reader = load(path, profile) if path else DigitReader()
+        self.st = {k: collections.Counter() for k in self.FIELDS}
+        self.base = {k: collections.Counter() for k in self.FIELDS}       # önceki çalışmaların toplamı (aynı düzen)
+        self._lock = threading.Lock()
+        self._saved = time.time()
+        self._dirty = False
+        self._n_samples = 0
+        self._n_unsure = 0
+        if out_dir:
+            try:
+                self._n_samples = len([f for f in os.listdir(out_dir) if f.endswith(".png")])
+            except OSError:
+                pass
+            try:
+                with open(os.path.join(out_dir, "ozet.json"), encoding="utf-8") as f:
+                    old = json.load(f)
+                if isinstance(old, dict) and old.get("profile") == self.profile:
+                    for k in self.FIELDS:
+                        self.base[k].update({a: int(b) for a, b in ((old.get("toplam") or {}).get(k) or {}).items()})
+            except (OSError, ValueError, TypeError):
+                pass
+
+    def _sample(self, kind, bgr, teacher, mine):
+        """Alanın kayıpsız görüntüsünü ve iki okumayı saklar (sonradan bakmak için)."""
+        if not self.out_dir or self._n_samples >= self.KEEP or bgr is None:
+            return
+        try:
+            os.makedirs(self.out_dir, exist_ok=True)
+            self._n_samples += 1
+            name = "%s_%s_%03d" % (time.strftime("%Y%m%d_%H%M%S"), kind, self._n_samples)
+            cv2.imwrite(os.path.join(self.out_dir, name + ".png"), bgr)
+            with open(os.path.join(self.out_dir, "farklar.jsonl"), "a", encoding="utf-8") as f:
+                f.write(json.dumps({"t": round(time.time(), 2), "alan": kind, "tesseract": teacher, "sablon": mine,
+                                    "dosya": name + ".png"}, ensure_ascii=False) + "\n")
+        except Exception:
+            pass
+
+    def _unsure(self, kind, field, bgr, teacher):
+        """Okuyucu on rakamı da bildiği hâlde emin olamadı: neden olduğuna bakmak için birkaç örnek saklanır."""
+        if self.reader.ready(field) == 10 and self._n_unsure < self.KEEP_UNSURE:
+            self._n_unsure += 1
+            self._sample(kind, bgr, teacher, None)
+
+    def gold(self, bgr, value):
+        """Tesseract'ın (oylamayla) okuduğu altın değeri ile karşılaştır, sonra bu okumadan öğren."""
+        try:
+            mine = self.reader.read_number(bgr, "gold")
+            key = "unsure" if mine is None else "same" if mine == int(value) else "diff"
+            if key == "diff":
+                self._sample("altin", bgr, int(value), mine)
+            elif key == "unsure":
+                self._unsure("altin_emin_degil", "gold", bgr, int(value))
+            learned = self.reader.learn_number(bgr, value, "gold")
+            with self._lock:
+                self.st["gold"][key] += 1
+                self.st["gold"]["learn" if learned else "skip"] += 1
+                self._dirty = True
+        except Exception:
+            with self._lock:
+                self.st["gold"]["error"] += 1
+
+    def line(self, bgr, parsed):
+        """Mesaj kutusundan Tesseract'la okunan bir satır. parsed: core.parse_line sonucu (ya da None)."""
+        try:
+            is_coin = bool(parsed) and parsed[0] == "coin"
+            guess, mine = self.reader.read_coin_line(bgr)
+            lk = None
+            if guess is not None:
+                lk = ("hit" if guess else "miss") if is_coin else ("false" if guess else "ok")
+                if lk == "false":
+                    self._sample("satir_yanlis", bgr, None, mine)
+                elif lk == "miss":
+                    self._sample("satir_tanimadi", bgr, int(parsed[1]), None)
+            ck = learned = None
+            if is_coin:
+                if guess and mine is not None:
+                    ck = "same" if mine == int(parsed[1]) else "diff"
+                    if ck == "diff":
+                        self._sample("coin", bgr, int(parsed[1]), mine)
+                else:
+                    ck = "unsure"
+                    if guess:
+                        self._unsure("coin_emin_degil", "log", bgr, int(parsed[1]))
+                learned = self.reader.learn_coin_line(bgr, parsed[1])
+            with self._lock:
+                if lk:
+                    self.st["line"][lk] += 1
+                if ck:
+                    self.st["coin"][ck] += 1
+                    self.st["coin"]["learn" if learned else "skip"] += 1
+                    self._dirty = True
+        except Exception:
+            with self._lock:
+                self.st["coin"]["error"] += 1
+
+    def summary(self):
+        """Bu çalışmanın sayaçları + ("total") önceki çalışmalarla birlikte toplam."""
+        r = self.reader
+        with self._lock:
+            cur = {k: dict(self.st[k]) for k in self.FIELDS}
+            tot = {k: dict(self.base[k] + self.st[k]) for k in self.FIELDS}
+        return {"gold": cur["gold"], "coin": cur["coin"], "line": cur["line"], "total": tot,
+                "ready": {"gold": r.ready("gold"), "log": r.ready("log")},
+                "shapes": {"gold": r.sets["gold"].count(), "log": r.sets["log"].count()},
+                "conflicts": {"gold": r.sets["gold"].conflicts, "log": r.sets["log"].conflicts},
+                "profile": self.profile}
+
+    def flush(self, force=False):
+        """Öğrenilenleri ve özet sayaçları ara ara diske yazar."""
+        if not self._dirty or (not force and time.time() - self._saved < self.SAVE_EVERY):
+            return
+        self._saved, self._dirty = time.time(), False
+        if self.path:
+            save(self.reader, self.path, self.profile)
+        if self.out_dir:
+            try:
+                os.makedirs(self.out_dir, exist_ok=True)
+                sm = self.summary()
+                out = {"t": time.strftime("%Y-%m-%d %H:%M:%S"), "profile": self.profile, "toplam": sm["total"],
+                       "bu_calisma": {k: sm[k] for k in self.FIELDS}, "bilinen_rakam": sm["ready"], "sekil": sm["shapes"],
+                       "celiski": sm["conflicts"], "saklanan_ornek": self._n_samples}
+                tmp = os.path.join(self.out_dir, "ozet.json.tmp")
+                with open(tmp, "w", encoding="utf-8") as f:
+                    json.dump(out, f, ensure_ascii=False, indent=1)
+                os.replace(tmp, os.path.join(self.out_dir, "ozet.json"))
+            except Exception:
+                pass

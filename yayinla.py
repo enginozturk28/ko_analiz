@@ -1,24 +1,34 @@
 # -*- coding: utf-8 -*-
-"""KO Takip — derleme ve yayınlama (yazarın bilgisayarında; Python, Git ve kurulu Tesseract gerekir).
+"""KO Takip — derleme ve yayınlama (yazarın bilgisayarında; Python, Git, GitHub CLI (gh) ve kurulu Tesseract gerekir).
 
-    python yayinla.py --surum 4.9 --not "kısa not" --evet      yeni sürüm: derle + version.json + commit + push
+    python yayinla.py --surum 4.20 --not "kısa not" --evet     yeni sürüm: derle + GitHub Releases + surum.json + push
     python yayinla.py --sadece-derle                            yalnızca KO_Takip.exe'yi oluştur (yayınlamaz)
     python yayinla.py --sadece-kod --not "..." --evet           yalnızca kaynak kodu gönder (exe/sürüm değişmez)
 
 Tek dosyadır: 4.9'a kadar ayrı duran Yayinla.bat ve Exe_Olustur.bat'ın işini de yapar (genellikle Claude çalıştırır).
-Sırasıyla: sürüm numarasını belirler -> KO_Takip.exe'yi oluşturur (PyInstaller + gömülü Tesseract) -> version.json'u
-yazar (sürüm, boyut, SHA-256) -> git commit + push. Arkadaşlardaki uygulama version.json'a bakıp yeni exe'yi indirir.
+
+Yayın düzeni (4.19'dan itibaren)
+  Exe artık deponun içinde (Git LFS) DEĞİL, GitHub Releases'te durur: LFS'in aylık 10 GiB indirme kotası dolunca ay
+  sonuna kadar kimse güncelleyemiyor, eski exe'ler de depodan silinemiyordu; Releases'te boyut / indirme sınırı yok.
+  Sıra, yarım kalan bir yayının kimseyi bozuk bir güncellemeye götürmeyeceği şekildedir ("önce dosya, en son duyuru"):
+    1) kaynak + fiyat listesi commit'lenir ve gönderilir            (uygulamalar henüz hiçbir şey görmez)
+    2) exe, v<sürüm> etiketiyle GitHub Releases'e yüklenir, boyutu doğrulanır
+    3) surum.json (sürüm, boyut, SHA-256, etiket) yazılır, commit'lenir, gönderilir   (DUYURU: uygulamalar yeni sürümü görür)
+  Her adım yeniden çalıştırılabilir: yarıda kalan yayın aynı komutla (--derleme-yok ekleyerek) kaldığı yerden sürer.
+
+  version.json ve depodaki KO_Takip.exe 4.18'e kadarki uygulamaların baktığı yerdir; 4.19'da DONAR (köprü sürüm):
+  eski uygulamalar oradan 4.19'a güncellenir, 4.19 da sonrakileri surum.json'dan görür. Köprü sürüm --kopru ile
+  yayınlanır (version.json + depodaki exe de güncellenir); sonraki sürümlerde bu ikisine dokunulmaz (yalnızca fiyat
+  listesi bilgisi güncellenir).
 
 Depoya GİRMEYENLER (.gitignore): ko_takip.json (Telegram token'ı burada!), durum.json, gecmis.json,
-esyalar.json, Raporlar\\ ve hata kayıtları. Bunlar kişisel veridir; güncelleme de bunlara dokunmaz.
-
-İki kip: yeni SÜRÜM (exe + version.json + kod) ya da SADECE KOD (exe ve sürüm bilgisi değişmez).
-KO_Takip.exe depoya yalnızca version.json'daki özetle birebir tutuyorsa girer; böylece depodaki exe ile
-sürüm bilgisi hiçbir zaman birbirinden farklı olamaz.
+esyalar.json, oturum_devam.dat, rakam_sablon.dat, Raporlar\\ ve hata kayıtları. Bunlar kişisel veridir.
 
 Derlemeden ve yayından önce hızlı testler çalışır (testler/calistir.py --hizli, ~1 dk); biri geçmezse durulur.
 
 Seçenekler:  --sadece-derle  --sadece-kod  --derleme-yok  --surum 4.3  --not "metin"  --evet  --depo ADRES  --push-yok
+             --kopru (köprü sürüm: version.json ve depodaki exe de güncellenir)
+             --iz "satır" (commit iletilerinin sonuna eklenecek satır, ör. Co-Authored-By)
              --fiyat-yok (fiyat listesini bu yayında güncelleme)  --test-yok (testleri atla)"""
 import os, re, sys, json, glob, shutil, hashlib, subprocess, datetime
 
@@ -26,7 +36,9 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 REPO_URL = "https://github.com/enginozturk28/ko_analiz.git"
 BRANCH = "main"
 EXE = "KO_Takip.exe"
-VERSION_FILE = "version.json"
+VERSION_FILE = "version.json"         # 4.18'e kadarki uygulamaların sürüm bilgisi (4.19'da donar)
+MANIFEST_FILE = "surum.json"          # 4.19+: asıl sürüm bilgisi (exe GitHub Releases'te: "release" = etiket)
+PERSONAL = ("ko_takip.json", "durum.json", "gecmis.json", "esyalar.json", "oturum_devam.dat", "rakam_sablon.dat", "Raporlar")
 ARGS = sys.argv[1:]
 YES = "--evet" in ARGS
 
@@ -39,9 +51,9 @@ def opt(name, default=None):
 
 def say(text=""):
     try:
-        print(text)
+        print(text, flush=True)
     except UnicodeEncodeError:                      # eski konsol kod sayfası
-        print(text.encode("ascii", "replace").decode("ascii"))
+        print(text.encode("ascii", "replace").decode("ascii"), flush=True)
 
 
 def ask(prompt, default=""):
@@ -62,7 +74,7 @@ def die(text):
 
 def run(cmd, check=True, quiet=False, env=None):
     r = subprocess.run(cmd, cwd=HERE, env=env, stdout=subprocess.PIPE if quiet else None,
-                       stderr=subprocess.STDOUT if quiet else None, universal_newlines=True)
+                       stderr=subprocess.STDOUT if quiet else None, universal_newlines=True, encoding="utf-8", errors="replace")
     if check and r.returncode != 0:
         if quiet and r.stdout:
             say(r.stdout.strip())
@@ -75,8 +87,39 @@ def git(*a, **kw):
 
 
 def git_out(*a):
-    r = subprocess.run(["git"] + list(a), cwd=HERE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, universal_newlines=True)
+    r = subprocess.run(["git"] + list(a), cwd=HERE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, universal_newlines=True,
+                       encoding="utf-8", errors="replace")
     return r.stdout.strip() if r.returncode == 0 else ""
+
+
+# ------------------------------------------------------------------ GitHub CLI
+def gh_cmd():
+    """gh komutu (liste) ya da None. KT_GH ortam değişkeni (JSON listesi) testlerde taklit bir gh kullanmak içindir."""
+    if os.environ.get("KT_GH"):
+        return list(json.loads(os.environ["KT_GH"]))
+    p = shutil.which("gh")
+    return [p] if p else None
+
+
+def repo_slug():
+    """'sahip/depo' (GitHub CLI'nin --repo değeri)."""
+    url = opt("--depo", REPO_URL)
+    m = re.search(r"github\.com[/:]([^/]+/[^/]+?)(?:\.git)?/?$", url)
+    return m.group(1) if m else ""
+
+
+def gh(*a, check=True):
+    """gh komutunu çalıştırır; dönüş: (çıkış kodu, çıktı metni)."""
+    cmd = gh_cmd()
+    if not cmd:
+        die("GitHub CLI (gh) bulunamadı. https://cli.github.com adresinden kur ve 'gh auth login' ile oturum aç.")
+    full = cmd + list(a) + (["--repo", repo_slug()] if repo_slug() else [])
+    r = subprocess.run(full, cwd=HERE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, universal_newlines=True,
+                       encoding="utf-8", errors="replace")
+    if check and r.returncode != 0:
+        say((r.stdout or "").strip())
+        die("gh komutu başarısız: gh %s" % " ".join(a[:3]))
+    return r.returncode, (r.stdout or "").strip()
 
 
 # ------------------------------------------------------------------ sürüm
@@ -115,12 +158,24 @@ def bump(v):
     return ".".join(str(x) for x in parts)
 
 
-def published():
+def read_json(name):
     try:
-        with open(os.path.join(HERE, VERSION_FILE), encoding="utf-8") as f:
-            return json.load(f)
+        with open(os.path.join(HERE, name), encoding="utf-8") as f:
+            d = json.load(f)
+        return d if isinstance(d, dict) else {}
     except (OSError, ValueError):
         return {}
+
+
+def write_json(name, data):
+    with open(os.path.join(HERE, name), "w", encoding="utf-8", newline="\n") as f:
+        json.dump(data, f, ensure_ascii=False, indent=2)
+        f.write("\n")
+
+
+def published():
+    """DUYURULMUŞ son sürümün bilgisi: surum.json (4.19+), yoksa version.json."""
+    return read_json(MANIFEST_FILE) or read_json(VERSION_FILE)
 
 
 def sha256(path):
@@ -155,7 +210,8 @@ def step_tests():
 
 
 def step_version():
-    cur, pub = read_version(), published().get("version")
+    cur, man = read_version(), published()
+    pub = man.get("version")
     want = opt("--surum")
     if not want:
         if pub and not newer(cur, pub):
@@ -167,7 +223,12 @@ def step_version():
     if not re.match(r"^\d+(\.\d+){0,3}$", want):
         die("sürüm numarası 4.3 ya da 4.3.1 gibi olmalı: %s" % want)
     if pub and not newer(want, pub):
-        die("v%s, yayındaki v%s sürümünden büyük değil" % (want, pub))
+        # Aynı sürümün AYNI derlemesi yeniden yayınlanabilir: yarıda kalan yayın kaldığı yerden sürer.
+        exe = os.path.join(HERE, EXE)
+        same = vt(want) == vt(pub) and os.path.exists(exe) and man.get("sha256") == sha256(exe)
+        if not same:
+            die("v%s, yayındaki v%s sürümünden büyük değil" % (want, pub))
+        say("v%s zaten duyurulmuş ve klasördeki exe aynı derleme: eksik adımlar tamamlanacak." % want)
     if want != cur:
         write_version(want)
         say("core.py: sürüm v%s -> v%s" % (cur, want))
@@ -240,7 +301,7 @@ def step_prices():
     if "--fiyat-yok" in ARGS or not os.path.exists(src):
         return None
     try:
-        import tempfile, shutil
+        import tempfile
         sys.path.insert(0, HERE)
         import itemdb
         with tempfile.TemporaryDirectory() as td:          # kopya üzerinde çalış: kişisel dosyaya asla yazılmasın
@@ -266,20 +327,21 @@ def step_prices():
     return {"file": PRICES_FILE, "sha256": hashlib.sha256(raw).hexdigest()}
 
 
-def step_prices_only():
-    """'Sadece kod' kipinde: yayındaki version.json varsa yalnızca fiyat listesi bilgisini günceller."""
-    p = step_prices()
-    man = published()
-    if not p or not man.get("version") or man.get("prices") == p:
-        return
-    man["prices"] = p
-    with open(os.path.join(HERE, VERSION_FILE), "w", encoding="utf-8", newline="\n") as f:
-        json.dump(man, f, ensure_ascii=False, indent=2)
-        f.write("\n")
-    say("version.json: fiyat listesi bilgisi güncellendi (sürüm aynı, arkadaşlar yalnızca yeni fiyatları alır).")
+def update_prices_info(prices):
+    """Fiyat listesi bilgisini iki sürüm dosyasında da günceller (sürüm / exe bilgisine dokunmadan): 4.18 ve öncesi
+    version.json'a, 4.19+ surum.json'a bakar. Dönüş: değişen dosya sayısı."""
+    n = 0
+    for name in (MANIFEST_FILE, VERSION_FILE):
+        man = read_json(name)
+        if prices and man.get("version") and man.get("prices") != prices:
+            man["prices"] = prices
+            write_json(name, man)
+            n += 1
+    return n
 
 
-def step_manifest(version):
+def step_info(version):
+    """Yayınlanacak sürümün bilgisi (dosyaya yazılmaz; bkz. publish)."""
     exe = os.path.join(HERE, EXE)
     with open(exe, "rb") as f:
         if f.read(2) != b"MZ":
@@ -292,14 +354,11 @@ def step_manifest(version):
     prices = step_prices()
     if prices:
         info["prices"] = prices
-    with open(os.path.join(HERE, VERSION_FILE), "w", encoding="utf-8", newline="\n") as f:
-        json.dump(info, f, ensure_ascii=False, indent=2)
-        f.write("\n")
-    say("version.json yazıldı: v%s · %.0f MB · sha256 %s…" % (version, info["size"] / 1048576.0, info["sha256"][:12]))
+    say("Sürüm bilgisi: v%s · %.0f MB · sha256 %s…" % (version, info["size"] / 1048576.0, info["sha256"][:12]))
     return info
 
 
-def step_git(info):
+def git_prepare():
     if subprocess.run(["git", "--version"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode != 0:
         die("Git bulunamadı. https://git-scm.com/download/win adresinden kur, sonra yeniden dene.")
     url = opt("--depo", REPO_URL)
@@ -316,39 +375,146 @@ def step_git(info):
         git("config", "user.name", ask("Git için adın", "Engin"), quiet=True)
     if not git_out("config", "user.email"):
         git("config", "user.email", ask("Git için e-posta", "enginozturk28@users.noreply.github.com"), quiet=True)
-    # exe Git LFS ile saklanır (.gitattributes): depo geçmişi her sürümde ~130 MB büyümez
+    # depodaki (köprü sürümün) exe'si Git LFS ile saklanır (.gitattributes)
     if subprocess.run(["git", "lfs", "version"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0:
         git("lfs", "install", "--local", quiet=True)
-    else:
-        say("UYARI: Git LFS kurulu değil; exe depoya normal dosya olarak girecek (depo her sürümde büyür).")
-    git("add", "-A", quiet=True)
-    exe, man = os.path.join(HERE, EXE), published()
-    if os.path.exists(exe) and (not man.get("sha256") or sha256(exe) != man["sha256"]):
-        # klasördeki exe yayındaki sürüm bilgisiyle uyuşmuyor (ör. eski derleme): depoya koyma
-        git("rm", "--cached", "-q", "--ignore-unmatch", "--", EXE, check=False, quiet=True)
-        say("Not: KO_Takip.exe, version.json ile uyuşmadığı için gönderilmiyor (sadece kod gidiyor).")
-    # güvenlik ağı: kişisel dosyalar yanlışlıkla eklenmiş olmasın
+
+
+def unstage(path):
+    """Dosyadaki değişikliği commit'e katmaz (depodaki hâli olduğu gibi kalır). 'git rm --cached' DEĞİL: o, dosyayı
+    depodan siler; depodaki exe ise eski uygulamaların indirdiği köprü sürümdür."""
+    git("reset", "-q", "HEAD", "--", path, check=False, quiet=True)
+
+
+def commit(msg, release_note=""):
+    """Sahnelenmiş değişiklik varsa commit'ler. Dönüş: commit'lenen dosya sayısı."""
     staged = git_out("diff", "--cached", "--name-only").splitlines()
-    bad = [f for f in staged if f.split("/")[0] in ("ko_takip.json", "durum.json", "gecmis.json", "esyalar.json", "Raporlar")]
+    bad = [f for f in staged if f.split("/")[0] in PERSONAL]
     if bad:
         git("reset", "-q", quiet=True, check=False)
         die("kişisel dosyalar eklenmek üzereydi, durduruldu: %s (.gitignore'u kontrol et)" % ", ".join(bad[:5]))
-    if staged:
-        msg = ("v%s" % info["version"] if info.get("release") else "Kod güncellemesi (v%s)" % info["version"]) \
-            + (": " + info["notes"] if info["notes"] else "")
-        git("commit", "-q", "-m", msg, quiet=True)
-        say("Commit: %s (%d dosya)" % (msg, len(staged)))
-    else:
-        say("Değişen dosya yok; commit atlanıyor.")
-    if "--push-yok" in ARGS:
-        return
-    say("Gönderiliyor (git push)… İlk seferde GitHub oturum açma penceresi açılabilir.")
-    if git("push", "-u", "origin", BRANCH, check=False).returncode != 0:
+    if not staged:
+        return 0
+    trailer = opt("--iz")
+    args = ["commit", "-q", "-m", msg] + (["-m", trailer] if trailer else [])
+    git(*args, quiet=True)
+    say("Commit: %s (%d dosya)" % (msg[:110], len(staged)))
+    return len(staged)
+
+
+def push():
+    say("Gönderiliyor (git push)…")
+    env = dict(os.environ, GCM_INTERACTIVE="never", GIT_TERMINAL_PROMPT="0")
+    cmd = ["git"]
+    if gh_cmd() and not os.environ.get("KT_GH"):          # oturum açma penceresi çıkmasın: gh'nin oturumu kullanılır
+        cmd += ["-c", "credential.helper=", "-c", "credential.helper=!gh auth git-credential"]
+    cmd += ["push", "-u", "origin", BRANCH]
+    if run(cmd, check=False, env=env).returncode != 0:
         die("push başarısız.\n"
             " - Depo var mı? GitHub'da 'ko_analiz' adında HERKESE AÇIK bir depo olmalı (github.com/enginozturk28/ko_analiz).\n"
             " - GitHub oturumu açık mı? (gh auth status)\n"
-            " - 'LFS' hatası varsa: GitHub'ın aylık LFS kotası (10 GiB depolama / 10 GiB indirme) dolmuş olabilir; Claude'a yaz.\n"
-            "Sorunu giderince yeniden çalıştır (--derleme-yok ile derleme yeniden yapılmaz).")
+            " - 'LFS' hatası varsa: GitHub'ın LFS kotası dolmuş olabilir; Claude'a yaz.\n"
+            "Sorunu giderince aynı komutu --derleme-yok ekleyerek yeniden çalıştır (kaldığı yerden sürer).")
+
+
+def release_asset(tag):
+    """GitHub Releases'teki v<sürüm> yayınının exe dosyası: {"size", "digest"} · yayın var ama dosya yoksa {} · yayın
+    yoksa None."""
+    code, out = gh("release", "view", tag, "--json", "assets,isDraft,tagName", check=False)
+    if code != 0:
+        return None
+    try:
+        for a in json.loads(out).get("assets") or []:
+            if a.get("name") == EXE:
+                return {"size": int(a.get("size") or 0), "digest": str(a.get("digest") or "")}
+    except ValueError:
+        die("gh çıktısı okunamadı: %s" % out[:200])
+    return {}
+
+
+def step_release(info):
+    """Exe'yi GitHub Releases'e yükler (yoksa) ve yüklenen dosyanın boyutunu / özetini doğrular."""
+    tag = "v" + info["version"]
+    exe = os.path.join(HERE, EXE)
+    a = release_asset(tag)
+
+    def good(x):
+        return bool(x) and x["size"] == info["size"] and (not x["digest"] or x["digest"].lower() == "sha256:" + info["sha256"])
+
+    if good(a):
+        say("GitHub Releases: %s zaten yüklü (%.0f MB)." % (tag, info["size"] / 1048576.0))
+        return tag
+    say("Exe GitHub Releases'e yükleniyor: %s (%.0f MB, birkaç dakika sürebilir)…" % (tag, info["size"] / 1048576.0))
+    if a is None:
+        target = git_out("rev-parse", "HEAD")
+        gh("release", "create", tag, exe, "--title", tag, "--notes", info["notes"] or tag, "--target", target)
+    else:                                                   # yayın var, dosya eksik / yarım / başka derleme
+        gh("release", "upload", tag, exe, "--clobber")
+    a = release_asset(tag)
+    if not good(a):
+        die("GitHub Releases'teki dosya doğrulanamadı (%s): beklenen %d bayt, sha256 %s…" % (a, info["size"], info["sha256"][:12]))
+    say("GitHub Releases: %s yüklendi ve doğrulandı." % tag)
+    return tag
+
+
+def publish(info, bridge):
+    """Yeni sürümü yayınlar: 'önce dosya, en son duyuru' (bkz. modülün başı). Her adım yeniden çalıştırılabilir."""
+    version = info["version"]
+    git_prepare()
+    if not gh_cmd():
+        die("GitHub CLI (gh) bulunamadı: exe GitHub Releases'e onunla yüklenir. https://cli.github.com")
+    # 1) duyuru DIŞINDAKİ her şey: kaynak, fiyat listesi; köprü sürümde version.json + depodaki exe
+    if bridge:
+        leg = read_json(VERSION_FILE)
+        if (leg.get("version"), leg.get("sha256"), leg.get("prices")) != (version, info["sha256"], info.get("prices")):
+            write_json(VERSION_FILE, {k: v for k, v in info.items() if k != "release"})
+        say("Köprü sürüm: version.json ve depodaki exe de güncelleniyor (4.18 ve öncesi buradan güncellenir).")
+    elif info.get("prices"):
+        leg = read_json(VERSION_FILE)
+        if leg.get("version") and leg.get("prices") != info["prices"]:
+            leg["prices"] = info["prices"]                  # eski uygulamalar da yeni fiyat listesini alsın
+            write_json(VERSION_FILE, leg)
+    git("add", "-A", quiet=True)
+    unstage(MANIFEST_FILE)                                  # duyuru en son, ayrı commit'te
+    exe = os.path.join(HERE, EXE)
+    if not (bridge and read_json(VERSION_FILE).get("sha256") == sha256(exe)):
+        unstage(EXE)                                        # exe depoya girmez: GitHub Releases'e yüklenir
+    commit("v%s" % version + (": " + info["notes"] if info["notes"] else ""))
+    if "--push-yok" in ARGS:
+        say("")
+        say("--push-yok: commit yapıldı; gönderme, GitHub Releases ve duyuru (surum.json) YAPILMADI.")
+        say("Tamamlamak için aynı komutu --push-yok olmadan, --derleme-yok ekleyerek çalıştır.")
+        return False
+    push()
+    # 2) exe GitHub Releases'e (uygulamalar henüz yeni sürümü görmüyor)
+    tag = step_release(info)
+    # 3) duyuru
+    man = dict(info, release=tag)
+    cur = read_json(MANIFEST_FILE)
+    if {k: cur.get(k) for k in ("version", "sha256", "release", "size")} != {k: man.get(k) for k in ("version", "sha256", "release", "size")} \
+            or cur.get("prices") != man.get("prices"):
+        write_json(MANIFEST_FILE, man)
+    git("add", "--", MANIFEST_FILE, quiet=True)
+    if commit("v%s yayın bilgisi (surum.json)" % version):
+        push()
+    elif git_out("rev-list", "--count", "origin/%s..HEAD" % BRANCH) not in ("", "0"):
+        push()                                              # (önceki denemede commit'lenmiş ama gönderilememiş)
+    return True
+
+
+def step_code_only(notes):
+    """Yalnızca kaynak kod: exe ve sürüm değişmez; fiyat listesi değiştiyse bilgisi iki sürüm dosyasında da güncellenir."""
+    prices = step_prices()
+    if update_prices_info(prices):
+        say("Fiyat listesi bilgisi güncellendi (sürüm aynı, arkadaşlar yalnızca yeni fiyatları alır).")
+    git_prepare()
+    git("add", "-A", quiet=True)
+    unstage(EXE)                                            # klasördeki exe yeni bir derleme olabilir: depoya girmez
+    n = commit("Kod güncellemesi (v%s)" % read_version() + (": " + notes if notes else ""))
+    if not n:
+        say("Değişen dosya yok; commit atlanıyor.")
+    if "--push-yok" not in ARGS:
+        push()
 
 
 def main():
@@ -367,20 +533,18 @@ def main():
         notes = opt("--not")
         if notes is None:
             notes = ask("Kısa not (boş bırakılabilir)")
-        step_prices_only()
-        step_git({"version": read_version(), "notes": notes, "release": False})
+        step_code_only(notes)
         say("")
         say("Kod gönderildi. (Arkadaşlarda güncelleme çıkması için kip 1 ile yeni sürüm yayınla.)")
         return
     step_tests()
     version, changed = step_version()
     step_build(changed)
-    info = step_manifest(version)
-    info["release"] = True
-    step_git(info)
-    say("")
-    say("Yayınlandı: v%s" % version)
-    say("Arkadaşların uygulamayı açtığında (ya da Ayarlar → Güncelleme → Şimdi denetle) yeni sürümü görür.")
+    info = step_info(version)
+    if publish(info, "--kopru" in ARGS):
+        say("")
+        say("Yayınlandı: v%s" % version)
+        say("Arkadaşların uygulamayı açtığında (ya da Ayarlar → Güncelleme → Şimdi denetle) yeni sürümü görür.")
 
 
 if __name__ == "__main__":

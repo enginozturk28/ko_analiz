@@ -383,6 +383,9 @@ PAGES.canli = {
     // ---- ek bilgiler
     let h = '';
     if (mine() && x.gold_net != null) h += '<span class="pill"><span class="mut">Altın net</span><b class="' + (x.gold_net >= 0 ? 'good' : 'bad') + '">' + (x.gold_net >= 0 ? '+' : '−') + fCoin(Math.abs(x.gold_net)) + '</b></span>';
+    // Coin sağlaması (4.19, gözlem): mesaj kutusundan sayılan coin ile cüzdandaki coin artışının farkı; sayımı değiştirmez
+    const rc = x.recon, rd = rc ? (rc.shown != null ? rc.shown : rc.diff) : 0;   // shown: birkaç sn'dir değişmeyen fark
+    if (mine() && rc && rc.n > 0) h +='<span class="pill" title="Gözlem: topladığın her coin cüzdanını aynı tutarda artırır. Envanter açıkken cüzdandaki coin artışı ' + fCoin(rc.wallet) + ', aynı sürede mesaj kutusundan sayılan coin ' + fCoin(rc.counted) + '. Fark, okunamayan ya da yanlış okunan coin satırlarını gösterir. Bu sürümde yalnızca ölçülür; sayım değişmez.' + (rc.on ? '' : ' Şu an altın görünmüyor (envanter kapalı): sağlama bekliyor.') + '"><span class="mut">Coin sağlaması</span><b>' + (rd === 0 ? 'tam' : (rd > 0 ? '+' : '−') + fCoin(Math.abs(rd))) + '</b></span>';
     const tv = mine() ? x.track_me : x.track_value;
     if (tv) h += '<span class="pill"><span class="mut">Kazanç dışı</span><b class="cyan">' + fCoin(tv) + '</b></span>';
     if (!mine() && x.est_on) h += '<span class="pill"><span class="mut">Diğer üyelerin coin’i tahminidir</span></span>';

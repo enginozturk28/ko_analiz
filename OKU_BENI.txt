@@ -1,5 +1,48 @@
-KO TAKIP v4.18 - kullanim
+KO TAKIP v4.19 - kullanim
 =========================
+
+4.19 YENILIK (GOZLEM: COIN SAGLAMASI - SAYILAN COIN, CUZDANDAKI ARTISLA KARSILASTIRILIR)
+- Topladigin her coin cuzdanini (envanterdeki altini) ayni tutarda artirir. Uygulama artik mesaj kutusundan
+  saydigi coin ile cuzdandaki artisi yan yana tutar: bir coin satiri okunamadiysa ya da tutari yanlis okunduysa
+  ikisi tutmaz.
+- Canli sayfasinda (Ben gorunumu) 'Coin saglamasi' kutucugu: 'tam' ya da fark. '+12K' = cuzdan, sayilandan 12K
+  fazla artmis: o kadar coin sayilamamis. Uzerine gelince cuzdandaki artis ve sayilan coin ayri ayri gorunur.
+  Raporda 'Saglama' satiri vardir.
+- BU SURUMDE YALNIZCA OLCULUR: coin sayimi degismez. Amac, farkin gercek oyunda ne kadar oldugunu ve NPC satisi /
+  harcama gibi coin olmayan degisimlerin nasil ayristigini gormek; sonraki surumde fark kendiliginden duzeltilecek.
+- NASIL SAYILIR: envanter penceresi acikken calisir (altin gorunmeli). Buyuk artislar (NPC satisi, takas) ve coin
+  toplanmiyorken gelen artislar coin sayilmaz; azalislar harcamadir. Envanter kapaliyken ya da takip
+  duraklatilmisken gecen surede ne sayilan coin ne cuzdandaki degisim saglamaya katilir.
+- Ham kayit: Raporlar\saglama\<oturum baslangici>.csv (zaman, tur, deger; c = coin satiri, g = altin,
+  i = envanterdeki dolu slot, p = duraklat / devam). Son 12 oturum saklanir.
+
+4.19 YENILIK (GOZLEM: RAKAM OKUYUCU, GOLGE KIPTE)
+- Oyunun rakamlari hep ayni sekilde cizilir. Uygulama rakamlari SEKLINDEN tanimayi ogreniyor: coin satirindaki
+  tutari ve envanterdeki altini kendi de okuyup Tesseract'in okuduguyla karsilastirir. Sekilleri senin ekraninda
+  ogrenir (arayuz olcegi / cozunurluk fark etmez); ogretmeni Tesseract'tir, tek tuk yanlis okuma sablonu bozmaz.
+- BU SURUMDE SAYIMI ETKILEMEZ (golge kip): yalnizca ogrenir ve uyumu kaydeder. Uyum tamsa sonraki surumde asil
+  okuyucu olur: rakamlar kesin okunur, her okumada ayri bir Tesseract sureci baslatmak gerekmez.
+- Gercek karelerde olcum (iki arayuz olcegi, 1.400'den cok satir): Tesseract'la hicbir tutarda celismedi, coin
+  olmayan hicbir satiri coin sanmadi. Emin olmadigi yerde okumaz (o okuma Tesseract'a kalir).
+- Kayitlar: Raporlar\rakam_golge\ozet.json (ayni / farkli / emin degil sayaclari) ve farkli okunan alanlarin
+  goruntuleri. Ogrenilen sekiller exe'nin yanindaki rakam_sablon.dat dosyasindadir (kisisel; silinirse yeniden
+  ogrenilir). Kapatmak icin ko_takip.json'a "digit_shadow": false yaz.
+
+4.19 IYILESTIRME (ALTIN YALNIZCA DEGISINCE OKUNUR: OCR YUKU AZALDI)
+- Envanterdeki altin ~2 saniyede bir, her seferinde uc Tesseract sureciyle okunuyordu: saatte 8-10 dakikalik
+  islemci suresi, OCR yukunun en buyuk kalemi. Artik alana sik bakilir ama yalnizca goruntusu DEGISINCE okunur
+  (altin yalnizca coin toplaninca degisir). Gercek karelerde 373 bakista 17 okuma yetti.
+- Degismeyen alan 20 saniyede bir yine okunur (yanlis okunmus bir deger kendiliginden duzelir). Alan okunamiyorsa
+  ya da titriyorsa eski siklik (2 sn) asilmaz.
+
+4.19 DEGISIKLIK (GUNCELLEMELER ARTIK GITHUB RELEASES'TEN INER)
+- Exe deponun icinde (Git LFS) duruyordu. GitHub'in ucretsiz LFS kotasi ayda 10 GiB indirme / 10 GiB depolamadir:
+  indirme kotasi dolunca ay sonuna kadar KIMSE guncelleyemez, eski exe'ler de depodan silinemez (her surum 126 MB).
+- 4.19'dan itibaren exe GitHub Releases'e yuklenir (boyut ve indirme siniri yok). Uygulama surum bilgisini
+  depodaki surum.json'dan okur; exe, deponun Releases sayfasindan iner ve SHA-256 ozeti dogrulanir.
+- 4.19 KOPRU SURUMDUR: 4.18 ve oncesi 4.19'a eski yoldan guncellenir, sonraki surumler yeni yoldan gelir.
+  Senin yapman gereken bir sey yok.
+- Yeni kurulumda exe'yi deponun Releases sayfasindan indir.
 
 4.18 DUZELTME (KARAKTERIN KENDILIGINDEN BULUNUR; AYARLARDA ESKI AD KALMASI OTURUMU BOZMAZ)
 - BELIRTI: birden cok hesabi olan oyuncu Ayarlar'daki 'Karakter adi'ni degistirmeyi unutunca oturum eski karakterin

@@ -9,6 +9,7 @@ import cv2
 
 import core
 import detectors
+import digits
 from itemdb import ItemDB, grade_label, split_grade, MAX_GRADE
 
 MAIN = ("m", "")       # kendi karakterin (adı henüz bilinmiyorsa)
@@ -41,6 +42,10 @@ class Tracker(object):
         self.hp = detectors.PartyHP()
         self.inv_reader = detectors.InventoryReader()
         self.selfbars = detectors.SelfBars()
+        # 4.19 — ikisini de ÇALIŞMA ZAMANI bağlar (runtime.Worker); bağlanmazsa hiçbir dosya yazılmaz (testler):
+        self.digits = None                # digits.Shadow: rakam okuyucu, gölge kip (öğrenir + Tesseract'la karşılaştırır)
+        self.recon_dir = None             # coin sağlamasının ham kaydının yazılacağı klasör (Raporlar/saglama)
+        self.log_reader.on_text = self._digits_line
         self.reset()
         self._rec_n = 0
         self._rec_dir = None
@@ -176,6 +181,18 @@ class Tracker(object):
             self._hv = 0                                       # 'ağır' veriler (eşya, coin, olay) değişince artar
             self._snap_heavy = None
             self._gold_cand = None
+            self._gold_sig, self._gold_ok, self._gold_read_t = None, False, 0.0     # (bkz. process_gold)
+            self._gold_hold = 0.0                              # alan titriyorsa bu ana kadar seyrek okunur
+            self._gold_seen = 0.0                              # altın alanı en son ne zaman görüldü (okundu ya da değişmemişti)
+            # Coin sağlaması (4.19, GÖZLEM): mesaj kutusundan sayılan coin ile cüzdandaki artış karşılaştırılır; sayım
+            # değişmez. wallet = coin'e benzeyen artışlar · counted = o sırada sayılan coin · other = büyük artışlar
+            # (NPC satışı, takas) · spent = azalışlar · n = coin'e benzeyen artış sayısı
+            self.recon = {"wallet": 0, "counted": 0, "other": 0, "spent": 0, "n": 0}
+            self._recon_pend = 0                               # son altın görülmesinden beri sayılan coin
+            self._recon_last, self._recon_shown = (0, 0.0), 0  # (fark, ne zamandır bu değerde) · arayüzde gösterilen fark
+            self._recon_buf = []
+            self._recon_t = 0.0
+            self._recon_file = None
             self._manual_str = None
             self._apply_manual()
             self.paused = False
@@ -195,7 +212,7 @@ class Tracker(object):
     # hafızası) kaydedilmez: uygulama kapalıyken oyun değişmiştir; devam edince yeniden okunur.
     _STATE_KEYS = ("coins", "coin_lines", "coin_bad", "events", "main_key", "main_src", "mains", "pair", "ref", "ref_auto",
                    "coin_log", "coin_est", "hourly_coin_est", "hourly_coin", "hourly_mobs", "coin_b", "est_b", "gold",
-                   "drop_log", "uses", "hammers", "paused_total", "started")
+                   "drop_log", "uses", "hammers", "paused_total", "started", "recon")
 
     def dump_state(self):
         """Oturumu kaldığı yerden sürdürmek için gereken her şey (bkz. load_state). Yalnızca yalın türler içerir
@@ -315,6 +332,10 @@ class Tracker(object):
                 put(self._cand, d["cand"])
             self.read["bad_sec"] = float(d.get("read_bad") or 0.0)
             self.log_reader.gaps = int(d.get("gaps") or 0)
+            r = d.get("recon") if isinstance(d.get("recon"), dict) else {}        # (4.18 kayıtlarında yok)
+            self.recon = {k: int(r.get(k) or 0) for k in ("wallet", "counted", "other", "spent", "n")}
+            self._recon_shown = self.recon["wallet"] - self.recon["counted"]
+            self._recon_last = (self._recon_shown, 0.0)
             base = st.get("pause_t") if st.get("paused") and st.get("pause_t") else st.get("saved") or now
             gap = max(0.0, now - base)
             self.paused_total += gap
@@ -337,6 +358,8 @@ class Tracker(object):
         with self.lock:
             if not self.paused:
                 self.paused, self._pause_t = True, time.time()
+                self._recon_row("p", 1, self._pause_t)
+                self._gold_seen = 0.0                    # duraklamada cüzdan izlenmez: aradaki değişim sağlamaya katılmaz
                 self.log("bilgi", "Takip duraklatıldı")
 
     def resume(self):
@@ -345,6 +368,7 @@ class Tracker(object):
                 d = time.time() - (self._pause_t or time.time())
                 self.paused_total += d
                 self.paused, self._pause_t = False, None
+                self._recon_row("p", 0, time.time())
                 for g in self.genie.values():           # Genie sayacı duraklamada ilerlemesin
                     if g["stopped"]:
                         g["stopped"] += d
@@ -459,12 +483,34 @@ class Tracker(object):
             self._dirty()
             return new
 
+    GOLD_RECHECK = 20.0              # değişmeyen altın alanı en geç bu kadar sn'de bir yeniden okunur
+    GOLD_RETRY = 2.0                 # okunamayan alan (örtülü / envanter kapalı) bu kadar sn sonra yeniden denenir
+    GOLD_SEEN_GAP = 10.0             # altın bu kadar sn'dir görülmüyorsa aradaki değişim sağlamaya katılmaz
+
     def process_gold(self, frame):
-        """Envanterdeki altını okur: net bakiye değişimi = şimdi - başlangıç (harcamalar dahil)."""
+        """Envanterdeki altını okur: net bakiye değişimi = şimdi - başlangıç (harcamalar dahil).
+
+        4.19: alanın görüntüsü son okumadan beri DEĞİŞMEDİYSE Tesseract çağrılmaz. 4.18'e kadar altın ~2 sn'de bir, her
+        seferinde üç Tesseract süreciyle (~270 ms) okunuyordu: saatte 8-10 dakikalık işlemci süresi ve OCR yükünün en
+        büyük kalemi; oysa altın yalnızca coin toplanınca değişir. Artık alan sık denetlenir (çalışma zamanı her iki turda
+        bir çağırır) ama yalnızca değişince okunur: hem yük azalır hem her coin toplama ayrı ayrı görülür (coin sağlaması)."""
         if not self.on("gold_enabled") or (self.on("inv_enabled") and self.inv.get("seen") and not self.inv.get("visible")):
             return
+        now = time.time()
+        try:
+            sig = (digits.ink_map(frame) > 0.5).tobytes()
+        except Exception:
+            sig = None
+        if sig is not None and sig == self._gold_sig and self._gold_ok and now - self._gold_read_t < self.GOLD_RECHECK:
+            with self.lock:
+                self._recon_seen(now)
+            return
+        if (self._gold_sig is None or now < self._gold_hold) and now - self._gold_read_t < self.GOLD_RETRY:
+            return        # az önce okunamadı (alan örtülü / envanter kapalı) ya da alan titriyor: eski sıklıkla yetin
         v = core.read_gold(frame)
+        self._gold_read_t = now
         if v is None:
+            self._gold_sig = None
             return
         with self.lock:
             last = self.gold["now"]
@@ -472,12 +518,118 @@ class Tracker(object):
             ok = (self._gold_cand is not None and abs(v - self._gold_cand) <= max(2000, self._gold_cand // 200)) \
                 or (last is not None and abs(v - last) <= 300000)
             self._gold_cand = v
+            if ok and v == last and self._gold_ok and sig != self._gold_sig:
+                # Görüntü değişti ama değer aynı: alan titriyor (parazit, üstünden geçen imleç). Her bakışta üç Tesseract
+                # süreci başlatmak 4.18'den DAHA ağır olurdu; bir süre eski sıklığa (GOLD_RETRY) dönülür.
+                self._gold_hold = now + 30.0
+            self._gold_sig, self._gold_ok = sig, bool(ok)
             if not ok:
                 return
             if self.gold["start"] is None:
                 self.gold["start"] = v
-            self.gold["now"], self.gold["t"] = v, time.time()
+            self._recon_seen(now, last, v)
+            self.gold["now"], self.gold["t"] = v, now
             self.version += 1
+        if self.digits is not None:
+            self.digits.gold(frame, v)
+
+    # ------------------------------------------------------------ coin sağlaması (4.19: gözlem)
+    # Topladığın her coin cüzdanını aynı tutarda artırır. Mesaj kutusundan sayılan coin ile cüzdandaki artış bu yüzden
+    # birbirinin sağlamasıdır: tutar yanlış okunduysa ya da satır hiç okunamadıysa ikisi tutmaz. 4.19'da bu yalnızca
+    # ÖLÇÜLÜR ve gösterilir (sayım değişmez): NPC satışı / harcama gibi coin olmayan değişimlerin gerçek oyunda nasıl
+    # ayrıştığını görmek için ham kayıt da tutulur (Raporlar/saglama/<oturum>.csv: zaman, tür, değer).
+    RECON_COIN_GAP = 20.0            # cüzdandaki artışın 'coin' sayılması için bu kadar sn içinde bir coin satırı olmalı
+
+    def _recon_row(self, kind, value, now):
+        """Ham kayıt satırı: c = sayılan coin satırı · g = altının yeni değeri · i = envanterdeki dolu slot ·
+        p = duraklatma (1) / devam (0). Klasör bağlı değilse (testler) tutulmaz."""
+        if self.recon_dir:
+            self._recon_buf.append("%.2f,%s,%d" % (now, kind, int(value)))
+
+    def _recon_coin(self, amount, now):
+        """Bir coin satırı sayıldı (kilit altında). Sağlamaya, altın bir SONRAKİ kez görülünce katılır (bkz. _recon_seen):
+        böylece envanter kapanınca sayılan satırlar, karşılığı görülemeyeceği için sağlamaya girmez."""
+        self._recon_row("c", amount, now)
+        self._recon_pend += int(amount)
+
+    def _recon_seen(self, now, last=None, v=None):
+        """Altın alanı görüldü (kilit altında): okundu (last -> v) ya da görüntüsü değişmemişti (v yok). İki görülme
+        arasındaki sayılan coin ile cüzdandaki değişim sağlamaya birlikte katılır; arada altın uzun süre görünmediyse
+        (envanter kapalıydı, duraklatılmıştı) o aralıkta ne olduğu bilinmez: ikisi de katılmaz."""
+        seen, self._gold_seen = self._gold_seen, now
+        pend, self._recon_pend = self._recon_pend, 0
+        changed = v is not None and last is not None and v != last
+        if changed:
+            self._recon_row("g", v, now)
+        if now - seen <= self.GOLD_SEEN_GAP:
+            r = self.recon
+            r["counted"] += pend
+            d = (v - last) if changed else 0
+            if d < 0:
+                r["spent"] += -d
+            elif d > 0:
+                # Coin'e benzeyen artış: yakın zamanda coin toplanıyor VE tutar birkaç toplamanın toplamını aşmıyor
+                # (iki bakış arasında birkaç kutu birden toplanmış olabilir: o aralıkta sayılan coin de ölçüdür).
+                recent = [a for t, a in self.coin_log if now - t <= 300] or [a for _t, a in list(self.coin_log)[-10:]]
+                farming = bool(self.coin_log) and now - self.coin_log[-1][0] <= self.RECON_COIN_GAP
+                if farming and d <= max(3000, 4 * max(recent), 2 * pend):
+                    r["wallet"] += d
+                    r["n"] += 1
+                else:
+                    r["other"] += d
+        self._recon_mark(now)
+
+    RECON_SETTLE = 3.0               # fark bu kadar sn değişmeden kalınca 'gösterilen fark' olur
+
+    def _recon_mark(self, now):
+        """Arayüzde gösterilen fark, ancak birkaç saniye DEĞİŞMEDEN kalan farktır (kilit altında). Altın bazen coin
+        satırından bir kare önce ya da sonra değişir: o kısa sürede fark bir toplama kadar oynar, sonra kapanır;
+        gösterge her toplamada yanıp sönmesin."""
+        d = self.recon["wallet"] - self.recon["counted"]
+        if d != self._recon_last[0]:
+            self._recon_last = (d, now)
+        elif now - self._recon_last[1] >= self.RECON_SETTLE:
+            self._recon_shown = d
+
+    def _recon_flush(self, now, force=False):
+        """Ham kaydı ara ara dosyaya ekler (30 sn'de bir; oturum bitince hemen)."""
+        if not self._recon_buf or not self.recon_dir or (not force and now - self._recon_t < 30.0):
+            return
+        self._recon_t = now
+        rows, self._recon_buf = self._recon_buf, []
+        try:
+            if self._recon_file is None:
+                os.makedirs(self.recon_dir, exist_ok=True)
+                old = sorted(f for f in os.listdir(self.recon_dir) if f.endswith(".csv"))
+                self._recon_file = os.path.join(self.recon_dir, time.strftime("%Y%m%d_%H%M%S", time.localtime(self.started)) + ".csv")
+                for f in old[:max(0, len(old) - 11)]:
+                    if os.path.join(self.recon_dir, f) != self._recon_file:
+                        os.remove(os.path.join(self.recon_dir, f))
+            new = not os.path.exists(self._recon_file)
+            with open(self._recon_file, "a", encoding="utf-8") as f:
+                if new:
+                    f.write("zaman,tur,deger\n")
+                f.write("\n".join(rows) + "\n")
+        except Exception:
+            self.recon_dir = None                             # yazılamıyor: bir daha denenmez
+
+    def recon_summary(self, now=None):
+        """Sağlamanın özeti: {"wallet", "counted", "diff", "shown", "other", "spent", "n", "on"}.
+        diff: şu anki fark · shown: birkaç saniyedir değişmeyen fark (arayüz bunu gösterir) · on: altın şu an izleniyor."""
+        now = now or time.time()
+        with self.lock:
+            self._recon_mark(now)
+            r = dict(self.recon)
+            r["diff"] = r["wallet"] - r["counted"]
+            r["shown"] = r["diff"] if self.ended else self._recon_shown
+            r["on"] = bool(self.gold["now"] is not None and now - self._gold_seen <= self.GOLD_SEEN_GAP and not self.paused)
+            return r
+
+    def _digits_line(self, raw, text, blue):
+        """Mesaj kutusundan Tesseract'la okunan her satır: rakam okuyucu (gölge) aynı satırı kendisi de okur."""
+        sh = self.digits
+        if sh is not None:
+            sh.line(raw, core.parse_line(text))
 
     PARTY_GRACE = 120.0              # parti paneli bu kadar süre görünmezse partiden çıkılmış sayılır
 
@@ -768,6 +920,7 @@ class Tracker(object):
                 self.coin_log.append((time.time(), p[1]))
                 self.coins += p[1]
                 self.coin_lines += 1
+                self._recon_coin(p[1], time.time())
                 self._dirty()
             elif kind == "coin_bad":                # miktarı okunamadı: coin sayılamaz ama kesilen mob yine sayılır
                 self.hourly_mobs[int((time.time() - self.started) // 3600)] += 1
@@ -883,6 +1036,8 @@ class Tracker(object):
             if self._inv_hidden_logged:
                 self.log("envanter", "Envanter penceresi yeniden görünüyor")
             self._inv_hidden_since, self._inv_hidden_logged = None, False
+            if r["used"] != self.inv["used"] or not self.inv["visible"]:
+                self._recon_row("i", r["used"], now)          # (satış / takas: dolu slot azalırken altın artar)
             self.inv.update(visible=True, used=r["used"], total=r["total"], seen=True)
             free = r["total"] - r["used"]
             self._inv_hist.append((now, r["used"]))
@@ -959,6 +1114,9 @@ class Tracker(object):
 
     def check_timers(self, now=None):
         now = now or time.time()
+        self._recon_flush(now)
+        if self.digits is not None:
+            self.digits.flush()
         mins = int(self.cfg.get("genie_minutes", 5) or 5)
         with self.lock:
             for nk, g in self.genie.items():
@@ -1522,6 +1680,9 @@ class Tracker(object):
                 self.resume()
             self.ended = time.time()
             self._flush_pending(float("inf"))
+            self._recon_flush(self.ended, force=True)
+        if self.digits is not None:
+            self.digits.flush(force=True)
 
     def active_alarms(self):
         """Şu an süren ve açık olan uyarılar (arayüz ve durum dosyası için)."""
@@ -1576,6 +1737,8 @@ class Tracker(object):
                 "genie": {self._disp(k): dict(v) for k, v in self.genie.items()}, "my_genie": dict(me) if me else None,
                 "gold_start": self.gold["start"], "gold_now": self.gold["now"],
                 "gold_net": (self.gold["now"] - self.gold["start"]) if self.gold["start"] is not None else None,
+                "recon": self.recon_summary(now),
+                "digits": self.digits.summary() if self.digits is not None else None,
             })
             return s
 
@@ -1757,6 +1920,12 @@ class Tracker(object):
             "genie": {k: ("acik" if v["running"] else "kapali" if v["running"] is False else "?") for k, v in s["genie"].items()},
             "coin": s["coins"], "tahmini_kazanc": s["value_me"], "parti_tahmini_kazanc": s["value_total"],
             "altin": {"baslangic": s["gold_start"], "simdi": s["gold_now"], "net": s["gold_net"]},
+            # 4.19 (gözlem): coin sağlaması ve rakam okuyucunun Tesseract'la uyumu (bkz. recon_summary, digits.Shadow)
+            "saglama": {"cuzdan_artisi": s["recon"]["wallet"], "sayilan_coin": s["recon"]["counted"], "fark": s["recon"]["diff"],
+                        "gosterilen_fark": s["recon"]["shown"],
+                        "diger_artis": s["recon"]["other"], "harcama": s["recon"]["spent"], "artis_sayisi": s["recon"]["n"],
+                        "izleniyor": s["recon"]["on"]},
+            "rakam_okuyucu": s.get("digits"),
             "droplar": {n: dict(c) for n, c in s["items"].items()},
             "son_olaylar": [{"saat": e[0], "tur": e[1], "metin": e[2], "seviye": e[3]} for e in s["events"][-15:]],
         }

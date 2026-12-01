@@ -6,7 +6,7 @@ import os, re, sys, json, time, difflib, datetime, html, collections, threading
 import numpy as np
 import cv2
 
-VERSION = "4.18"
+VERSION = "4.19"
 FROZEN = getattr(sys, "frozen", False)
 # Ayarlar, raporlar, geçmiş: exe'nin / betiğin yanında. Gömülü dosyalar (Tesseract): exe'nin içinde.
 APP_DIR = os.path.dirname(os.path.abspath(sys.executable if FROZEN else __file__))
@@ -135,6 +135,7 @@ DEFAULT_CONFIG = {
     # sistem
     "status_file": True, "save_lines": False, "tray_enabled": True, "autostart": False,
     "debug_record": False,  # teşhis: her oturumun ilk ~5 dk'sında mesaj kutusu karelerini kaydet (Raporlar/teshis_log)
+    "digit_shadow": True,   # 4.19: rakam okuyucu gölge kipte çalışsın (öğrenir, Tesseract'la karşılaştırır; sayımı etkilemez)
     # güncelleme (depodaki version.json + KO_Takip.exe; 4.17: GitHub)
     "update_check": True, "update_auto": False,
     "update_repo": "https://github.com/enginozturk28/ko_analiz", "update_branch": "main",
@@ -1401,6 +1402,10 @@ def _notes(s):
     if (s.get("cost") or {}).get("party"):
         notes.append("Parti masrafı TAHMİNİDİR: her üyenin senin kadar masraf yaptığı varsayılır "
                      "(senin masrafın × üye sayısı).")
+    if (s.get("recon") or {}).get("n"):
+        notes.append("Sağlama (gözlem): topladığın her coin cüzdanını aynı tutarda artırır. Envanter açıkken cüzdandaki coin "
+                     "artışı ile aynı sürede sayılan coin karşılaştırılır; fark, okunamayan ya da yanlış okunan satırları "
+                     "gösterir. Bu sürümde yalnızca ölçülür.")
     if s["coin_bad"]:
         notes.append("%d coin satırının miktarı okunamadı; toplam coin biraz eksik olabilir." % s["coin_bad"])
     bad = int(s.get("read_bad_sec") or 0)
@@ -1430,6 +1435,18 @@ def build_report(t):
     if s.get("gold_net") is not None:
         lines.append("Altın      : %s → %s  (net %s%s, harcamalar dahil)" % (
             fmt_int(s["gold_start"]), fmt_int(s["gold_now"]), "+" if s["gold_net"] >= 0 else "-", fmt_int(abs(s["gold_net"]))))
+    rc = s.get("recon") or {}
+    if rc.get("n"):                                          # 4.19 (gözlem): bkz. Tracker.recon_summary
+        d = int(rc.get("diff") or 0)
+        lines.append("Sağlama    : cüzdandaki coin artışı %s · aynı sürede sayılan coin %s · fark %s  (gözlem; sayımı değiştirmez)" % (
+            fmt_int(rc["wallet"]), fmt_int(rc["counted"]), "yok" if d == 0 else ("+" if d > 0 else "-") + fmt_int(abs(d))))
+    dg = s.get("digits") or {}
+    if dg:
+        def part(name, c):
+            return "%s %d aynı, %d farklı, %d emin değil" % (name, c.get("same", 0), c.get("diff", 0), c.get("unsure", 0))
+        lines.append("Rakam okuyucu (gölge): %s · %s · coin satırı tanıma %d / %d" % (
+            part("altın", dg.get("gold") or {}), part("coin", dg.get("coin") or {}),
+            (dg.get("line") or {}).get("hit", 0), (dg.get("line") or {}).get("hit", 0) + (dg.get("line") or {}).get("miss", 0)))
     if s.get("value_total"):
         me = s.get("value_me", s["value_total"])
         v = "Tahmini kazancın: %s" % fmt_coin(me)

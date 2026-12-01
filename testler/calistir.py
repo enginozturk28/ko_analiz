@@ -10,7 +10,7 @@ Her test ayrı süreçte çalışır (biri çökerse diğerleri etkilenmez). Ça
 import os, sys, glob, time, subprocess
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-UZUN = ("test_gercek_goruntu.py", "test_cozunurluk.py")       # --hizli ile atlananlar (gerçek görüntü taramaları)
+UZUN = ("test_gercek_goruntu.py", "test_cozunurluk.py", "test_rakam_gercek.py")     # --hizli ile atlananlar (gerçek görüntü taramaları)
 
 
 def main(argv):

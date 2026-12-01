@@ -114,9 +114,19 @@ core.prep_for_ocr = lambda bgr, scale=3: bgr
 core.ocr_lines = lambda imgs: ["x"] * len(imgs)
 core.ocr_text = lambda *a, **k: ""
 files = sorted(glob.glob(os.path.join(HERE, "veri", "mesaj_kutusu_1", "0*.png")))
-D = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "Raporlar", "teshis_hizalama")
-world = cv2.imread(os.path.join(D, "20261129_175239_simdi.png"))      # 8 satırlık kutu: üst yarı oyun zemini
-book = cv2.imread(os.path.join(D, "20261129_181235_simdi.png"))       # beceri penceresi kutunun üstünü örtüyor
+# Örtü kareleri yerel test verisindedir (testler/veri/hizalama, depo dışı). 4.18'e kadar uygulamanın KENDİ teşhis
+# klasöründen (Raporlar/teshis_hizalama) adıyla okunuyordu: uygulama yalnızca son 20 olayı sakladığı için dosyalar
+# zamanla silindi ve bu bölüm sessizce atlanmaya başladı.
+D = os.path.join(HERE, "veri", "hizalama")
+
+
+def _kare(ad):
+    p = os.path.join(D, ad)
+    return cv2.imread(p) if os.path.exists(p) else None
+
+
+world = _kare("dar_kutu.png")          # 8 satırlık kutu: üst yarı oyun zemini (29.11.2026 17:57 olayı)
+book = _kare("ortulu_kutu.png")        # beceri penceresi kutunun üstünü örtüyor (29.11.2026 18:12 olayı)
 
 
 def replay(cover, step=0.41, every=1):

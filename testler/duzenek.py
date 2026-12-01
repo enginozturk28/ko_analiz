@@ -151,6 +151,11 @@ class FakeWorker(object):
                     tr.items[nk][("v", it)] += 1
                     tr.drop_log.append((ts, nk, it))
             tr.gold["now"] = tr.gold["start"] + tr.coins - 412000
+            # coin sağlaması (4.19, gözlem): cüzdandaki coin artışı sayılandan biraz fazla (okunamayan birkaç satır)
+            tr.recon.update(wallet=tr.coins - 180000 + 12400, counted=tr.coins - 180000, other=2100000, spent=412000, n=820)
+            tr._gold_seen = time.time() + 1e9          # 'altın izleniyor' görünsün
+            tr._recon_shown = tr.recon["wallet"] - tr.recon["counted"]
+            tr._recon_last = (tr._recon_shown, 0.0)
             tr.hammers = 9
             tr.uses.update({"Water of favors": 41, "Potion of Soul": 17})
             tr._dirty()
