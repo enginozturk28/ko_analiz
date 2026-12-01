@@ -1,13 +1,13 @@
 {
-  "version": "4.19.1",
-  "date": "2026-12-01 09:40",
+  "version": "4.19.2",
+  "date": "2026-12-01 11:52",
   "exe": "KO_Takip.exe",
-  "size": 126277207,
-  "sha256": "b0dcec81898276151a81aded6cd75a139922d8a9b7ee68d30441e24353fd05a5",
-  "notes": "Elektrik kesintisinde oturum, ayarlar ve geçmiş kaybolmaz: dosyalar diske zorlanarak yazılır ve bir önceki sürümleri yedek olarak durur; okunamayan dosyada uygulama yedekten açılır ve haber verir (sayım ve arayüz değişmedi)",
+  "size": 126284924,
+  "sha256": "28386e5db4670d352b4406e84d7ca37c051f0278af27373dc286ae119b54dc65",
+  "notes": "Mesaj kutusu bölgesi en yeni satırı kesmez: kutu kendi sekmelerinden bulunur, kesik bölge kendiliğinden düzelir ve yazısı kesik satır bekletilip tam hâliyle okunur (arayüz ölçeği 1.0'da coin ve drop satırlarının yarısı sayılmıyordu); parti panelinde yanlış okunan ad artık hayalet üye olarak kalmaz",
   "prices": {
     "file": "esyalar.varsayilan.json",
-    "sha256": "645a41d551b5bd80ba08b4241dd22d4b6922c2b8f37a2cbeaef3e8e127f2fcad"
+    "sha256": "c81280a3ca4098afe7f6867aaf81a27d54fe20b3fa55a11e8b36c690de2a2709"
   },
-  "release": "v4.19.1"
+  "release": "v4.19.2"
 }
