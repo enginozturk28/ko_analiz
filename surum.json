@@ -1,13 +1,13 @@
 {
-  "version": "4.19",
-  "date": "2026-12-01 08:42",
+  "version": "4.19.1",
+  "date": "2026-12-01 09:40",
   "exe": "KO_Takip.exe",
-  "size": 126270347,
-  "sha256": "e6ceacfd9afade008728789283fa92c6ec94acb11ec04ae25bfc6c0282378d7f",
-  "notes": "Coin sağlaması (gözlem): envanter açıkken sayılan coin cüzdandaki artışla karşılaştırılır, fark Canlı sayfasında görünür (sayım değişmez); altın yalnızca değişince okunur (işlemci yükü azalır); rakamları şeklinden tanıyan yeni okuyucu arka planda denenir (sayımı etkilemez); güncellemeler artık GitHub Releases'ten iner (4.19 köprü sürümdür, yapman gereken bir şey yok)",
+  "size": 126277207,
+  "sha256": "b0dcec81898276151a81aded6cd75a139922d8a9b7ee68d30441e24353fd05a5",
+  "notes": "Elektrik kesintisinde oturum, ayarlar ve geçmiş kaybolmaz: dosyalar diske zorlanarak yazılır ve bir önceki sürümleri yedek olarak durur; okunamayan dosyada uygulama yedekten açılır ve haber verir (sayım ve arayüz değişmedi)",
   "prices": {
     "file": "esyalar.varsayilan.json",
-    "sha256": "a629953252cbfa9a1e1b3ee4ae3d7061a2465d9e543f556a2f97b185d3bf29b9"
+    "sha256": "645a41d551b5bd80ba08b4241dd22d4b6922c2b8f37a2cbeaef3e8e127f2fcad"
   },
-  "release": "v4.19"
+  "release": "v4.19.1"
 }
