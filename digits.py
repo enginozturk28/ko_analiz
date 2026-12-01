@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""KO Takip — rakam okuyucu (4.19: GÖLGE KİPTE; sayımı etkilemez).
+"""KO Takip — rakam okuyucu (4.19: gölge kip · 4.20: hazır olduğu alanda ASIL okuyucu, Tesseract yedek).
 
 Oyunun yazıları hep aynı yazı tipiyle çizilir: bir rakam her seferinde (neredeyse) aynı piksellerden oluşur. Tesseract
 ise genel amaçlı bir okuyucudur: her çağrıda ayrı bir süreç başlar (~85 ms) ve nadiren de olsa rakam karıştırır.
@@ -10,15 +10,16 @@ bilgisayardan bilgisayara değişir. Öğretmen Tesseract'tır: onun okuduğu sa
 harf o rakamın örneği sayılır. Tek tük yanlış okuma şablonu bozmaz: bir şekil ancak aynı etiketle birkaç kez
 görülünce 'biliniyor' sayılır; başka bir rakamın şekline benzeyen örnek 'çelişki' diye atılır.
 
-4.19'da okuyucu yalnızca ÖĞRENİR ve Tesseract'la KARŞILAŞTIRILIR (bkz. Shadow): sonuçlar Raporlar/rakam_golge altına
-yazılır; uyum tamsa sonraki sürümde asıl okuyucu olur.
+4.19'da okuyucu yalnızca ÖĞRENİYOR ve Tesseract'la KARŞILAŞTIRILIYORDU (bkz. Shadow; sonuçlar Raporlar/rakam_golge
+altında). Uyum tam çıktı, arayüz ölçeği 1.0'da ise yanılan Tesseract oldu: 4.20'den itibaren on rakamı da öğrendiği
+alanda (altın / mesaj kutusundaki coin tutarı) değeri ÖNCE bu okuyucu okur; emin olmadığında Tesseract okur.
 
 Kavramlar
   mürekkep haritası  ink_map(): yazı pikselleri 0..1 (renk ve zemin parlaklığından bağımsız)
   harf (glyph)       mürekkep haritasında, sütun boşluklarıyla ayrılan parça: (x0, x1, y0, y1)
   kelime             harf aralığı dar, kelime aralığı geniştir (satır yüksekliğine göre)
   şekil kümesi       GlyphSet: etiket -> o etiketin görülen biçimleri (ortalama yama, kaç kez görüldü)"""
-import os, json, time, pickle, threading, collections
+import os, re, json, time, pickle, threading, collections
 import numpy as np
 import cv2
 
@@ -41,9 +42,18 @@ TRUST_N = 3             # bir biçim bu kadar kez aynı etiketle görülünce 'b
 MAX_VAR = 10            # etiket başına en çok biçim (arayüz ölçeği değişince eskiler düşer)
 
 
-def ink_map(bgr):
+EDGE_MAX = 0.35         # ink_map(inner): kesitin sağ ucundaki parlak parça en çok bu kadar geniş olabilir (kesit genişliğine oran)
+
+
+def ink_map(bgr, inner=False):
     """Yazı piksellerinin 0..1 haritası. Zemin yerel olarak çıkarılır (yarı saydam kutunun arkasından geçen görüntü
-    haritayı bozmasın), parlaklık satırın kendi en parlak yazısına göre ölçeklenir (mavi / sarı / beyaz yazı aynı çıkar)."""
+    haritayı bozmasın), parlaklık satırın kendi en parlak yazısına göre ölçeklenir (mavi / sarı / beyaz yazı aynı çıkar).
+
+    inner: kesitin SAĞ kenarına değen parlak parça haritadan silinir ve parlaklık ölçeğine katılmaz. Altın alanında
+    kullanılır: kesitin sağ ucuna komşu kutunun çerçevesi girer. Envanter karardığında (bir onay penceresi açıkken) altın
+    yazısı sönükleşir ama o çerçeve parlak kalır; ölçek ona göre alınınca rakamlar yazı eşiğinin altında kalıyor, okuyucu
+    hiçbir harf bulamıyordu (gerçek kayıt: 01.12.2026 01:11:53; yazı 42, çerçeve 128). Olağan görüntüde harita
+    DEĞİŞMEZ: ölçeği yine rakamların kendisi belirler (öğrenilmiş şekiller geçerli kalır)."""
     if bgr is None or bgr.size == 0:
         return np.zeros((0, 0), np.float32)
     mx = bgr.max(axis=2) if bgr.ndim == 3 else bgr
@@ -51,6 +61,14 @@ def ink_map(bgr):
     k = max(5, (min(mx.shape[0], 40) // 2) | 1)             # yazının çizgi kalınlığından geniş pencere
     bg = cv2.morphologyEx(mx, cv2.MORPH_OPEN, np.ones((k, k), np.uint8))
     d = mx - bg
+    if inner and d.size:
+        col = d.max(axis=0)
+        hi = 0.5 * float(col.max())
+        x = col.size
+        while x > 0 and hi > 0 and col[x - 1] >= hi:
+            x -= 1
+        if 0 < col.size - x <= EDGE_MAX * col.size:
+            d[:, x:] = 0.0
     pk = float(np.percentile(d, 99.5)) if d.size else 0.0
     if pk < 24:                                              # yazı yok (düz zemin)
         return np.zeros_like(mx)
@@ -135,9 +153,26 @@ def words(gl):
     return out
 
 
+NUM_RE = re.compile(r"^d{1,3}(sddd)*$")
+
+
+def plausible(kinds):
+    """Sayının YAZIMI tutarlı mı? kinds: soldan sağa 'd' (rakam) / 's' (ayraç) dizisi. Oyun binlikleri ayırır
+    ('12,300,963'): ayraç varsa baştaki öbek 1-3, sonrakiler tam 3 hanedir. Üstü kısmen örtülmüş bir sayıdan geriye
+    kalan parça ('12,30' · ',963') çoğu kez bu kurala uymaz: okunmuş sayılmaz. Hiç ayraç yoksa denetlenemez (kabul)."""
+    return "s" not in kinds or bool(NUM_RE.match(kinds))
+
+
 def number_glyphs(gl):
     """Sayı alanındaki (altın) rakam harfleri: en kalabalık harf öbeği alınır, binlik ayraçları (virgül / nokta: kısa ve
     satırın altında) atılır. Dönüş: (rakam harfleri, ayraç sayısı)."""
+    parts, _lead = number_parts(gl)
+    return [g for g, k in parts if k == "d"], sum(1 for _g, k in parts if k == "s")
+
+
+def number_parts(gl):
+    """Sayı alanının parçaları. Dönüş: ([(harf, tür)], öbeğin SOL ucundan atılan yabancı parça sayısı); tür: 'd' rakam ·
+    's' ayraç. Yazı yoksa / sayının ortasında yabancı parça varsa ([], 0)."""
     if not gl:
         return [], 0
     H = body_height(gl)
@@ -164,15 +199,17 @@ def number_glyphs(gl):
             kinds.append("s")
         else:
             kinds.append("x")
+    lead = 0
     while kinds and kinds[0] == "x":                        # öbeğin ucundaki yabancı parçalar (simge, çerçeve) atılır
         kinds.pop(0)
         grp = grp[1:]
+        lead += 1
     while kinds and kinds[-1] == "x":
         kinds.pop()
         grp = grp[:-1]
     if "x" in kinds:                                        # sayının ORTASINDA yabancı parça: alan güvenilir değil
         return [], 0
-    return [g for g, k in zip(grp, kinds) if k == "d"], kinds.count("s")
+    return list(zip(grp, kinds)), lead
 
 
 def _clean(p):
@@ -285,7 +322,7 @@ class GlyphSet(object):
         return any(cnt >= TRUST_N for _img, cnt in self.cls.get(label, ()))
 
     def count(self):
-        return sum(len(v) for v in self.cls.values())
+        return sum(len(v) for v in list(self.cls.values()))   # (kopya: özet başka iş parçacığından istenirken yeni etiket eklenebilir)
 
     def dump(self):
         return {"cls": {lab: [[img.shape, img.astype(np.float32).tobytes(), int(cnt)] for img, cnt in vs]
@@ -316,14 +353,27 @@ class DigitReader(object):
 
     # ---------------------------------------------------------------- sayı alanı (altın)
     def _number(self, bgr):
-        ink = ink_map(bgr)
+        ink = ink_map(bgr, inner=True)
         digs, sep = number_glyphs(glyphs(ink))
         return ink, digs, sep
 
     def read_number(self, bgr, kind="gold"):
-        """Alandaki sayı (int) ya da None (yazı yok / bir rakamdan emin değil)."""
-        ink, digs, _sep = self._number(bgr)
-        if not digs or len(digs) > 10:
+        """Alandaki sayı (int) ya da None (yazı yok / bir rakamdan emin değil / sayı bütün görünmüyor olabilir).
+
+        4.20'den itibaren bu değer Tesseract'a sorulmadan KULLANILIR; bu yüzden yalnızca rakamların tanınması yetmez,
+        sayının BÜTÜN göründüğünden de emin olunmalıdır. Üstünden imleç / ipucu penceresi geçen bir alandan geriye kalan
+        parça da düzgün rakamlardan oluşur ('12,300,963' -> '300,963'). Şu durumlarda okunmuş sayılmaz (gerçek 540
+        karenin hiçbirinde görülmediler):
+          * rakamların satırında, kesitin SOL kenarında yazı var (sayı sağa yaslıdır, büyüdükçe sola uzar: kesitten
+            taşıyor olabilir; kenara değen geniş parçaları glyphs() sessizce atar)
+          * sayının hemen solunda yabancı bir parça var (rakamın üstünü örten imleç)
+          * ayraçlar üçer hane ayırmıyor (bkz. plausible) ya da sayı sıfırla başlıyor"""
+        ink = ink_map(bgr, inner=True)
+        parts, lead = number_parts(glyphs(ink))
+        digs = [g for g, k in parts if k == "d"]
+        if not digs or len(digs) > 10 or lead or not plausible("".join(k for _g, k in parts)):
+            return None
+        if float(ink[min(g[2] for g in digs):max(g[3] for g in digs), 0].max()) > INK_T:
             return None
         s = self.sets[kind]
         out = []
@@ -332,6 +382,8 @@ class DigitReader(object):
             if lab is None or not lab.isdigit():
                 return None
             out.append(lab)
+        if len(out) > 1 and out[0] == "0":
+            return None
         return int("".join(out))
 
     def learn_number(self, bgr, value, kind="gold"):
@@ -438,8 +490,20 @@ def load(path, profile):
 
 
 class Shadow(object):
-    """Gölge kip: rakam okuyucuyu Tesseract'la yan yana çalıştırır, sonucu KARŞILAŞTIRIR ve ondan ÖĞRENİR. Sayıma
-    dokunmaz. Sayaçlar (alan başına):
+    """Rakam okuyucunun çalışma zamanı: Tesseract'tan ÖĞRENİR, onunla KARŞILAŞTIRILIR ve (4.20, primary=True) hazır
+    olduğunda ASIL okuyucu olur.
+
+    4.19 (gölge kip): okuyucu yalnızca Tesseract'ın yanında çalışıp uyumu kaydediyordu; sayım Tesseract'ındı.
+    4.20 (asıl kip): altın ve coin tutarı ÖNCE şablonlardan okunur (read_gold / coin_text); okuyucu emin değilse (şekil
+    henüz öğrenilmedi, alan örtülü) eskisi gibi Tesseract okur ve okuyucu ondan öğrenmeye devam eder. Gerekçe (gerçek
+    oturumlar, 01.12.2026): arayüz ölçeği 1.0'da Tesseract altını 14 dakikada 129 okumanın 12'sinde yanlış okudu
+    ('860,788' -> 60788; baştaki 8'ler düşüyor), 3'ü 2 okudu; şablon okuyucu hepsinde doğruydu ve bir gecede 2.830
+    altın + 2.733 coin okumasında Tesseract'la hiç çelişmedi. Her VERIFY_EVERY okumada bir Tesseract da çalıştırılır:
+    uyum izlenir, yeni şekiller öğrenilir (çelişen etiket reddedilir: bkz. GlyphSet.learn).
+    Sayaçlar (alan başına):
+      tpl     şablonla okundu (asıl kip)
+      ocr     Tesseract'la okundu (okuyucu emin değildi / hazır değildi; asıl kip)
+      verify  şablonla okunan değer ayrıca Tesseract'la denetlendi (asıl kip)
       same    ikisi aynı değeri okudu
       diff    farklı okudular (örnek görüntü saklanır: hangisinin haklı olduğuna sonradan bakılır)
       unsure  okuyucu emin değildi (bilinmeyen / az görülmüş şekil)
@@ -454,10 +518,13 @@ class Shadow(object):
     KEEP = 300                       # saklanan örnek görüntü (bütün çalışmalar boyunca en çok)
     KEEP_UNSURE = 60                 # ... bunların en çok kaçı 'emin değil' örneği olabilir (bir çalışmada)
     SAVE_EVERY = 120.0
+    VERIFY_EVERY = 25                # asıl kipte kaç okumada bir Tesseract'la denetlenir
     FIELDS = ("gold", "coin", "line")
 
-    def __init__(self, path=None, profile="", out_dir=None):
+    def __init__(self, path=None, profile="", out_dir=None, primary=False):
         self.path, self.profile, self.out_dir = path, str(profile), out_dir
+        self.primary = bool(primary)
+        self._vg = self._vc = 0          # denetim sayaçları (altın / coin satırı)
         self.reader = load(path, profile) if path else DigitReader()
         self.st = {k: collections.Counter() for k in self.FIELDS}
         self.base = {k: collections.Counter() for k in self.FIELDS}       # önceki çalışmaların toplamı (aynı düzen)
@@ -501,8 +568,65 @@ class Shadow(object):
             self._n_unsure += 1
             self._sample(kind, bgr, teacher, None)
 
-    def gold(self, bgr, value):
-        """Tesseract'ın (oylamayla) okuduğu altın değeri ile karşılaştır, sonra bu okumadan öğren."""
+    def trusted(self, kind):
+        """Okuyucu bu alanı okumaya HAZIR mı: on rakamın onu da öğrenilmiş (kind: 'gold' | 'log')."""
+        return self.reader.ready(kind) == 10
+
+    def read_gold(self, bgr, teacher=None):
+        """ASIL okuma (4.20): altın alanındaki sayı, şablonlardan. Okuyucu hazır değilse ya da bu görüntüden emin
+        değilse None (çağıran Tesseract'la okur ve gold() ile öğretir).
+        teacher: fn(bgr) -> değer | None (Tesseract). Her VERIFY_EVERY okumada bir çağrılır ve sonucu karşılaştırılır;
+        dönen değer YİNE şablonun okuduğudur (denetim okuması sayımı değiştirmez)."""
+        if not self.primary or not self.trusted("gold"):
+            return None
+        try:
+            v = self.reader.read_number(bgr, "gold")
+        except Exception:
+            v = None
+        if v is None:
+            return None
+        with self._lock:
+            self._vg += 1
+            due = teacher is not None and self._vg % self.VERIFY_EVERY == 0
+            self.st["gold"]["tpl"] += 1
+            self._dirty = True
+        if due:
+            try:
+                t = teacher(bgr)
+            except Exception:
+                t = None
+            if t is not None:
+                self.gold(bgr, t, verify=True)
+        return v
+
+    def coin_text(self, bgr, teacher=None):
+        """ASIL okuma (4.20): satır bir coin satırıysa ve tutarı şablonlardan kesin okunuyorsa oyunun yazdığı biçimde
+        metni ('Picked up 742 Coins.'); değilse None (satır Tesseract'la okunur ve line() ile öğretilir).
+        teacher: fn(bgr) -> core.parse_line sonucu (Tesseract). Her VERIFY_EVERY coin satırında bir çağrılır ve sonucu
+        karşılaştırılır; dönen metin YİNE şablonun okuduğudur (denetim okuması sayımı değiştirmez)."""
+        if not self.primary or not self.trusted("log"):
+            return None
+        try:
+            is_coin, amount = self.reader.read_coin_line(bgr)
+        except Exception:
+            return None
+        if not is_coin or not amount or amount <= 0:
+            return None
+        with self._lock:
+            self._vc += 1
+            due = teacher is not None and self._vc % self.VERIFY_EVERY == 0
+            self.st["coin"]["tpl"] += 1
+            self._dirty = True
+        if due:
+            try:
+                self.line(bgr, teacher(bgr), verify=True)
+            except Exception:
+                pass                                         # (öğretmen çalışmadı: denetim atlanır, okuma geçerlidir)
+        return "Picked up %d Coins." % amount
+
+    def gold(self, bgr, value, verify=False):
+        """Tesseract'ın (oylamayla) okuduğu altın değeri ile karşılaştır, sonra bu okumadan öğren.
+        verify: bu, şablonla okunmuş bir değerin denetimidir (asıl kip); değilse Tesseract asıl okumayı yapmıştır."""
         try:
             mine = self.reader.read_number(bgr, "gold")
             key = "unsure" if mine is None else "same" if mine == int(value) else "diff"
@@ -510,17 +634,22 @@ class Shadow(object):
                 self._sample("altin", bgr, int(value), mine)
             elif key == "unsure":
                 self._unsure("altin_emin_degil", "gold", bgr, int(value))
-            learned = self.reader.learn_number(bgr, value, "gold")
+            # Denetimde okuyucu KENDİNDEN EMİN okumuştu; Tesseract başka okuduysa o etiket öğretilmez (ölçek 1.0'da
+            # yanılan hep Tesseract'tı). Asıl okumayı Tesseract yaptıysa (okuyucu emin değildi) eskisi gibi öğrenilir.
+            learned = False if (verify and key == "diff") else self.reader.learn_number(bgr, value, "gold")
             with self._lock:
                 self.st["gold"][key] += 1
                 self.st["gold"]["learn" if learned else "skip"] += 1
+                if self.primary:
+                    self.st["gold"]["verify" if verify else "ocr"] += 1
                 self._dirty = True
         except Exception:
             with self._lock:
                 self.st["gold"]["error"] += 1
 
-    def line(self, bgr, parsed):
-        """Mesaj kutusundan Tesseract'la okunan bir satır. parsed: core.parse_line sonucu (ya da None)."""
+    def line(self, bgr, parsed, verify=False):
+        """Mesaj kutusundan Tesseract'la okunan bir satır. parsed: core.parse_line sonucu (ya da None).
+        verify: bu, şablonla okunmuş bir coin satırının denetimidir (asıl kip); değilse satırı Tesseract okumuştur."""
         try:
             is_coin = bool(parsed) and parsed[0] == "coin"
             guess, mine = self.reader.read_coin_line(bgr)
@@ -541,13 +670,16 @@ class Shadow(object):
                     ck = "unsure"
                     if guess:
                         self._unsure("coin_emin_degil", "log", bgr, int(parsed[1]))
-                learned = self.reader.learn_coin_line(bgr, parsed[1])
+                learned = False if (verify and ck == "diff") else self.reader.learn_coin_line(bgr, parsed[1])
             with self._lock:
                 if lk:
                     self.st["line"][lk] += 1
                 if ck:
                     self.st["coin"][ck] += 1
                     self.st["coin"]["learn" if learned else "skip"] += 1
+                    self._dirty = True
+                if self.primary and (verify or is_coin):
+                    self.st["coin"]["verify" if verify else "ocr"] += 1
                     self._dirty = True
         except Exception:
             with self._lock:
@@ -559,7 +691,7 @@ class Shadow(object):
         with self._lock:
             cur = {k: dict(self.st[k]) for k in self.FIELDS}
             tot = {k: dict(self.base[k] + self.st[k]) for k in self.FIELDS}
-        return {"gold": cur["gold"], "coin": cur["coin"], "line": cur["line"], "total": tot,
+        return {"gold": cur["gold"], "coin": cur["coin"], "line": cur["line"], "total": tot, "primary": self.primary,
                 "ready": {"gold": r.ready("gold"), "log": r.ready("log")},
                 "shapes": {"gold": r.sets["gold"].count(), "log": r.sets["log"].count()},
                 "conflicts": {"gold": r.sets["gold"].conflicts, "log": r.sets["log"].conflicts},

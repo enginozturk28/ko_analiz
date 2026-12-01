@@ -8,7 +8,7 @@ import cv2
 
 import safeio
 
-VERSION = "4.19.2"
+VERSION = "4.20"
 FROZEN = getattr(sys, "frozen", False)
 # Ayarlar, raporlar, geçmiş: exe'nin / betiğin yanında. Gömülü dosyalar (Tesseract): exe'nin içinde.
 APP_DIR = os.path.dirname(os.path.abspath(sys.executable if FROZEN else __file__))
@@ -137,7 +137,9 @@ DEFAULT_CONFIG = {
     # sistem
     "status_file": True, "save_lines": False, "tray_enabled": True, "autostart": False,
     "debug_record": False,  # teşhis: her oturumun ilk ~5 dk'sında mesaj kutusu karelerini kaydet (Raporlar/teshis_log)
-    "digit_shadow": True,   # 4.19: rakam okuyucu gölge kipte çalışsın (öğrenir, Tesseract'la karşılaştırır; sayımı etkilemez)
+    "digit_shadow": True,   # 4.19: rakam okuyucu çalışsın (öğrenir, Tesseract'la karşılaştırılır)
+    "digit_primary": True,  # 4.20: okuyucu hazır olduğunda altını ve coin tutarını O okusun (emin değilse Tesseract);
+                            # kapalıysa 4.19'daki gibi yalnızca gölgede çalışır, sayım Tesseract'ındır
     # güncelleme (depodaki version.json + KO_Takip.exe; 4.17: GitHub)
     "update_check": True, "update_auto": False,
     "update_repo": "https://github.com/enginozturk28/ko_analiz", "update_branch": "main",
@@ -1457,7 +1459,13 @@ def build_report(t):
         lines.append("Sağlama    : cüzdandaki coin artışı %s · aynı sürede sayılan coin %s · fark %s  (gözlem; sayımı değiştirmez)" % (
             fmt_int(rc["wallet"]), fmt_int(rc["counted"]), "yok" if d == 0 else ("+" if d > 0 else "-") + fmt_int(abs(d))))
     dg = s.get("digits") or {}
-    if dg:
+    if dg and dg.get("primary"):                             # 4.20: okuyucu asıl okuyucu (bkz. digits.Shadow)
+        g, c = dg.get("gold") or {}, dg.get("coin") or {}
+        lines.append("Rakam okuyucu: altın %d kez şablondan, %d kez Tesseract'tan · coin tutarı %d şablondan, %d Tesseract'tan"
+                     " · Tesseract'la karşılaştırma: %d aynı, %d farklı" % (
+                         g.get("tpl", 0), g.get("ocr", 0), c.get("tpl", 0), c.get("ocr", 0),
+                         g.get("same", 0) + c.get("same", 0), g.get("diff", 0) + c.get("diff", 0)))
+    elif dg:
         def part(name, c):
             return "%s %d aynı, %d farklı, %d emin değil" % (name, c.get("same", 0), c.get("diff", 0), c.get("unsure", 0))
         lines.append("Rakam okuyucu (gölge): %s · %s · coin satırı tanıma %d / %d" % (

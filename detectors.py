@@ -60,11 +60,15 @@ class LineReader(object):
         self.cache = collections.deque(maxlen=300)        # (imza, metin)
         self.stats = {"rows": 0, "blue": 0, "ocr": 0, "align_fail": 0, "last": "", "cached": 0,
                       "skipped": 0, "late": 0, "pitch": 0.0, "veto": 0, "giveup": 0, "partial": 0, "held": 0,
-                      "cut": 0}                # cut: en alttaki satırın yazısının kesik göründüğü kare sayısı
+                      "cut": 0,                # cut: en alttaki satırın yazısının kesik göründüğü kare sayısı
+                      "tpl": 0}                # tpl: Tesseract'a gitmeden şablonlardan okunan satır (bkz. pre_text)
         self._hold = None               # altta yarım görünen, bekletilen satır: [imza, kaç karedir]
         self._ok_frame = None           # son hizalanan kare (teşhis için)
         self.on_giveup = None           # teşhis: fn(son_hizalanan_kare, şimdiki_kare) — hizalamadan vazgeçildiğinde
         self.on_text = None             # fn(satır_görüntüsü, metin, mavi_mi): Tesseract'la okunan her satır (rakam okuyucu)
+        # fn(satır_görüntüsü, mavi_mi) -> metin | None: satır Tesseract'a gitmeden ÖNCE sorulur (4.20: rakam okuyucu coin
+        # satırını şablonlardan okuyabiliyorsa metni döndürür; o satır için Tesseract çağrılmaz)
+        self.pre_text = None
 
     def reset(self, grid=False):
         """Satır hafızasını siler (görünen satırlar yeniden 'okunmuş' sayılır). grid: kutunun kendisi değişti (bölge
@@ -355,11 +359,19 @@ class LineReader(object):
                     self.stats["late"] += 1                   # önceki karede soluk kalmış / yarım görünmüş satır
                 dec["new_blue"].append(i)
             text = None if blue[i] else self._cached(sigs[i])
-            if text is None:
-                raw = frame[max(0, a - 2):b + 2]
-                todo.append((len(out), i, core.prep_for_ocr(raw, 4), raw))
-            else:
+            if text is not None:
                 self.stats["cached"] += 1
+            else:
+                raw = frame[max(0, a - 2):b + 2]
+                if self.pre_text is not None:
+                    try:
+                        text = self.pre_text(raw, blue[i])
+                    except Exception:
+                        text = None
+                if text is not None:
+                    self.stats["tpl"] += 1
+                else:
+                    todo.append((len(out), i, core.prep_for_ocr(raw, 4), raw))
             done[i] = True
             out.append((blue[i], text))
         if todo:
@@ -431,6 +443,8 @@ class PartyHP(object):
     # (gerçek görüntülerde tam doğru okuma %61-67 -> ölçekli kesitle %81-83).
     NAME_Y = (24, 42)             # ad satırı: can barının üst kenarından itibaren
     NAME_X = 16                   # barın sol başından itibaren (sınıf simgesinin sağı)
+    NAME_X1 = 122                 # ad satırının sağ sınırı (barın sol başından): seçili üyenin sarı çerçevesi 124'te başlar;
+                                  # panelin gösterdiği en uzun ad (15 harf) ~105'te biter
     BAR_LEN = 108.0               # can barının tam uzunluğu
     REQUIRE_ICON = True           # tek üyelik sonuçta sınıf simgesi de aranır (yanlış pozitif olmasın)
     MANA_H = (2, 12)              # mana barının yüksekliği (piksel aralığı; ölçek 1.8'e kadar)
@@ -671,17 +685,26 @@ class PartyHP(object):
         """Her üyenin ad satırını OCR'a hazırlar: [(slot, görüntü)].
         Ad satırının yeri barın ölçülen kalınlığından DEĞİL sabit düzenden hesaplanır: kalınlık ölçümü 8-10 piksel
         arasında oynadığında kesit yazının üstünü kırpıyor ya da alttaki üyenin çerçevesini içine alıyordu.
+        Kesit sağda NAME_X1'de biter (4.20): 4.19.2'ye kadar bölgenin sağ kenarına kadar uzanıyor, SEÇİLİ üyenin sarı
+        çerçevesinin sağ kenarı kesitin içine düşüyor ve adın sonuna harf diye okunuyordu ('SilentBoss' ->
+        'SilentBosslh' / 'SilentBossi'; çerçeve durduğu sürece aynı yanlış: panelde hayalet üye adayı). Gerçek
+        karelerde (1.169 üye) ikili okumanın doğruluğu ölçek 1.0 kaydında 285 -> 300 / 300, ekran görüntülerinde
+        631 -> 652 / 869; hiçbir ad kısalmadı. (Adı yazının bittiği yerde, boşluğa bakarak kesmek de denendi: parlak
+        zeminde ve sönük yeşil adlarda adı ortasından kesebiliyor: 'PressNaughtyHun' -> 'PressNau'; kullanılmadı.)
         variant 1: ikili (Otsu) görüntü — aynı yazının farklı bir okuması; oylamaya çeşitlilik katar."""
         H, W = fr.shape[:2]
         k = self.scale()
         x0 = min(W - 10, (self.tx0 or 0) + int(round(self.NAME_X * k)))
+        x1 = min(W, (self.tx0 or 0) + int(round(self.NAME_X1 * k)))
+        if x1 - x0 < 40:                                      # (panel bölgenin sağına dayalı / ölçek henüz ölçülmedi)
+            x1 = W
         out = []
         for s in slots:
             y0 = s["y"] + int(round(self.NAME_Y[0] * k))
             y1 = min(H, s["y"] + int(round(self.NAME_Y[1] * k)) + (1 if k > 1.02 else 0))
             if y1 - y0 < 8:
                 continue
-            img = core.prep_for_ocr(fr[y0:y1, x0:W], 4)
+            img = core.prep_for_ocr(fr[y0:y1, x0:x1], 4)
             if variant:
                 img = cv2.threshold(img, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)[1]
             out.append((s["slot"], img))

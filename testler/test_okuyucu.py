@@ -68,10 +68,12 @@ def render(lines, pitch, scale, cap, first_top, H, anchor="alt", cover=None, noi
 
 
 def run(name, pitch, mix, frames=260, seed=1, max_step=3, first_top=5, cap_ratio=0.68, H=272, anchor="alt", cycle=False,
-        covers=(), seyrek=None):
+        covers=(), seyrek=None, sablon=False):
     """covers: [(ilk_kare, son_kare, y0, y1)] — o karelerde kutunun [y0, y1) satırları örtülür.
     seyrek: verilirse her 'seyrek' karede TEK satır gelir (gerçek oyundaki gibi: satırlar arasında saniyeler geçer;
-    en yeni satır kutunun dibinde uzun süre bekler)."""
+    en yeni satır kutunun dibinde uzun süre bekler).
+    sablon: mavi satırlar Tesseract'tan ÖNCE 'şablon okuyucuya' sorulur (4.20, LineReader.pre_text). Üçte birini o okur,
+    üçte birinde 'emin değilim' der (satır OCR'a gider), kalanında hata verir (satır yine OCR'a gitmelidir)."""
     rnd = random.Random(seed)
     # oyundaki gibi: büyük harf yüksekliği satır aralığının ~2/3'ü; alt uzantılı satır altındakine neredeyse değer
     scale = round(cap_ratio * pitch) / float(cv2.getTextSize("A", cv2.FONT_HERSHEY_SIMPLEX, 1.0, 1)[0][1])
@@ -82,6 +84,25 @@ def run(name, pitch, mix, frames=260, seed=1, max_step=3, first_top=5, cap_ratio
     # Metin önbelleği kapalı: aynı yazılı (mavi olmayan) satırlar gerçekte aynı metni verir; burada ise her satırın
     # kimliği ayrı olduğundan önbellek başka satırın kimliğini döndürür (sınamanın kurgusu, okuyucunun hatası değil).
     r._cached = lambda sig: None
+    tpl = {"n": 0, "hata": 0, "ocr": 0}
+    if sablon:
+        def pre(raw, blue):
+            t = decode(raw) if blue else ""
+            if not t:
+                return None
+            k = int(t[2:]) % 3
+            if k == 1:
+                return None
+            if k == 2:
+                tpl["hata"] += 1
+                raise ValueError("şablon okuyucu hata verdi")
+            tpl["n"] += 1
+            return t
+
+        def okundu(raw, text, blue):
+            tpl["ocr"] += 1
+
+        r.pre_text, r.on_text = pre, okundu
     lines, nid, blue_ids, born, shared = [], 0, {4003: "x"}, {}, {}
     WARM = 12                                                 # ilk kareler: aralık öğrenilir, görünenler okunmuş sayılır
     cyc = [0]
@@ -143,6 +164,9 @@ def run(name, pitch, mix, frames=260, seed=1, max_step=3, first_top=5, cap_ratio
         if cyc_err <= 0.05 * sum(shared.values()):
             cyc_err = 0
     ok = not dup and not miss and not wrong and not junk and not cyc_err
+    if sablon:                                                # şablonla okunan satır OCR'a gitmez, öğretmene de verilmez
+        ok = ok and tpl["n"] >= 5 and tpl["hata"] >= 3 and st["tpl"] == tpl["n"] and st["ocr"] == tpl["ocr"]
+        name += " [şablon %d, OCR %d]" % (st["tpl"], st["ocr"])
     print("%-36s %5.2f px (ölçülen %5.2f) | tekil %3d%s | çift %d · kaçan %d · yanlış %d · okunamayan %d%s | hizalanamayan %d geç %d veto %d atlanan %d  %s" % (
         name, pitch, st["pitch"], len(expect), (" + döngü %d" % sum(shared.values())) if shared else "", len(dup), len(miss), len(wrong), len(junk),
         (" · döngü farkı %d" % cyc_err) if shared else "", st["align_fail"], st["late"], st["veto"], st["skipped"], "TAMAM" if ok else "HATA"))
@@ -174,6 +198,10 @@ res = [
     run("seyrek akış, son satır yarım (2), 16 px", 16, 0.6, frames=520, seed=59, first_top=2, H=333, anchor="ust", seyrek=12),
     run("seyrek akış, yalnızca dibi eksik, 16 px", 16, 0.6, frames=520, seed=61, first_top=2, H=335, anchor="ust", seyrek=12),
     run("seyrek akış, son satır kesik, 18 px", 18, 0.6, frames=520, seed=67, first_top=2, H=300, anchor="ust", seyrek=12),
+    # 4.20: mavi satırlar önce şablon okuyucuya sorulur; her satır yine TAM BİR KEZ okunmalı
+    run("şablon önce (pre_text), 16 px", 16, 0.6, seed=71, sablon=True),
+    run("şablon önce, son satır yarım, 16 px", 16, 0.6, seed=73, first_top=2, H=332, anchor="ust", sablon=True),
+    run("şablon önce, seyrek akış kesik satır", 16, 0.6, frames=520, seed=79, first_top=2, H=330, anchor="ust", seyrek=12, sablon=True),
 ]
 print("okuyucu sınamaları:", "TAMAM" if all(res) else "HATA")
 sys.exit(0 if all(res) else 1)

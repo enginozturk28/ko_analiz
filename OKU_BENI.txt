@@ -1,5 +1,51 @@
-KO TAKIP v4.19.2 - kullanim
-===========================
+KO TAKIP v4.20 - kullanim
+=========================
+
+4.20 YENILIK (ALTINI VE COIN TUTARINI UYGULAMANIN KENDI RAKAM OKUYUCUSU OKUR; TESSERACT YEDEKTE)
+- NEDEN: Tesseract genel amacli bir okuyucudur ve arayuz olcegi 1.0'da envanterdeki altini yanlis okuyordu: bastaki
+  8'leri dusuruyor ('860,788' -> 60788), 3'u 2 okuyordu (449,338 -> 449,238). Olcek 1.0'daki 1.800 altin okumasinin
+  22'si yanlisti. Ayni goruntu hep ayni yanlisi verdigi icin 'iki kez ayni okunmali' kurali da tutmuyordu: 'Altin
+  net' bir an cokuyor, coin saglamasinda sahte 'harcama' ve 'diger artis' birikiyordu (3 saatte 12 milyon coin).
+  Coin SAYIMI bundan etkilenmiyordu; yanilan altin gostergesi ve saglamaydi.
+- 4.19'dan beri golgede calisan rakam okuyucu (rakamlari seklinden taniyan, sekilleri SENIN ekraninda ogrenen
+  okuyucu) iki oturumda 4.600 altin ve 4.400 coin okumasinda bir kez bile yanilmadi; farkli okunan o 22 goruntude
+  yanilan Tesseract'ti: 21'inde okuyucunun degeri 'bir onceki altin + aradaki coin satiri'na birebir esit (kalan
+  biri, mesaj kutusu bolgesinin duzeltildigi ana denk geliyor; o da bir coin toplama kadar buyuk).
+- NE DEGISTI:
+    * Altin ve 'Picked up N Coins.' satirinin tutari ONCE rakam okuyucudan okunur.
+    * Okuyucu emin degilse (o rakami henuz ogrenmedi, alanin ustu ortulu) eskisi gibi Tesseract okur ve okuyucu
+      ondan ogrenmeye devam eder. Yeni bir cozunurlukte / arayuz olceginde ilk dakikalar boyle gecer.
+    * Her 25 okumada bir Tesseract da calistirilir (denetim). Sonucu sayimi DEGISTIRMEZ; okuyucudan farkli okudugu
+      deger okuyucuya ogretilmez, yalnizca kaydedilir (Raporlar\rakam_golge).
+    * Okuyucu hazirken bir goruntuyu okuyamiyorsa (alanin ustu ortulu) ve Tesseract son degerden 50.000'den uzak
+      bir deger okuyorsa o deger hemen kabul edilmez. Okuyucu yeniden okuyunca onun degeri gecer; 60 saniye boyunca
+      hic okuyamazsa Tesseract'inki kabul edilir.
+- EMNIYET: deger artik Tesseract'a sorulmadan kullanildigi icin okuyucu, sayinin BUTUN gorundugunden emin olmadikca
+  okumaz. Ayraclar ucer hane ayirmiyorsa ('12,30'), sayi sifirla basliyorsa, sayinin hemen solunda yabanci bir parca
+  ya da alanin sol kenarinda yazi varsa (ustunden gecen imlec / ipucu penceresi) 'emin degilim' der.
+- KARARMIS ENVANTER: bir onay penceresi acikken envanter kararir ama alanin sag ucuna giren komsu kutunun cercevesi
+  parlak kalir; okuyucu rakamlari bulamiyordu. O cerceve artik hesaba katilmaz: kararmis sayi da okunur.
+- OLCUM (gercek kareler):
+    * Tesseract'in yanlis okudugu 22 altin goruntusu: okuyucu 22 / 22 dogru (sekiller baska bir kayittan ogrenildi).
+    * 200 saniyelik gercek kayit, 4.19 ile yan yana: coin, altin ve saglama birebir ayni. Altin icin Tesseract 34
+      yerine 1 kez calisti (denetim); 32 coin satirinin 31'i Tesseract'a gitmeden okundu.
+    * Altin okumasi 286 milisaniyeden (uc Tesseract sureci) 2 milisaniyeye indi; alana artik her turda bakilir.
+- GORUNEN: 'Altin net' aniden cokup duzelmez; coin saglamasinda sahte 'harcama' / 'diger artis' birikmez. Raporda
+  'Rakam okuyucu: altin N kez sablondan, M kez Tesseract'tan ...' satiri vardir. Sayim ve arayuz degismedi.
+- SENIN YAPMAN GEREKEN: yok. Eski davranisa donmek istersen ayar dosyasina "digit_primary": false yaz.
+- BU SURUMDE YOK: coin saglamasi hala yalnizca GOZLEMDIR (sayimi duzeltmez). Altin okumasi guvenilir hale geldigine
+  gore saglamanin sayimi duzeltmesi bir sonraki adimda ele alinabilir.
+
+4.20 DUZELTME (SECILI PARTI UYESININ CERCEVESI ADININ SONUNA HARF EKLIYORDU)
+- BELIRTI: parti panelinde secili (sari cerceveli) uyenin adi 'SilentBosslh' / 'SilentBossi' gibi okunuyordu.
+  Cerceve durdugu surece ayni yanlis tekrarlandigi icin 'hayalet uye' adaylarinin baslica kaynagi buydu.
+- NEDEN: ad satirinin kesiti panelin sag kenarina kadar uzaniyor, sari cercevenin sag kenari kesitin icine
+  dusuyordu.
+- COZUM: kesit, cercevenin durdugu yerden once biter. Panelin gosterdigi en uzun ad (15 harf) yine sigar.
+- OLCUM (gercek kareler, 1.169 uye okumasi): olcek 1.0 kaydinda ikili okuma 285 -> 300 / 300 dogru; farkli gunlerin
+  ekran goruntulerinde 631 -> 652 / 869. Hicbir ad kisalmadi.
+- DENENIP ALINMAYAN: adi yazinin bittigi yerde (bosluga bakarak) kesmek daha cok okumayi duzeltiyordu ama parlak
+  zeminde ve yesil yazili adlarda adi ortasindan kesebildi ('PressNaughtyHun' -> 'PressNau').
 
 4.19.2 DUZELTME (MESAJ KUTUSU BOLGESI EN YENI SATIRI KESIYORDU: COIN VE DROPLARIN YARISI SAYILMIYORDU)
 - BELIRTI: oyunun arayuz olcegi 1.0 iken (varsayilan olcek) uygulama mesaj kutusunu 11 piksel yukarida buldu. Bolgenin

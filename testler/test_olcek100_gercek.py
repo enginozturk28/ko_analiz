@@ -95,4 +95,29 @@ kesik = oynat(ESKI)
 s("eski kesik bölge: okuyucu satır kaybetmez (yalnızca kaydın son satırı bekler)", kesik[4] == iyi[4][:-1] and kesik[2] == iyi[2]
   and kesik[3]["giveup"] == 0, (kesik[0], iyi[0], kesik[2], iyi[2]))
 s("... kesik satır 'olduğu gibi' okunmak yerine bekletilmiştir", kesik[3]["cut"] > 50 and kesik[3]["held"] >= kesik[3]["cut"], kesik[3])
+
+print("3) parti paneli adları (ölçek 1,0 kaydı): seçili üyenin çerçevesi adın sonuna harf eklemez (4.20)")
+pf = sorted(glob.glob(os.path.join(ortak.VERI, "panel100_1", "panel_*.png")))
+if len(pf) >= 40:
+    import collections
+    import detectors
+    hp = detectors.PartyHP()
+    say, n = {0: collections.Counter(), 1: collections.Counter()}, 0
+    for i, p in enumerate(pf):
+        fr = ortak.oku(p)
+        slots = hp.analyze(fr, 8)
+        if i % 4:
+            continue
+        n += 1
+        for v in (0, 1):
+            for slot, nm in hp.read_names(fr, slots, force=True, variant=v).items():
+                say[v][(slot, nm)] += 1
+    print("   %d kare · ikili okuma %s" % (n, dict(say[1])))
+    # 4.19.2'ye kadar seçili üye (3. sırada, 'SilentBoss') ikili okumada karelerin %14'ünde 'SilentBosslh' okunuyordu
+    s("ikili okuma: üç üyenin adı da karelerin en az %95'inde doğru (seçili üye dahil)",
+      all(say[1][(i, a)] >= 0.95 * n for i, a in ((0, "SilentArcher"), (1, "NaughtyThief"), (2, "SilentBoss"))), dict(say[1]))
+    s("ikili okumada adın sonuna eklenmiş harf yok", not [k for k in say[1] if k[1].startswith("SilentBoss") and k[1] != "SilentBoss"], dict(say[1]))
+    s("gri okuma: seçili üyenin adı karelerin en az %95'inde doğru", say[0][(2, "SilentBoss")] >= 0.95 * n and say[0][(0, "SilentArcher")] >= 0.95 * n, dict(say[0]))
+else:
+    s.atla("testler/veri/panel100_1 yok (yerel kayıt): parti adı okuması gerçek karelerle denetlenemedi")
 s.bitir()

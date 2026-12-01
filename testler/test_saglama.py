@@ -1,9 +1,9 @@
 # -*- coding: utf-8 -*-
-"""4.19 — coin sağlaması (gözlem) ve altının yalnızca değişince okunması.
+"""4.19 — coin sağlaması (gözlem) ve altının yalnızca değişince okunması · 4.20 — altını önce rakam okuyucu okur.
 
 Sağlama: topladığın her coin cüzdanını aynı tutarda artırır; mesaj kutusundan sayılan coin ile cüzdandaki artış
 birbirinin sağlamasıdır. Bu sürümde yalnızca ölçülür (sayım değişmez). Tesseract gerekmez: altın okuması taklit edilir."""
-import os, sys, glob, shutil, tempfile
+import os, sys, glob, random, shutil, tempfile
 sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import ortak
@@ -265,8 +265,19 @@ print("7) rakam okuyucunun bağlantısı")
 
 
 class Sahte(object):
+    primary = False
+
     def __init__(self):
         self.lines, self.golds, self.flushed = [], [], 0
+
+    def read_gold(self, frame, teacher=None):
+        return None
+
+    def coin_text(self, raw, teacher=None):
+        return None
+
+    def trusted(self, kind):
+        return False
 
     def line(self, raw, parsed):
         self.lines.append(parsed)
@@ -298,6 +309,141 @@ s("öğrenilenler ara ara ve oturum bitince diske yazdırılır", tr.digits.flus
 s("anlık görüntüde rakam okuyucunun özeti", tr.snapshot()["digits"]["gold"] == {"same": 2})
 rep = core.build_report(tr.snapshot())
 s("raporda 'Rakam okuyucu (gölge)' satırı", "Rakam okuyucu (gölge): altın 2 aynı, 0 farklı, 0 emin değil" in rep, [l for l in rep.splitlines() if "Rakam" in l])
+
+print("8) 4.20: altını önce rakam okuyucu okur; Tesseract yedek")
+import digits
+
+
+def hazir(primary=True):
+    """On rakamı da öğrenmiş okuyucu (dosyasız)."""
+    sh = digits.Shadow(primary=primary)
+    rnd = random.Random(3)
+    for i in range(60):
+        v = rnd.randint(100000, 99999999)
+        sh.reader.learn_number(ortak.altin_alani(v, tohum=i), v)
+    return sh
+
+
+def bak(tr, v, oku, dt=0.5, px=13):
+    """dt sn sonra altın alanına bakılır: alanda v yazıyor; Tesseract sorulursa 'oku' değerini okur (None: okuyamaz).
+    px=13 okuyucunun öğrendiği yazıdır; başka boyut, okuyucunun OKUYAMADIĞI bir görüntü demektir."""
+    saat.t += dt
+    okuma["v"] = oku
+    tr.process_gold(ortak.altin_alani(v, px=px))
+
+
+sh = hazir()
+tr = yeni()
+tr.digits = sh
+s("ön koşul: okuyucu hazır; öğrenmediği yazı boyutunu okumaz", sh.trusted("gold") and sh.read_gold(ortak.altin_alani(2000500, px=11)) is None)
+bak(tr, 1000000, 42)
+s("hazır okuyucuda da ilk değer tek bakışla kabul edilmez", tr.gold["now"] is None)
+bak(tr, 1000000, 42)
+s("ikinci bakışta kabul edilir; Tesseract hiç çağrılmaz", tr.gold["now"] == 1000000 and tr.gold["start"] == 1000000 and okuma["n"] == 0, (tr.gold, okuma["n"]))
+bak(tr, 1000742, 742)
+s("Tesseract'ın yanlış okuyacağı görüntüde değer doğru (şablondan)", tr.gold["now"] == 1000742 and okuma["n"] == 0, (tr.gold, okuma["n"]))
+for i in range(30):
+    bak(tr, 1000742 + 700 * (i + 1), 5)
+s("30 değişim: Tesseract yalnızca denetim için çağrılır (1 kez); yanlış okuması değeri değiştirmez",
+  okuma["n"] == 1 and tr.gold["now"] == 1000742 + 700 * 30, (okuma["n"], tr.gold))
+sm = tr.snapshot()["digits"]["gold"]
+s("sayaçlar: şablondan okunanlar, denetim, fark", sm.get("tpl") == 33 and sm.get("verify") == 1 and sm.get("diff") == 1 and not sm.get("ocr"), sm)
+n0 = okuma["n"]
+for _ in range(10):
+    bak(tr, 1000742 + 700 * 30, 5)
+s("değişmeyen alan şablonla da yeniden okunmaz", tr.snapshot()["digits"]["gold"].get("tpl") == 33 and okuma["n"] == n0)
+bak(tr, 6000000, 1)
+s("büyük sıçrama (satış) şablondan da tek bakışla kabul edilmez", tr.gold["now"] == 1000742 + 700 * 30)
+bak(tr, 6000000, 1)
+s("... ikinci bakışta kabul edilir", tr.gold["now"] == 6000000 and okuma["n"] == n0, (tr.gold, okuma["n"]))
+rep = core.build_report(tr.snapshot())
+s("raporda asıl kip satırı", "Rakam okuyucu: altın 35 kez şablondan, 0 kez Tesseract'tan" in rep and "Tesseract'la karşılaştırma: 0 aynı, 1 farklı" in rep,
+  [l for l in rep.splitlines() if "Rakam" in l])
+
+tr = yeni()
+sh = hazir()
+tr.digits = sh
+bak(tr, 2000000, None)
+bak(tr, 2000000, None)
+n0 = okuma["n"]
+bak(tr, 2000500, 2000500, px=11)
+s("okuyucu okuyamadı, Tesseract yakın bir değer okudu: hemen kabul edilir ve okuyucuya öğretilir",
+  tr.gold["now"] == 2000500 and okuma["n"] == n0 + 1 and sh.summary()["gold"].get("ocr") == 1, (tr.gold, okuma["n"], sh.summary()["gold"]))
+bak(tr, 2001000, 1000, px=11)                           # Tesseract baştaki rakamları düşürdü: 2,001,000 -> 1000
+bak(tr, 2001000, 1000, px=11, dt=2.5)
+bak(tr, 2001000, 1000, px=11, dt=2.5)
+s("okuyucu okuyamazken Tesseract'ın UZAK değeri kabul edilmez (art arda aynı okunsa da)", tr.gold["now"] == 2000500, tr.gold)
+bak(tr, 2001000, 1000, dt=2.5)                          # alan düzeldi: okuyucunun bildiği yazı
+s("okuyucu yeniden okuyunca onun değeri geçer", tr.gold["now"] == 2001000, tr.gold)
+r = tr.recon_summary()
+s("sahte sıçrama sağlamaya girmedi: 2 milyonluk 'harcama' / 'diğer artış' yok (yalnızca coin satırsız 2 x 500 artış)",
+  r["spent"] == 0 and r["other"] == 1000, r)
+
+tr = yeni()
+sh = hazir()
+tr.digits = sh
+bak(tr, 2000000, None)
+bak(tr, 2000000, None)
+t0 = saat.t
+for _ in range(40):                                     # okuyucu hiç okuyamıyor, Tesseract hep aynı uzak değeri okuyor
+    bak(tr, 7000000, 7000000, px=11, dt=2.5)
+    if tr.gold["now"] == 7000000:
+        break
+s("okuyucu uzun süre okuyamaz, Tesseract aynı değeri okumayı sürdürürse değer GOLD_OCR_WAIT sonra kabul edilir",
+  tr.gold["now"] == 7000000 and tracker.Tracker.GOLD_OCR_WAIT <= saat.t - t0 <= tracker.Tracker.GOLD_OCR_WAIT + 10, (tr.gold, saat.t - t0))
+s("... ve okuyucu o okumadan öğrenir", sh.summary()["gold"].get("ocr") == 1 and sh.summary()["gold"].get("learn") == 1, sh.summary()["gold"])
+
+tr = yeni()
+tr.digits = hazir()
+bak(tr, 3000000, 3000000, px=11)
+bak(tr, 3000000, 3000000, px=11, dt=2.5)
+bak(tr, 3000000, 3000000, px=11, dt=2.5)
+s("oturum başında okuyucu hazır ama alanı okuyamıyorsa Tesseract'ın ilk değeri hemen kabul edilmez", tr.gold["now"] is None, tr.gold)
+bak(tr, 3000000, None, dt=2.5)
+s("okuyucu okuyunca ilk değer onunkidir", tr.gold["now"] == 3000000 and tr.gold["start"] == 3000000, tr.gold)
+
+tr = yeni()
+tr.digits = hazir(primary=False)
+bak(tr, 4000000, 4000000)
+bak(tr, 4000000, 4000000)
+s("gölge kipte (digit_primary kapalı) altını eskisi gibi Tesseract okur", tr.gold["now"] == 4000000 and okuma["n"] == 2, (tr.gold, okuma["n"]))
+
+tr = yeni()
+sh = digits.Shadow(primary=True)
+tr.digits = sh
+rnd = random.Random(11)
+v = 5000000
+for i in range(80):
+    v += rnd.randint(300, 900)
+    bak(tr, v, v)
+n1 = okuma["n"]
+for i in range(20):
+    v += rnd.randint(300, 900)
+    bak(tr, v, v)
+s("boş başlayan okuyucu Tesseract'tan öğrenir; hazır olunca Tesseract'a gerek kalmaz", sh.trusted("gold") and okuma["n"] - n1 <= 1 and tr.gold["now"] == v,
+  (sh.summary()["ready"], n1, okuma["n"], tr.gold["now"], v))
+
+tr = yeni()
+sh = hazir()
+tr.digits = sh
+s("mesaj kutusu okuyucusu her yeni satırı önce rakam okuyucuya sorar", tr.log_reader.pre_text == tr._digits_pre)
+rnd = random.Random(5)
+for i in range(60):
+    a = rnd.randint(1, 99999)
+    sh.line(ortak.mesaj_satiri("Picked up %d Coins." % a, tohum=i), ("coin", a))
+im = ortak.mesaj_satiri("Picked up 742 Coins.", tohum=99)
+s("coin satırı şablondan okunur (Tesseract'a gitmez)", sh.trusted("log") and tr._digits_pre(im, True) == "Picked up 742 Coins.", tr._digits_pre(im, True))
+s("mavi olmayan satıra bakılmaz; coin olmayan satır Tesseract'a bırakılır", tr._digits_pre(im, False) is None
+  and tr._digits_pre(ortak.mesaj_satiri("SilentBoss got Shard", tohum=3), True) is None)
+tr.digits = None
+s("rakam okuyucu bağlı değilse satır Tesseract'a gider", tr._digits_pre(im, True) is None)
+tr4 = yeni()
+kt.attach_observers(tr4, dict(tr4.cfg))
+s("çalışma zamanı: rakam okuyucu asıl kipte bağlanır ('digit_primary' varsayılan açık)", tr4.digits.primary is True
+  and core.DEFAULT_CONFIG.get("digit_primary") is True)
+tr5 = yeni()
+kt.attach_observers(tr5, dict(tr5.cfg, digit_primary=False))
+s("'digit_primary' kapalıysa okuyucu yalnızca gölgede çalışır", tr5.digits is not None and tr5.digits.primary is False)
 
 shutil.rmtree(TMP, ignore_errors=True)
 s.bitir()

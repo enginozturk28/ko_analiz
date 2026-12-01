@@ -45,8 +45,8 @@ eski sürümler oradan 4.19'a güncellenir, 4.19 da sonrakileri `surum.json` üz
   `webui/` (arayüz) → `shell.py` (Edge uygulama kipi penceresi) · `overlay.py` (oyun üstü saydam mini pencere).
   Okuma: `capture.py`, `detectors.py`, `autodetect.py`, `tracker.py`; `runtime.py` iki arayüzün ortak çalışma
   zamanıdır (dosya yolları, hata kaydı, oyunu okuyan işçi). `ko_takip.py` yalnızca eski tkinter arayüzüdür.
-  `digits.py` rakam okuyucudur (rakamları şeklinden tanır; 4.19'da gölge kipte: öğrenir, Tesseract'la
-  karşılaştırır, sayımı etkilemez).
+  `digits.py` rakam okuyucudur: rakamları şeklinden tanır, şekilleri kullanıcının kendi ekranında Tesseract'tan
+  öğrenir. 4.20'den itibaren altını ve coin tutarını önce o okur; emin olmadığında Tesseract okur.
   Bildirim: `ko_telegram.py` (bot, menü, CallMeBot) · `ko_arama.py` (ikinci Telegram hesabıyla çaldırma; Telethon).
 - Testler: `python testler/calistir.py` (hepsi) · `--hizli` (gerçek görüntü taramaları hariç, ~1 dk) ·
   `python testler/calistir.py karakter` (adı uyanlar). Testler çalışan uygulamaya ve kişisel dosyalara dokunmaz.

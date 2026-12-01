@@ -43,9 +43,10 @@ class Tracker(object):
         self.inv_reader = detectors.InventoryReader()
         self.selfbars = detectors.SelfBars()
         # 4.19 — ikisini de ÇALIŞMA ZAMANI bağlar (runtime.Worker); bağlanmazsa hiçbir dosya yazılmaz (testler):
-        self.digits = None                # digits.Shadow: rakam okuyucu, gölge kip (öğrenir + Tesseract'la karşılaştırır)
+        self.digits = None                # digits.Shadow: rakam okuyucu (4.20: hazır olduğunda altını ve coin tutarını o okur)
         self.recon_dir = None             # coin sağlamasının ham kaydının yazılacağı klasör (Raporlar/saglama)
         self.log_reader.on_text = self._digits_line
+        self.log_reader.pre_text = self._digits_pre
         self.reset()
         self._rec_n = 0
         self._rec_dir = None
@@ -185,6 +186,7 @@ class Tracker(object):
             self._gold_cand = None
             self._gold_sig, self._gold_ok, self._gold_read_t = None, False, 0.0     # (bkz. process_gold)
             self._gold_hold = 0.0                              # alan titriyorsa bu ana kadar seyrek okunur
+            self._gold_ocr_t, self._gold_ocr_v = None, 0       # Tesseract'ın bekletilen uzak değeri: ilk görüldüğü an, değer
             self._gold_seen = 0.0                              # altın alanı en son ne zaman görüldü (okundu ya da değişmemişti)
             # Coin sağlaması (4.19, GÖZLEM): mesaj kutusundan sayılan coin ile cüzdandaki artış karşılaştırılır; sayım
             # değişmez. wallet = coin'e benzeyen artışlar · counted = o sırada sayılan coin · other = büyük artışlar
@@ -486,6 +488,8 @@ class Tracker(object):
             return new
 
     GOLD_RECHECK = 20.0              # değişmeyen altın alanı en geç bu kadar sn'de bir yeniden okunur
+    GOLD_OCR_JUMP = 50000            # okuyucu hazırken okuyamadığı görüntüde Tesseract'ın bundan büyük sıçraması bekletilir
+    GOLD_OCR_WAIT = 60.0             # ... aynı değer bu kadar sn boyunca okunmaya devam ederse kabul edilir
     GOLD_RETRY = 2.0                 # okunamayan alan (örtülü / envanter kapalı) bu kadar sn sonra yeniden denenir
     GOLD_SEEN_GAP = 10.0             # altın bu kadar sn'dir görülmüyorsa aradaki değişim sağlamaya katılmaz
 
@@ -495,12 +499,22 @@ class Tracker(object):
         4.19: alanın görüntüsü son okumadan beri DEĞİŞMEDİYSE Tesseract çağrılmaz. 4.18'e kadar altın ~2 sn'de bir, her
         seferinde üç Tesseract süreciyle (~270 ms) okunuyordu: saatte 8-10 dakikalık işlemci süresi ve OCR yükünün en
         büyük kalemi; oysa altın yalnızca coin toplanınca değişir. Artık alan sık denetlenir (çalışma zamanı her iki turda
-        bir çağırır) ama yalnızca değişince okunur: hem yük azalır hem her coin toplama ayrı ayrı görülür (coin sağlaması)."""
+        bir çağırır) ama yalnızca değişince okunur: hem yük azalır hem her coin toplama ayrı ayrı görülür (coin sağlaması).
+
+        4.20: alana HER tur bakılır ve altın ÖNCE rakam okuyucudan (şablonlar, ~2 ms) okunur; okuyucu hazır değilse ya da
+        bu görüntüden emin değilse Tesseract okur ve okuyucu ondan öğrenir (bkz. digits.Shadow). Gerçek oturumda (ölçek
+        1.0, altın 86x.xxx) Tesseract baştaki 8'leri düşürüyordu: 129 okumanın 12'si yanlıştı ve aynı görüntü hep aynı
+        yanlışı verdiği için 'iki kez aynı okunmalı' kuralı da tutmuyordu; 'Altın net' bir an çöküyor, sağlamada sahte
+        harcama birikiyordu.
+        Okuyucu hazırken bir görüntüyü OKUYAMIYORSA alan olağan dışıdır (üstü örtülü, yarım çizilmiş): o anda
+        Tesseract'ın okuduğu, son değerden UZAK değer (GOLD_OCR_JUMP) hemen kabul edilmez. Okuyucu yeniden okuyunca
+        onun değeri geçer; okuyucu GOLD_OCR_WAIT boyunca hiç okuyamaz ve Tesseract aynı değeri okumayı sürdürürse
+        (gerçekten yeni bir yazı biçimi) Tesseract'ın değeri kabul edilir ve okuyucu ondan öğrenir."""
         if not self.on("gold_enabled") or (self.on("inv_enabled") and self.inv.get("seen") and not self.inv.get("visible")):
             return
         now = time.time()
         try:
-            sig = (digits.ink_map(frame) > 0.5).tobytes()
+            sig = (digits.ink_map(frame, inner=True) > 0.5).tobytes()    # (kesitin ucundaki komşu çerçeve imzaya girmez)
         except Exception:
             sig = None
         if sig is not None and sig == self._gold_sig and self._gold_ok and now - self._gold_read_t < self.GOLD_RECHECK:
@@ -509,7 +523,11 @@ class Tracker(object):
             return
         if (self._gold_sig is None or now < self._gold_hold) and now - self._gold_read_t < self.GOLD_RETRY:
             return        # az önce okunamadı (alan örtülü / envanter kapalı) ya da alan titriyor: eski sıklıkla yetin
-        v = core.read_gold(frame)
+        d = self.digits
+        v = d.read_gold(frame, core.read_gold) if d is not None else None      # 4.20: önce şablonlar
+        tpl = v is not None
+        if not tpl:
+            v = core.read_gold(frame)
         self._gold_read_t = now
         if v is None:
             self._gold_sig = None
@@ -519,8 +537,22 @@ class Tracker(object):
             # tek okumaya güvenme: ilk değer ve büyük sıçramalar iki kez üst üste aynı okunmalı
             ok = (self._gold_cand is not None and abs(v - self._gold_cand) <= max(2000, self._gold_cand // 200)) \
                 or (last is not None and abs(v - last) <= 300000)
+            if tpl:
+                self._gold_hold, self._gold_ocr_t = 0.0, None  # şablon okuyor: seyreltmeye / bekletmeye gerek yok
+            elif ok and d is not None and d.primary and d.trusted("gold") \
+                    and (last is None or abs(v - last) > self.GOLD_OCR_JUMP):
+                if self._gold_ocr_t is None or abs(v - self._gold_ocr_v) > max(2000, self._gold_ocr_v // 200):
+                    self._gold_ocr_t = now                    # yeni aday: beklemeye başla
+                self._gold_ocr_v = v
+                if now - self._gold_ocr_t < self.GOLD_OCR_WAIT:
+                    ok = False
+                    self._gold_hold = now + 30.0              # (bu arada alan seyrek denenir: her bakış üç Tesseract süreci)
+                else:
+                    self._gold_ocr_t = None
+            elif ok:
+                self._gold_ocr_t = None
             self._gold_cand = v
-            if ok and v == last and self._gold_ok and sig != self._gold_sig:
+            if ok and not tpl and v == last and self._gold_ok and sig != self._gold_sig:
                 # Görüntü değişti ama değer aynı: alan titriyor (parazit, üstünden geçen imleç). Her bakışta üç Tesseract
                 # süreci başlatmak 4.18'den DAHA ağır olurdu; bir süre eski sıklığa (GOLD_RETRY) dönülür.
                 self._gold_hold = now + 30.0
@@ -532,8 +564,8 @@ class Tracker(object):
             self._recon_seen(now, last, v)
             self.gold["now"], self.gold["t"] = v, now
             self.version += 1
-        if self.digits is not None:
-            self.digits.gold(frame, v)
+        if d is not None and not tpl:
+            d.gold(frame, v)                                  # Tesseract okudu: karşılaştır ve öğren
 
     # ------------------------------------------------------------ coin sağlaması (4.19: gözlem)
     # Topladığın her coin cüzdanını aynı tutarda artırır. Mesaj kutusundan sayılan coin ile cüzdandaki artış bu yüzden
@@ -633,10 +665,25 @@ class Tracker(object):
             return r
 
     def _digits_line(self, raw, text, blue):
-        """Mesaj kutusundan Tesseract'la okunan her satır: rakam okuyucu (gölge) aynı satırı kendisi de okur."""
+        """Mesaj kutusundan Tesseract'la okunan her satır: rakam okuyucu aynı satırı kendisi de okur (karşılaştırır, öğrenir)."""
         sh = self.digits
         if sh is not None:
             sh.line(raw, core.parse_line(text))
+
+    def _digits_pre(self, raw, blue):
+        """Mesaj kutusunda yeni bir satır, Tesseract'a gitmeden ÖNCE (4.20): coin satırıysa ve rakam okuyucu tutarı
+        şablonlardan kesin okuyorsa satırın metnini döner; o satır için Tesseract çağrılmaz. Değilse None: satır eskisi
+        gibi Tesseract'la okunur. (Coin satırı mavidir; mavi olmayan satırlara bakılmaz.)"""
+        sh = self.digits
+        if sh is None or not blue:
+            return None
+        return sh.coin_text(raw, self._digits_teacher)
+
+    @staticmethod
+    def _digits_teacher(raw):
+        """Denetim okuması: satırı Tesseract'la okur (bkz. digits.Shadow.coin_text). Dönüş: core.parse_line sonucu."""
+        texts = core.ocr_lines([core.prep_for_ocr(raw, 4)])
+        return core.parse_line(((texts[0] if texts else "") or "").strip())
 
     PARTY_GRACE = 120.0              # parti paneli bu kadar süre görünmezse partiden çıkılmış sayılır
 
@@ -2023,7 +2070,7 @@ class Tracker(object):
             "uyari": s["dbg"].get("warn") or "",
             "oyun_kare_hizi": s["dbg"].get("fps_game", {}),
             "log_okuma": {k: self.log_reader.stats.get(k) for k in ("rows", "pitch", "align_fail", "giveup", "partial", "held",
-                                                                    "cut", "late", "veto", "skipped", "ocr")},
+                                                                    "cut", "late", "veto", "skipped", "ocr", "tpl")},
             "coin_satiri": self.coin_lines, "kesilen_mob": s["mobs"],
             "baslangic": datetime.datetime.fromtimestamp(s["started"]).isoformat(timespec="seconds"),
             "sure_sn": s["active_sec"],

@@ -179,16 +179,17 @@ def digits_profile(cfg):
 
 
 def attach_observers(tr, cfg):
-    """4.19'un iki GÖZLEM aracını takipçiye bağlar (ikisi de sayımı etkilemez, yalnızca Raporlar'a kayıt yazar):
-      * rakam okuyucu, gölge kipte ('digit_shadow' ayarı): Raporlar/rakam_golge + rakam_sablon.dat
-      * coin sağlamasının ham kaydı: Raporlar/saglama/<oturum>.csv
+    """Rakam okuyucuyu ve coin sağlamasının ham kaydını takipçiye bağlar:
+      * rakam okuyucu ('digit_shadow' ayarı): Raporlar/rakam_golge + rakam_sablon.dat. 4.20'den itibaren hazır olduğunda
+        altını ve coin tutarını o okur ('digit_primary' ayarı; kapalıysa 4.19'daki gibi yalnızca gölgede çalışır)
+      * coin sağlamasının ham kaydı (gözlem; sayımı etkilemez): Raporlar/saglama/<oturum>.csv
     Takipçi bunlar bağlanmadan da çalışır (testler dosya yazmasın diye varsayılan olarak bağlı değildir)."""
     try:
         tr.recon_dir = os.path.join(REPORT_DIR, "saglama")
         if cfg.get("digit_shadow", True):
             import digits
             tr.digits = digits.Shadow(os.path.join(APP_DIR, DIGITS_PATH_NAME), digits_profile(cfg),
-                                      os.path.join(REPORT_DIR, "rakam_golge"))
+                                      os.path.join(REPORT_DIR, "rakam_golge"), primary=bool(cfg.get("digit_primary", True)))
     except Exception:
         log_error("gözlem araçları", traceback.format_exc())
 
@@ -305,9 +306,10 @@ class Worker(threading.Thread):
                             jobs.append(("party_hp", tr.process_party_hp))
                         if tick % 6 == 3 and self.cfg.get("inv_enabled"):
                             jobs.append(("inventory", tr.process_inventory))
-                        # altın: her iki turda bir BAKILIR, yalnızca görüntüsü değişince okunur (4.18'e kadar altı turda bir,
-                        # her seferinde üç Tesseract çağrısıyla okunuyordu; bkz. Tracker.process_gold)
-                        if tick % 2 == 1 and self.cfg.get("gold_enabled"):
+                        # altın: HER tur bakılır, yalnızca görüntüsü değişince okunur; 4.20'den itibaren önce rakam okuyucudan
+                        # (şablonlar, ~2 ms), o emin değilse Tesseract'tan (4.18'e kadar altı turda bir, her seferinde üç
+                        # Tesseract çağrısıyla okunuyordu; bkz. Tracker.process_gold)
+                        if self.cfg.get("gold_enabled"):
                             jobs.append(("gold", tr.process_gold))
                         if tick % 6 == 0:
                             jobs.append(("alert", tr.process_alert))

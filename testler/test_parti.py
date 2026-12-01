@@ -364,4 +364,27 @@ satirlar(tr, "NaughtyThief got Wings of Harpy")
 panel(tr, ["SilentArcher", "NaughtyThief", "SilentBoss"])
 s_("üye drop satırında doğrulanınca yanlış adın tahmini coin'i ona taşınır", tr.snapshot()["coin_est"] == {"NaughtyThief": 200, "SilentBoss": 200},
    tr.snapshot()["coin_est"])
+
+print("16) ad satırı kesiti, seçili üyenin sarı çerçevesinden ÖNCE biter (4.20)")
+import numpy as np, cv2
+import detectors
+hp = detectors.PartyHP()
+hp.tx0, hp.full_len = 12, 108                                # barın sol başı 12, ölçek 1.0
+fr = np.full((120, 152, 3), 40, np.uint8)
+cv2.putText(fr, "SilentBoss", (30, 46), cv2.FONT_HERSHEY_SIMPLEX, 0.4, (255, 255, 255), 1, cv2.LINE_AA)
+temiz = hp.name_images(fr, [{"slot": 0, "y": 8}], 0)[0][1]
+fr[28:54, 12 + 124:12 + 126] = (0, 255, 255)                 # seçili üyenin çerçevesi: sağ kenar (iki sarı çizgi)
+fr[28:54, 12 + 128:12 + 130] = (0, 255, 255)
+im = hp.name_images(fr, [{"slot": 0, "y": 8}], 0)
+s_("ölçek 1.0: kesit barın başından 16-122 arası", len(im) == 1 and im[0][0] == 0 and im[0][1].shape[1] == 4 * (122 - 16), im and im[0][1].shape)
+s_("çerçeve çizgisi kesite girmez: görüntü, çerçevesiz üyeninkiyle aynı", np.array_equal(im[0][1], temiz))
+s_("ikili okuma hazırlığı da aynı kesiti kullanır", hp.name_images(fr, [{"slot": 0, "y": 8}], 1)[0][1].shape == temiz.shape)
+hp.full_len = 119                                            # ölçek ~1.10
+k = hp.scale()
+im = hp.name_images(np.full((140, 170, 3), 40, np.uint8), [{"slot": 0, "y": 8}], 0)
+s_("ölçek 1.1: sınır ölçekle büyür (çerçeve de ölçekle uzaklaşır)", 1.09 < k < 1.11 and im[0][1].shape[1] == 4 * (int(round(122 * k)) - int(round(16 * k)))
+   and 12 + int(round(122 * k)) < 12 + 124 * k, (k, im[0][1].shape))
+hp.full_len = 108
+im = hp.name_images(np.full((120, 100, 3), 40, np.uint8), [{"slot": 0, "y": 8}], 0)
+s_("bölge dar ise kesit bölgenin sağ kenarında biter", im[0][1].shape[1] == 4 * (100 - 28), im[0][1].shape)
 s_.bitir()

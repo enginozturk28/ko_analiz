@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Rakam okuyucu (digits.py; 4.19 gölge kip): şekilden tanıma, öğrenme, emin olmadığında susma, saklama.
+"""Rakam okuyucu (digits.py; 4.19 gölge kip, 4.20 asıl kip): şekilden tanıma, öğrenme, emin olmadığında susma, saklama.
 Çizilmiş (sentetik) altın alanı ve mesaj kutusu satırlarıyla çalışır; Tesseract gerekmez (öğretmen = gerçek değer).
 Gerçek oyun kareleriyle ölçüm: test_rakam_gercek.py."""
 import os, sys, json, pickle, random, shutil, tempfile
@@ -204,5 +204,119 @@ for i in range(120):
     a2.line(satir("Picked up %d Coins." % v, tohum=i), ("coin", v))
 th.join()
 s("okuma sürerken özet istemek hata vermez (kilit)", not hata, hata[:1])
+
+print("8) asıl kip (4.20): hazır olduğunda değeri okuyucu okur; Tesseract yedek ve denetim")
+ps = digits.Shadow(primary=True)
+s("hiç şekil bilmezken asıl okuma yapmaz (çağıran Tesseract'la okur)", ps.read_gold(altin(987654)) is None and not ps.trusted("gold")
+  and ps.coin_text(satir("Picked up 674 Coins.")) is None and ps.summary()["primary"] is True)
+for i in range(60):
+    v = rnd.randint(100000, 99999999)
+    ps.gold(altin(v, tohum=i), v)                           # Tesseract okudu, okuyucu öğrendi
+    v = rnd.randint(1, 99999)
+    ps.line(satir("Picked up %d Coins." % v, tohum=i), ("coin", v))
+s("öğrenince iki alanda da hazır", ps.trusted("gold") and ps.trusted("log"), ps.summary()["ready"])
+s("... o ana kadarki okumalar 'Tesseract'tan' sayıldı", ps.summary()["gold"].get("ocr") == 60 and ps.summary()["coin"].get("ocr") == 60
+  and not ps.summary()["gold"].get("tpl"), (ps.summary()["gold"], ps.summary()["coin"]))
+dogru, cagri = {}, []
+
+
+def ogretmen(bgr):                                          # Tesseract: son rakamı hep YANLIŞ okur (aynı uzunlukta)
+    cagri.append(1)
+    v = dogru[bgr.tobytes()]
+    return v + 1 if v % 10 != 9 else v - 1
+
+
+vals = [rnd.randint(100000, 99999999) for _ in range(60)]
+got, sekil0 = [], ps.reader.sets["gold"].count()
+for i, v in enumerate(vals):
+    im = altin(v, tohum=200 + i)
+    dogru[im.tobytes()] = v
+    got.append(ps.read_gold(im, ogretmen))
+s("60 altın okuması: hepsi şablondan, hepsi doğru", got == vals, [(v, g) for v, g in zip(vals, got) if v != g][:4])
+s("Tesseract yalnızca denetim için çağrılır (her %d okumada bir)" % digits.Shadow.VERIFY_EVERY, len(cagri) == 60 // digits.Shadow.VERIFY_EVERY, len(cagri))
+st = ps.summary()["gold"]
+s("denetimde Tesseract'ın yanlışı 'farklı' sayılır; dönen değer yine şablonun okuduğudur", st.get("tpl") == 60 and st.get("verify") == len(cagri)
+  and st.get("diff") == len(cagri), st)
+s("denetimde Tesseract'ın farklı okuduğu değer okuyucuya ÖĞRETİLMEZ (şekil eklenmez, çelişki denenmez bile)",
+  ps.reader.sets["gold"].conflicts == 0 and ps.reader.sets["gold"].count() == sekil0 and st.get("learn") == 60
+  and ps.read_gold(altin(vals[0], tohum=200)) == vals[0], (ps.reader.sets["gold"].conflicts, sekil0, ps.reader.sets["gold"].count(), st))
+s("öğretmen verilmezse denetim yapılmaz", [ps.read_gold(altin(v, tohum=900 + i)) for i, v in enumerate(vals[:30])] == vals[:30] and len(cagri) == 2)
+s("öğretmen hata verirse okuma yine döner", ps.read_gold(altin(4521870), lambda b: 1 / 0) == 4521870)
+s("gölge kipte (primary kapalı) asıl okuma yapılmaz", sh.reader.ready("gold") == 10 and sh.read_gold(altin(4521870)) is None
+  and sh.coin_text(satir("Picked up 674 Coins.")) is None and sh.summary()["primary"] is False)
+tutar = [rnd.randint(1, 99999) for _ in range(80)]
+metin = [ps.coin_text(satir("Picked up %d Coins." % v, tohum=300 + i)) for i, v in enumerate(tutar)]
+s("coin satırı: metin oyunun yazdığı biçimde döner, yanlış tutar yok", all(t is None or t == "Picked up %d Coins." % v for v, t in zip(tutar, metin))
+  and sum(1 for t in metin if t) >= 72, sum(1 for t in metin if t))
+s("... takipçinin çözdüğü tutar aynıdır", all(core.parse_line(t) == ("coin", v) for v, t in zip(tutar, metin) if t))
+s("coin olmayan satırlar için None döner (Tesseract okur)",
+  not any(ps.coin_text(satir(t, renk=c, tohum=i)) for i, (t, c) in enumerate((t, c) for t in others for c in (MAVI, BEYAZ))))
+c2 = []
+
+
+def ogretmen2(bgr):                                         # Tesseract tutarı yanlış okudu
+    c2.append(1)
+    return ("coin", 1)
+
+
+n_tpl = ps.summary()["coin"].get("tpl", 0)
+metin = [ps.coin_text(satir("Picked up %d Coins." % v, tohum=400 + i), ogretmen2) for i, v in enumerate(tutar)]
+sc = ps.summary()["coin"]
+s("coin denetimi: Tesseract her %d satırda bir çağrılır, tutarı DEĞİŞTİRMEZ" % digits.Shadow.VERIFY_EVERY,
+  all(t is None or t == "Picked up %d Coins." % v for v, t in zip(tutar, metin)) and 2 <= len(c2) <= 4
+  and sc.get("verify") == len(c2) and sc.get("diff") == len(c2) and sc.get("tpl", 0) - n_tpl == sum(1 for t in metin if t), (len(c2), sc))
+s("coin denetiminde öğretmen hata verirse okuma yine döner", all(ps.coin_text(satir("Picked up %d Coins." % v, tohum=600 + i), lambda b: 1 / 0)
+                                                                 in (None, "Picked up %d Coins." % v) for i, v in enumerate(tutar[:60])))
+
+print("9) sayı BÜTÜN görünmüyorsa okunmuş sayılmaz (4.20: değer Tesseract'a sorulmadan kullanılır)")
+s("yazım kuralı: ayraç varsa üçer hane ayırır; ayraç yoksa denetlenemez", all(digits.plausible(k) for k in ("d", "ddd", "dsddd", "ddsdddsddd", "dddd", "ddddddd"))
+  and not any(digits.plausible(k) for k in ("sddd", "ddsdd", "dsdddd", "ddds", "dsddsddd", "ddddsddd")))
+im = altin(12300963)
+ink = digits.ink_map(im, inner=True)
+parts, lead = digits.number_parts(digits.glyphs(ink))
+dg = [g for g, k in parts if k == "d"]
+s("parçalar: 8 rakam, 2 ayraç, solda yabancı parça yok", len(dg) == 8 and "".join(k for _g, k in parts) == "ddsdddsddd" and lead == 0,
+  ("".join(k for _g, k in parts), lead))
+s("bütün görünen sayı okunur", r.read_number(im) == 12300963, r.read_number(im))
+
+
+def ortulu(x0, x1):
+    """Alanın [x0, x1) sütunları zemin rengiyle örtülür (üstünden geçen pencere / imleç gibi)."""
+    c = im.copy()
+    c[:, x0:x1] = im[:, 2:3]
+    return c
+
+
+s("son iki rakamı örtülü sayı okunmaz ('12,300,9')", r.read_number(ortulu(dg[6][0], dg[7][1])) is None, r.read_number(ortulu(dg[6][0], dg[7][1])))
+s("son rakamı örtülü sayı okunmaz ('12,300,96')", r.read_number(ortulu(dg[7][0], dg[7][1])) is None)
+s("başı örtülüp sıfırla başlayan parça okunmaz ('00,963')", r.read_number(ortulu(dg[0][0], dg[2][1])) is None, r.read_number(ortulu(dg[0][0], dg[2][1])))
+s("ayraçla başlayan / ayraçla biten parça okunmaz", r.read_number(ortulu(dg[0][0], dg[1][1])) is None and r.read_number(ortulu(dg[5][0], dg[7][1])) is None,
+  (r.read_number(ortulu(dg[0][0], dg[1][1])), r.read_number(ortulu(dg[5][0], dg[7][1]))))
+s("kesitin SOL kenarına değen sayı okunmaz (baştaki rakam kesitin dışında olabilir)",
+  all(r.read_number(np.ascontiguousarray(im[:, dg[0][0] + k:])) is None for k in (1, 2, 3)) and r.read_number(np.ascontiguousarray(im[:, dg[0][0] - 3:])) == 12300963,
+  [r.read_number(np.ascontiguousarray(im[:, dg[0][0] + k:])) for k in (-3, 1, 2, 3)])
+yab = im.copy()
+yab[dg[0][2] - 3:dg[0][3] + 3, dg[0][0] - 5:dg[0][0] - 2] = SARI      # sayının hemen solunda rakam olmayan parlak parça (imleç)
+s("sayının hemen solunda yabancı parça varsa okunmaz", r.read_number(yab) is None and digits.number_parts(digits.glyphs(digits.ink_map(yab, inner=True)))[1] == 1,
+  (r.read_number(yab), digits.number_parts(digits.glyphs(digits.ink_map(yab, inner=True)))[1]))
+s("öğrenme bu denetimlerden etkilenmez (harf sayısı tutuyorsa öğrenir)", digits.DigitReader().learn_number(im, 12300963) is True)
+
+print("10) kararmış envanter: kesitin ucundaki komşu çerçeve parlak kalsa da sayı okunur (4.20)")
+v = 12918591
+im = altin(v, tohum=5)
+kar = im.copy()
+kar[:, :126] = (im[:, :126].astype(np.float32) * 0.19).astype(np.uint8)       # yazı ve zemin sönük, sağdaki parça olduğu gibi
+s("olağan görüntü okunur", r.read_number(im) == v, r.read_number(im))
+s("kararmış görüntüde düz harita rakam bulamaz (ölçeği parlak parça belirler)", len(digits.number_glyphs(digits.glyphs(digits.ink_map(kar)))[0]) < 8,
+  len(digits.number_glyphs(digits.glyphs(digits.ink_map(kar)))[0]))
+s("kenar parçası sayılmayınca rakamlar bulunur ve sayı DOĞRU okunur", len(digits.number_glyphs(digits.glyphs(digits.ink_map(kar, inner=True)))[0]) == 8
+  and r.read_number(kar) == v, r.read_number(kar))
+a, b = digits.ink_map(im), digits.ink_map(im, inner=True)
+x = b.shape[1]
+while x > 0 and not b[:, x - 1].any():
+    x -= 1
+s("olağan görüntüde yazının haritası değişmez (öğrenilmiş şekiller geçerli kalır)", x > 100 and np.array_equal(a[:, :x], b[:, :x]), x)
+genis = np.full((22, 150, 3), 200, np.uint8)
+s("kesitin büyük bölümü parlaksa hiçbir şey silinmez (kenar parçası değildir)", np.array_equal(digits.ink_map(genis), digits.ink_map(genis, inner=True)))
 shutil.rmtree(tmp, ignore_errors=True)
 s.bitir()

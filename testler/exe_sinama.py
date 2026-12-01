@@ -109,7 +109,8 @@ if info:
               "const isMe" in js and "main_src" in js and "Karakter adı (isteğe bağlı)" in js and "Bilinen adlar (isteğe bağlı)" in js)
         check("4.18: bölgelerin kaydedildiği görüntü boyutu ayarı var", "regions_size" in cfg, cfg.get("regions_size"))
         check("4.19 arayüzü: coin sağlaması satırı (gözlem)", "Coin sağlaması" in js and "x.recon" in js)
-        check("4.19: rakam okuyucu (gölge kip) ayarı var ve açık", cfg.get("digit_shadow") is True, cfg.get("digit_shadow"))
+        check("4.19: rakam okuyucu ayarı var ve açık", cfg.get("digit_shadow") is True, cfg.get("digit_shadow"))
+        check("4.20: rakam okuyucu asıl kipte (altını ve coin tutarını o okur)", cfg.get("digit_primary") is True, cfg.get("digit_primary"))
         upd = st.get("upd") or {}
         print("  --- güncelleme durumu: %s" % (upd.get("label") or "(henüz denetlenmedi)"))
         if not str(cfg.get("ub_api_id") or "").strip():          # API bilgisi yokken: Telegram'a BAĞLANMADAN hata dönmeli
