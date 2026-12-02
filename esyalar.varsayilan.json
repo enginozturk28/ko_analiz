@@ -109,7 +109,7 @@
    "aliases": [],
    "junk": false,
    "name": "Blessed Elemental Scroll",
-   "price": 997777,
+   "price": 950000,
    "track": false,
    "valuable": true
   },
@@ -328,7 +328,7 @@
    "aliases": [],
    "junk": false,
    "name": "Elixir Staff",
-   "price": 799999,
+   "price": 373758,
    "track": false,
    "valuable": true
   },
@@ -534,7 +534,7 @@
    "aliases": [],
    "junk": false,
    "name": "Iron Impact",
-   "price": 1900000,
+   "price": 1695000,
    "track": false,
    "valuable": true
   },
@@ -551,7 +551,7 @@
    "bg": 0,
    "junk": false,
    "name": "Kekuri Ring",
-   "price": 13749999,
+   "price": 14624999,
    "track": false,
    "valuable": true
   },
@@ -791,7 +791,9 @@
    "valuable": false
   },
   {
-   "aliases": [],
+   "aliases": [
+    "Potion of Soul NV"
+   ],
    "junk": false,
    "name": "Potion of Soul",
    "price": 5000,
@@ -925,6 +927,16 @@
    "valuable": false
   },
   {
+   "aliases": [
+    "Priest Plate Pants l"
+   ],
+   "junk": false,
+   "name": "Priest Plate Pants",
+   "price": 0,
+   "track": false,
+   "valuable": false
+  },
+  {
    "aliases": [],
    "junk": false,
    "lv": {
@@ -1025,6 +1037,14 @@
     "3": 30720
    },
    "name": "Rogue Plate Armor Pants",
+   "price": 0,
+   "track": false,
+   "valuable": false
+  },
+  {
+   "aliases": [],
+   "junk": false,
+   "name": "Rogue Plate Armor Pauldron",
    "price": 0,
    "track": false,
    "valuable": false
