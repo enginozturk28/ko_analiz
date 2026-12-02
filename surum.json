@@ -1,13 +1,13 @@
 {
-  "version": "4.21",
-  "date": "2026-12-01 17:46",
+  "version": "4.22",
+  "date": "2026-12-02 18:52",
   "exe": "KO_Takip.exe",
-  "size": 126298114,
-  "sha256": "ca46b5be121953d6c952949aa9dd6445ed0b492df69a93d06bf49b6fc7f2a0da",
-  "notes": "Satırı mesaj kutusundan okunamayan coin artık cüzdandaki (envanterdeki altın) artıştan tamamlanır; 5 dakikada 3 kez olursa 'coin satırları okunamıyor' uyarısı gelir (envanter açık olmalı; Ayarlar > Envanter'den kapatılabilir). Canlı akışta art arda coin satırları '×5' yerine '5 kez' yazar",
+  "size": 126310646,
+  "sha256": "24a0f3538bb41fafc9e6ae66ec28ad95c7171ad24765ab677f1b9cff112dbddd",
+  "notes": "Mesaj kutusu köşede olmasa da (ya da karakter değişince başka yerde açılsa da) bölge kutunun gerçek yerine kendiliğinden oturur: önceden kaydırma çubuğu okunan alana giriyor, coin satırları yedek okuyucuya kalıyor ve satır kaçabiliyordu. 'Mesaj kutusu izlenemiyor' uyarısı okuma düzelince 45 saniyede kalkar; seyrek kayıp da gösterilir. Satır kaçtığında nedenini gösteren teşhis kaydı eklendi",
   "prices": {
     "file": "esyalar.varsayilan.json",
-    "sha256": "39fdd82a74c719c138211653ea82a3c0e63d0ff745fc833fa84316b70d04a9f3"
+    "sha256": "ba59fc02d2890d9c8d619bf98e89e328e8c3342e2dc2a498d994d87f3bb270d7"
   },
-  "release": "v4.21"
+  "release": "v4.22"
 }
