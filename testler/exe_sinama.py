@@ -113,6 +113,8 @@ if info:
         check("4.20: rakam okuyucu asıl kipte (altını ve coin tutarını o okur)", cfg.get("digit_primary") is True, cfg.get("digit_primary"))
         check("4.21: sağlama sayımı düzeltir (ayar açık; arayüzde anahtar, 'sağlama' etiketi ve '5 kez' yazımı)",
               cfg.get("recon_fix") is True and "'recon_fix'" in js and "tag fix" in js and "' kez'" in js, cfg.get("recon_fix"))
+        check("4.22 arayüzü: okuma uyarısı düzelirken 'düzeliyor', seyrek kayıpta 'son 1 saatte N kez okunamadı'",
+              "read_rec" in js and "read_slow" in js and "Mesaj kutusu düzeliyor" in js and "kez okunamadı" in js)
         upd = st.get("upd") or {}
         print("  --- güncelleme durumu: %s" % (upd.get("label") or "(henüz denetlenmedi)"))
         if not str(cfg.get("ub_api_id") or "").strip():          # API bilgisi yokken: Telegram'a BAĞLANMADAN hata dönmeli

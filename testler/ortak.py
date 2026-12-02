@@ -318,3 +318,61 @@ def zemin(W, H, tur="orman", tohum=1):
     small = rng.normal(0, 18, (max(2, H // 24), max(2, W // 24), 3))
     noise = cv2.resize(small.astype("float32"), (W, H), interpolation=cv2.INTER_CUBIC)
     return np.clip(np.array(base, "float32")[None, None, :] + noise + rng.normal(0, 4, (H, W, 3)), 0, 255).astype("uint8")
+
+
+# ------------------------------------------------------------------ mesaj kutusunun kaydırma çubuğu (4.22)
+def kutu_zemini(W=1000, H=700, tur=None, kat=1.0):
+    """Mesaj kutusunun arkası: tur None ise oyundaki gibi neredeyse siyah (parlaklık ~6); 'orman' / 'kar' ise yarı saydam
+    kutunun arkasından görünen parlak dünya (kat: karartma)."""
+    import numpy as np
+    if tur is None:
+        rng = np.random.RandomState(4)
+        return np.clip(6 + rng.randint(-2, 3, (H, W, 3)), 0, 255).astype(np.uint8)
+    return (zemin(W, H, tur, 5).astype(np.float32) * kat).astype(np.uint8)
+
+
+def kaydirma_cubugu(img, x1, y1, k=1.0, boy=250, dugme=True):
+    """Mesaj kutusunun kaydırma çubuğunu oyundaki gibi çizer; (x1, y1) = bölgenin sağ / alt kenarı (kutunun sağ kenarının
+    2 piksel içi ve kutunun alt kenarı). Ölçüler gerçek karelerden alındı (ölçek 1.0 ve 1.1): iki ince çizgi (zeminden
+    ~25 parlak) 9k arayla, aralarında zeminden koyu dolgu ve dipte turuncu tutamaç; izin altında turuncu ▼ düğmesi, onun
+    altında mavi benekli 'en alta in' düğmesi (dugme=False: benek yok — kutunun altı örtülü). img yerinde değişir."""
+    import numpy as np, cv2
+    R = lambda v: int(round(v * k))
+    xl, d = x1 - R(17), R(9)
+    y_end = y1 - R(46)                               # izin son satırı
+    y_top = max(2, y_end - R(boy))
+    seg = img[y_top:y_end + 1].astype(np.float32)
+    bg = seg[:, xl - 2:xl].max(axis=2).mean(axis=1)                           # satırın zemin parlaklığı
+    seg[:, xl + 1:xl + d] *= 0.3                                               # izin koyu dolgusu
+    for x in (xl, xl + d):
+        seg[:, x] = np.clip(bg + 25, 0, 255)[:, None]
+    img[y_top:y_end + 1] = np.clip(seg, 0, 255).astype(np.uint8)
+    img[max(y_top, y_end - R(24)):y_end + 1, xl + 2:xl + d - 1] = (20, 150, 215)    # tutamaç (turuncu), izin dibinde
+    for top in (y_end + R(5), y1 - R(20)):                                    # ▼ düğmesi · mavi düğme (koyu gövde, çerçeve)
+        a, b = xl - R(3), xl + d + R(3) + 1
+        img[top:top + R(15), a:b] = (40, 55, 70)
+        img[top, a + 2:b - 2] = (85, 160, 190)
+        img[top + R(15) - 1, a + 2:b - 2] = (10, 60, 100)
+        img[top:top + R(15), a] = (55, 160, 210)
+        img[top:top + R(15), b - 1] = (5, 60, 85)
+    cv2.fillConvexPoly(img, np.array([[xl + 2, y_end + R(8)], [xl + d - 2, y_end + R(8)], [xl + d // 2, y_end + R(14)]]), (20, 150, 210))
+    if dugme:
+        img[y1 - R(16):y1 - R(16) + max(4, R(5)), xl + 2:xl + d - 1] = (250, 222, 60)     # mavi benek
+    return img
+
+
+MESAJ_SATIRLARI = ["Using Light Feet", "40 SP Used", "Picked up 708 Coins.", "Using Thrust", "Deruvish received 6395 damage",
+                   "140 SP Recovered", "Picked up 672 Coins.", "NaughtyThief got Potion of Soul", "Using Spike", "100 SP Used",
+                   "Picked up 760 Coins.", "90 SP Recovered", "SilentBoss got Salamander Staff", "Picked up 822 Coins."]
+
+
+def mesaj_kutusu(x1, y1, sol=None, yazi=True, W=1000, H=700, satirlar=None):
+    """Kaydırma çubuğu (x1, y1) köşesinde olan, satırları 'sol'dan başlayan (verilmezse kutunun olağan genişliği: 489)
+    çizilmiş mesaj kutusu. Yazı tipi yoksa yalnızca çubuk çizilir."""
+    img = kaydirma_cubugu(kutu_zemini(W, H), x1, y1)
+    rows = MESAJ_SATIRLARI if satirlar is None else satirlar
+    if yazi and yazi_tipi(13) is not None:
+        x = (x1 - 489 if sol is None else sol) + 8
+        for i, t in enumerate(rows):
+            oyun_yazisi(img, t, x, y1 - 12 - (len(rows) - i) * 16, 13, MAVI if "Coins" in t or " got " in t else BEYAZ)
+    return img

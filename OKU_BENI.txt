@@ -1,5 +1,50 @@
-KO TAKIP v4.21 - kullanim
+KO TAKIP v4.22 - kullanim
 =========================
+
+4.22 DUZELTME (MESAJ KUTUSU KOSEDE DEGILKEN OKUMA BOZULUYORDU)
+- BELIRTI (2 Aralik, 8 saatlik oturum): rakam okuyucu 3.207 coin satirinin yalnizca 52'sini tanidi (gerisi
+  Tesseract'a kaldi), satir hizalamasi bozuldu, 21 kez 'vazgecme' oldu (her birinde o an gorunen yeni satirlar,
+  drop dahil, sayilmadi). Coin, 4.21'in saglamasiyla cuzdandan tamamlandi (14 kez, 15.704 coin); droplar geri gelmez.
+- NEDEN: oyundaki mesaj kutusu kosede degildi: sag kenardan 20 piksel iceride, kosedeki yerinden 24 piksel
+  yukaridaydi (kutunun yeri karaktere gore saklanir; ayni gece baska bir karakterde 26 piksel icerideydi). Uygulama
+  bolgenin sag kenarini 'ekranin kenari' sayiyordu: kutu icerideyken kaydirma cubugunun dugmeleri okunan kareye
+  giriyordu. 'Otomatik bul' da ayni varsayimla calistigi icin duzeltmiyordu.
+- NE DEGISTI: kutunun sag alt kosesi artik KAYDIRMA CUBUGUNDAN bulunur (cubugun izi ve altindaki mavi dugme her
+  zaman ayni piksellerle cizilir; yalnizca piksel olculur, OCR yok). Kutu ekranin neresinde olursa olsun:
+    * Kurulum > 'Otomatik bul' dogru bolgeyi bulur; kutu kosede degilse ayrintida 'kutu kosede degil (sagdan N,
+      alttan M piksel iceride)' yazar.
+    * Takip surerken kutu suruklenirse ya da karakter degisince baska yerde acilirsa bolge yaklasik 25 saniye
+      icinde arkasindan gider ('Yeni konumda bulundu, bolge guncellendi: mesaj kutusu'). Ayarlar > Sistem >
+      'Tasinan pencereyi izle' acik olmali (varsayilan acik).
+    * Kosedeki kutunun bolgesi DEGISMEZ (4.21'deki ile ayni).
+- SENIN YAPMAN GEREKEN: yok. Guncellemeden sonra takibi baslatinca bolge yarim dakika icinde kendiliginden duzelir.
+- OLCUM: 236 gercek ekran goruntusunun (dort ayri duzen, iki arayuz olcegi, gece ve gunduz sahneleri) hepsinde kose
+  dogru bulundu. 200 saniyelik gercek kayit, kutu 20 piksel iceri tasinmis gibi oynatildi: eski bolgeyle 32 coin
+  satirinin 31'i sayildi ve cubuk her karede okunan alana girdi; yeni bulunan bolgeyle 32'si de sayildi, toplam
+  cuzdandaki artisa esit.
+- BILINEN SINIR: vazgecmelerin HEPSININ bundan kaynaklandigi kanitlanmadi (ayni gercek kayitta vazgecme yeniden
+  uretilemedi). Bu yuzden asagidaki teshis kaydi eklendi.
+
+4.22 YENILIK (TESHIS: VAZGECME ANININ 'KARA KUTUSU' VE TUR SURELERI)
+- Okuyucu mesaj kutusunu bir onceki kareyle eslestiremeyip vazgectiginde Raporlar\teshis_hizalama klasorune artik
+  dort dosya yazilir: son hizalanan kare, vazgecilen kare, okuyucunun SON 8 KARESI alt alta (..._film.png) ve
+  ..._bilgi.json (her karenin ani ve karari; uygulamanin son turlarinin suresi ve en uzun suren isi). Neden bundan
+  okunur: kareler arasi sure uzunsa uygulama gecikmistir (hangi iste oldugu yazar), kisaysa kutu bir karede cok
+  satir kaymistir. Son 20 olay saklanir.
+- durum.json'a 'tur' ozeti (yavas tur sayisi, en uzun tur ve o turun en uzun isi), son bir saatteki vazgecme
+  sayisi, mesaj kutusu bolgesi, arayuz olcegi ve goruntu boyutu eklendi: baska bir bilgisayardaki kurulumu uzaktan
+  degerlendirmek icin ko_takip.json'u (icinde anahtarlar var) gondermek gerekmez.
+
+4.22 IYILESTIRME ('MESAJ KUTUSU IZLENEMIYOR' UYARISI)
+- CABUK KALKAR: uyari, kutunun ustundeki pencere kapatildiktan sonra 3 dakika daha duruyor, takilmis gibi
+  gorunuyordu (kural: son vazgecmeden 180 saniye sonra). Artik okuma yeniden yuruyorsa (kutu kayiyor, satirlar
+  eslesiyor, hic hizalama hatasi yok) 45 saniye yeter; bu sirada 'Duraklat'in yanindaki gosterge kirmizi uyari
+  yerine 'Mesaj kutusu duzeliyor...' yazar. Kutu hala ortuluyse eski kural gecerlidir.
+- SEYREK KAYIP DA GORUNUR: uyari 3 dakikada 3 vazgecme ister; saatte birkac vazgecme sessiz kaliyordu. Bir saatte 4
+  vazgecme olursa durum seridinde 'Mesaj kutusu son 1 saatte N kez okunamadi' gorunur ve Olaylar'a 'Dikkat' olarak
+  yazilir (ses, Telegram ve arama yok; saatte en cok bir kez).
+- Kurulum'dan bolge kaydedilince okuyucunun satir hafizasi sifirlanir (takip surerken kaydedilen bolge bir
+  vazgecmeye yol aciyordu).
 
 4.21 YENILIK (SATIRI OKUNAMAYAN COIN, CUZDANDAKI ARTISTAN TAMAMLANIR)
 - NEDEN: coin, mesaj kutusundaki 'Picked up N Coins.' satirlarindan sayilir. Satir okunamazsa (bolge son satiri

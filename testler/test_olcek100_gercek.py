@@ -120,4 +120,60 @@ if len(pf) >= 40:
     s("gri okuma: seçili üyenin adı karelerin en az %95'inde doğru", say[0][(2, "SilentBoss")] >= 0.95 * n and say[0][(0, "SilentArcher")] >= 0.95 * n, dict(say[0]))
 else:
     s.atla("testler/veri/panel100_1 yok (yerel kayıt): parti adı okuması gerçek karelerle denetlenemedi")
+
+print("4) kutu KÖŞEDE DEĞİLKEN (4.22): aynı kayıt, kutu 20 piksel sola ve 24 piksel yukarı taşınmış gibi")
+# 2.12.2026'daki gerçek düzen: kutu sağ kenardan 20 piksel içeride, köşedeki yerinden 24 piksel yukarıda; sağında oyun
+# zemini görünüyor. 4.21 bölgenin sağ kenarını ekran kenarında bırakıyordu: kaydırma çubuğunun düğmeleri okuyucunun
+# karesine giriyordu. Kayıttaki her kare (kutunun çevresiyle birlikte) 1920x1080'lik bir sahneye kaydırılarak yapıştırılır;
+# bölgeyi uygulamanın KENDİ izleme kodu (autodetect.Follower) bulur, satırları gerçek takipçi sayar.
+SAHNE = ortak.zemin(1920, 1080, "orman", 7)
+DX, DY = 20, 24
+
+
+def sahne(num):
+    fr = ortak.oku(os.path.join(D, "log_%05d.png" % num))
+    img = SAHNE.copy()
+    img[y_off - DY:y_off - DY + fr.shape[0], x_off - DX:x_off - DX + fr.shape[1]] = fr
+    return img
+
+
+def oynat_sahne(box, adim=0.25):
+    """oynat() gibi, ama kareler taşınmış kutulu sahneden kesilir. Ek dönüş: okuyucunun karesinin sağ ucunda (son 8 sütun)
+    yazı sayılan piksel bulunan kare sayısı (kaydırma çubuğu kareye giriyor mu)."""
+    tr = ortak.takipci(main="SilentArcher", inv_enabled=False, gold_enabled=False)
+    x0, y0, x1, y1 = box
+    last, leke = frames[0][1] - adim, 0
+    for num, t in frames:
+        if t - last < adim:
+            continue
+        last = t
+        crop = np.ascontiguousarray(sahne(num)[y0:y1, x0:x1])
+        leke += bool(core.text_mask(crop[:, :crop.shape[1] - tr.log_reader.crop_right])[:, -8:].any())
+        tr.process_log(crop)
+    tr._flush_pending(time.time() + 99)
+    sn = tr.snapshot()
+    return sn["coin_lines"], sn["coins"], sum(sum(c.values()) for c in sn["items"].values()), dict(tr.log_reader.stats), leke
+
+
+eski_bolge = [ESKI[0] - DX, 735 - DY, ESKI[2], 1007 - DY]      # 4.21: dikey yer doğru, sağ kenar ekran kenarında (1918)
+dogru = [ESKI[0] - DX, 735 - DY, ESKI[2] - DX, 1007 - DY]
+ilk = sahne(frames[0][0])
+s("taşınmış kutunun köşesi kaydırma çubuğundan bulunur", ad.find_log_bar(ilk, 1.0) == (dogru[2], dogru[3]), ad.find_log_bar(ilk, 1.0))
+cfg = {"regions": {"log": list(eski_bolge)}, "ui_scale": 1.0, "regions_size": [1920, 1080], "auto_follow": True, "inv_enabled": False}
+fo = ad.Follower()
+adim1 = fo.step(ilk, cfg, None, None, now=1000.0)
+adim2 = fo.step(sahne(frames[40][0]), cfg, None, None, now=1000.0 + ad.Follower.LOG_EVERY + 1)
+s("takipte bölge iki denetimde kutuya oturur (sağ kenar 1918 -> 1898)", "log" not in adim1 and adim2.get("log") == dogru, (adim1, adim2))
+bozuk = oynat_sahne(eski_bolge)
+print("   4.21'in bölgesi : coin satırı %d · coin %d · drop %d · veto %d · kısmi %d · vazgeçme %d · çubuğun kareye girdiği kare %d"
+      % (bozuk[0], bozuk[1], bozuk[2], bozuk[3]["veto"], bozuk[3]["partial"], bozuk[3]["giveup"], bozuk[4]))
+s("veri sorunu yeniden üretiyor: 4.21'in bölgesinde kaydırma çubuğu okuyucunun karesine giriyor ve hizalama bozuluyor",
+  bozuk[4] > 100 and (bozuk[0] < iyi[0] or bozuk[3]["veto"] + bozuk[3]["partial"] > 0), (bozuk[:3], bozuk[4]))
+if adim2.get("log"):
+    yeni = oynat_sahne(adim2["log"])
+    print("   bulunan bölge   : coin satırı %d · coin %d · drop %d · veto %d · kısmi %d · vazgeçme %d · çubuğun kareye girdiği kare %d"
+          % (yeni[0], yeni[1], yeni[2], yeni[3]["veto"], yeni[3]["partial"], yeni[3]["giveup"], yeni[4]))
+    s("bulunan bölgeyle: her coin satırı sayılır, toplam cüzdandaki artışa eşit (köşedeki kutuyla aynı sonuç)", yeni[:3] == iyi[:3], (yeni[:3], iyi[:3]))
+    s("... kaydırma çubuğu kareye girmez; hizalama temiz (veto / kısmi / vazgeçme 0)", yeni[4] == 0 and yeni[3]["veto"] == 0
+      and yeni[3]["partial"] == 0 and yeni[3]["giveup"] == 0, (yeni[4], yeni[3]))
 s.bitir()

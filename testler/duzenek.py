@@ -9,7 +9,7 @@ yalnızca okunur. Pazar Fiyat API'si TAKLİT edilir (gerçek istek atılmaz).
 Kullanım:  python testler/duzenek.py [--bos] [--elle 2200] [--anahtarsiz] [--satirlar] [--durgun]   (adres stdout'a yazılır)
 Ortam:     KT_PORT / KT_TOKEN  sabit kapı ve anahtar (tarayıcıda aynı adresi yeniden açabilmek için)
            KT_KARAKTER=ayar    Ayarlar'da eski karakter adı yazılı, oyunda başka karakter: ad 12 sn sonra ekrandan okunur
-           KT_OKUMA=sorun|bitti          'mesaj kutusu izlenemiyor' uyarısı
+           KT_OKUMA=sorun|duzeliyor|seyrek|bitti   'mesaj kutusu izlenemiyor' uyarısı (duzeliyor / seyrek: 4.22)
            KT_DEVAM=yarim|bitmis|durdu   'oturuma devam' kartı
 Durdurmak için süreci sonlandır (KT_PORT'u dinleyen python süreci)."""
 import os, sys, json, time, shutil, tempfile, threading, random, urllib.parse
@@ -206,14 +206,21 @@ if "--durgun" not in sys.argv:
     eng.last_autosave = time.time() + 1e9
     w.start()
 
-if os.environ.get("KT_OKUMA"):                  # 'mesaj kutusu izlenemiyor' uyarısını dene: sorun | bitti
+if os.environ.get("KT_OKUMA"):                  # 'mesaj kutusu izlenemiyor' uyarısını dene: sorun | duzeliyor | seyrek | bitti
     def _okuma():
         time.sleep(3.0)
         tr = w.tracker
         now = time.time()
-        if os.environ["KT_OKUMA"] == "sorun":
+        if os.environ["KT_OKUMA"] in ("sorun", "duzeliyor"):
             tr._read_health(tr._giveup_n + 3, now)
             tr.read["since"] = now - 260
+            if os.environ["KT_OKUMA"] == "duzeliyor":       # 4.22: pencere kapandı, kutu yeniden kayıyor ve hizalanıyor
+                tr.read["last"] = now - 12
+                tr.read["scroll0"] = tr.log_reader.stats["scroll"] - 5
+        elif os.environ["KT_OKUMA"] == "seyrek":            # 4.22: uyarı eşiğine varmayan kayıp (bir saatte 4 vazgeçme)
+            for dt in (2900, 2100, 1300, 500):
+                tr._giveups_h.append(now - dt)
+            tr._read_health(tr._giveup_n, now)
         else:
             tr.read["bad_sec"] = 840.0
             tr.log("okuma", "Mesaj kutusu yeniden izlenebiliyor (yaklaşık 14 dk izlenemedi; o sürede gelen satırlar kaçmış olabilir)")

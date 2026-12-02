@@ -588,7 +588,9 @@ class Engine(object):
                     self.event(text, "alarm")
                     self._finish_worker()
                 else:
-                    self.event(text, level if level in ("alarm", "valuable") else ("warn" if level == "notice" else "info"),
+                    # 'notice': Olaylar'da 'Dikkat' + Telegram bilgisi · 'warn' (4.22): yalnızca 'Dikkat' (Telegram yok; ör.
+                    # mesaj kutusundaki seyrek kayıp gece boyunca saat başı mesaj atmasın)
+                    self.event(text, level if level in ("alarm", "valuable") else ("warn" if level in ("notice", "warn") else "info"),
                                shot=None)
                     if level in ("alarm", "valuable"):
                         self._raise_alarm(text, level)
@@ -785,6 +787,9 @@ class Engine(object):
                     "genie_on": bool(self.cfg.get("genie_enabled")), "inv_on": bool(self.cfg.get("inv_enabled")),
                     "src": d.get("source"), "warn": d.get("warn") or "", "last": d.get("last") or "",
                     "read_bad": int(s.get("read_bad_sec") or 0),     # mesaj kutusunun izlenemediği toplam süre (sn)
+                    # 4.22: uyarı sürerken okuma yeniden başladı mı (arayüz 'düzeliyor' der) · uyarı eşiğine varmayan
+                    # seyrek kayıp: son bir saatteki vazgeçme sayısı (eşiğin altındaysa 0)
+                    "read_rec": bool(s.get("read_rec")), "read_slow": int(s.get("read_slow") or 0),
                     # hizalanamayan: mesaj kutusunun bir önceki kareyle eşleştirilemediği kare sayısı (çoğu bir sonraki
                     # karede düzelir); vazgeçilen: art arda eşleşmeyince görünen satırların 'okundu' sayıldığı olaylar
                     # (o sırada gelen satırlar kaçmış olabilir; kutunun görüntüsü Raporlar/teshis_hizalama'ya kaydedilir)
@@ -1487,11 +1492,14 @@ class Engine(object):
 
     def save_regions(self, regions):
         with self.lock:
-            cur = dict(self.cfg["regions"])
+            old = dict(self.cfg["regions"])
+            cur = dict(old)
             for k, b in (regions or {}).items():
                 if k in core.REGION_NAMES and core._valid_box(b):
                     cur[k] = [int(round(v)) for v in b]
             self.cfg["regions"] = cur
+            if self.worker:                              # takip sürüyor: bölgesi değişen okuyucu satır hafızasını sıfırlasın
+                self.worker.tracker.regions_changed([k for k in ("log", "chat") if cur.get(k) != old.get(k)])
             if self.setup.get("size"):                   # bölgeler bu boyuttaki görüntüye göre (bkz. kt.fit_frame_size)
                 self.cfg["regions_size"] = [int(v) for v in self.setup["size"]]
             self.cfg["regions_space"] = "client"

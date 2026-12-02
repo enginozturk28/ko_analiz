@@ -38,6 +38,11 @@ class Tracker(object):
         self.log_reader = detectors.LineReader(crop_right=38)
         self.log_reader.on_giveup = self._save_giveup
         self._giveup_t = 0.0
+        # Teşhis (4.22): işçinin son turları (başlangıç anı, süre ms, en uzun süren iş, onun süresi) ve yavaş turların
+        # özeti (bkz. note_tick). Oturumla sıfırlanmaz: uygulama açıkken biriken, yalnızca teşhis için tutulan kayıttır.
+        self.ticks = collections.deque(maxlen=80)
+        self.tick_stats = {"n": 0, "slow": 0, "max_ms": 0, "max_job": "", "max_t": 0.0, "last": None}
+        self._reader_reset = set()        # bölgesi Kurulum'dan değiştirilen okuyucular (bkz. regions_changed)
         self.chat_reader = detectors.LineReader(crop_right=0)
         self.hp = detectors.PartyHP()
         self.inv_reader = detectors.InventoryReader()
@@ -58,10 +63,52 @@ class Tracker(object):
     REC_MAX = 900                    # ~5 dk (3 kare/sn)
     GIVEUP_KEEP = 20                 # hizalama teşhisi: saklanan olay sayısı (olay başına iki küçük PNG)
 
+    TICK_SLOW = 1.0                  # bu kadar saniyeyi aşan tur 'yavaş' sayılır (olağan tur 0,25 sn)
+    FILM_SEP = 4                     # filmdeki kareler arasındaki ayraç şeridinin yüksekliği (piksel)
+
+    def note_tick(self, t0, dt, marks):
+        """Teşhis (4.22): işçinin bir turu bitti. t0: turun başladığı an · dt: süresi (sn) · marks: [(iş, ms)] turun
+        işleri sırasıyla ('yakalama', 'log', 'gold', 'alert', 'izleme' ...).
+        İşçi sırayla çalışır: bir iş uzarsa (OCR, disk) mesaj kutusuna o süre boyunca bakılamaz; yoğun akışta kutu
+        okuyucunun köprüleyebileceğinden çok kayar ve hizalamadan vazgeçilir. 4.21'e kadar yalnızca SON turun süresi
+        tutuluyordu: geçmişe dönük 'o an işçi gecikti mi' sorusu yanıtlanamıyordu."""
+        top = max(marks, key=lambda m: m[1]) if marks else ("", 0)
+        ms = int(dt * 1000)
+        self.ticks.append((round(t0, 2), ms, top[0], int(top[1])))
+        ts = self.tick_stats
+        ts["n"] += 1
+        if dt >= self.TICK_SLOW:
+            ts["slow"] += 1
+            ts["last"] = [time.strftime("%H:%M:%S", time.localtime(t0)), ms, top[0]]
+        if ms > ts["max_ms"]:
+            ts["max_ms"], ts["max_job"], ts["max_t"] = ms, top[0], t0
+
+    def tick_summary(self):
+        """durum.json için: tur sayısı, yavaş tur sayısı, en uzun tur (süre, en uzun işi, saati), son yavaş tur."""
+        ts = self.tick_stats
+        return {"sayi": ts["n"], "yavas": ts["slow"], "en_uzun_ms": ts["max_ms"], "en_uzun_is": ts["max_job"],
+                "en_uzun_saat": time.strftime("%H:%M:%S", time.localtime(ts["max_t"])) if ts["max_t"] else "",
+                "son_yavas": ts["last"]}
+
+    @staticmethod
+    def _png(path, img):
+        """PNG yazar (cv2.imencode + dosya: klasör adında Türkçe harf olsa da çalışır; cv2.imwrite orada sessizce yazmaz)."""
+        ok, buf = cv2.imencode(".png", img)
+        if ok:
+            with open(path, "wb") as f:
+                f.write(buf.tobytes())
+
     def _save_giveup(self, before, now_frame):
         """Teşhis: mesaj kutusu bir önceki kareyle hizalanamayıp vazgeçildiğinde (o sırada gelen satırlar kaçmış olabilir)
         kutunun son hizalanan karesi ile şimdiki karesi saklanır: Raporlar/teshis_hizalama. Dakikada en çok bir olay,
-        en çok GIVEUP_KEEP olay tutulur (eskiler silinir); böylece 'neden hizalanamadı' sonradan görülebilir."""
+        en çok GIVEUP_KEEP olay tutulur (eskiler silinir); böylece 'neden hizalanamadı' sonradan görülebilir.
+        4.22 — 'kara kutu': iki kare nedeni göstermeye yetmiyordu (aradaki karelerde kutunun kaç satır kaydığı, okumanın
+        ne kadar geciktiği bilinmiyordu). Artık ayrıca:
+          <damga>_film.png   okuyucunun son kareleri alt alta (en eski üstte; aralarında FILM_SEP piksellik ayraç)
+          <damga>_bilgi.json her karenin anı (vazgeçme anına göre saniye), kararı, kayması; işçinin son turlarının süresi
+                             ve en uzun süren işi; bölge, arayüz ölçeği, okuyucu sayaçları
+        Kareler arası süre uzunsa işçi gecikmiştir (hangi işte olduğu 'turlar'da yazar); kısaysa kutu bir karede çok
+        satır kaymış ya da görüntü hizalanamayacak biçimde değişmiştir."""
         t = time.time()
         if t - self._giveup_t < 60:
             return
@@ -70,11 +117,45 @@ class Tracker(object):
         os.makedirs(d, exist_ok=True)
         stamp = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
         if before is not None:
-            cv2.imwrite(os.path.join(d, stamp + "_once.png"), before)
-        cv2.imwrite(os.path.join(d, stamp + "_simdi.png"), now_frame)
-        files = sorted(f for f in os.listdir(d) if f.endswith(".png"))
-        for f in files[:max(0, len(files) - 2 * self.GIVEUP_KEEP)]:
-            os.remove(os.path.join(d, f))
+            self._png(os.path.join(d, stamp + "_once.png"), before)
+        self._png(os.path.join(d, stamp + "_simdi.png"), now_frame)
+        try:
+            self._save_trace(d, stamp, t)
+        except Exception:
+            pass                                              # teşhis kaydı takibi durdurmaz
+        stamps = sorted(set(f[:15] for f in os.listdir(d) if re.match(r"\d{8}_\d{6}_", f)))
+        old = set(stamps[:max(0, len(stamps) - self.GIVEUP_KEEP)])
+        for f in os.listdir(d):
+            if f[:15] in old:
+                try:
+                    os.remove(os.path.join(d, f))
+                except OSError:
+                    pass
+
+    def _save_trace(self, d, stamp, t):
+        """Vazgeçme anının kara kutusu (bkz. _save_giveup): film + bilgi dosyası."""
+        tr = [e for e in self.log_reader.trace if e[1] is not None and e[1].size]
+        if tr:
+            w = max(e[1].shape[1] for e in tr)
+            parts = []
+            for i, e in enumerate(tr):
+                fr = e[1]
+                if fr.shape[1] < w:
+                    fr = cv2.copyMakeBorder(fr, 0, 0, 0, w - fr.shape[1], cv2.BORDER_CONSTANT, value=(0, 0, 0))
+                parts.append(fr)
+                if i < len(tr) - 1:
+                    parts.append(np.full((self.FILM_SEP, w, 3), (255, 0, 255), np.uint8))
+            self._png(os.path.join(d, stamp + "_film.png"), np.vstack(parts))
+        info = {"zaman": datetime.datetime.fromtimestamp(t).strftime("%Y-%m-%d %H:%M:%S"), "surum": core.VERSION,
+                "bolge": list((self.cfg.get("regions") or {}).get("log") or []), "olcek": self.cfg.get("ui_scale"),
+                "goruntu": list(self.cfg.get("regions_size") or []), "ayrac": self.FILM_SEP,
+                "kareler": [{"dt": round(e[0] - t, 3), "durum": e[2], "kayma": e[3], "satir": e[4], "yeni": e[5],
+                             "genislik": int(e[1].shape[1]), "yukseklik": int(e[1].shape[0])} for e in tr],
+                "turlar": [{"dt": round(a - t, 3), "ms": ms, "is": job, "is_ms": jms} for a, ms, job, jms in list(self.ticks)],
+                "tur_ozeti": self.tick_summary(),
+                "okuyucu": {k: v for k, v in self.log_reader.stats.items() if k != "last"}}
+        with open(os.path.join(d, stamp + "_bilgi.json"), "w", encoding="utf-8") as f:
+            json.dump(info, f, ensure_ascii=False, indent=1)
 
     def _record_log(self, frame, dec):
         """Teşhis: log kutusunun kayıpsız karesi + okuyucunun kararı (Raporlar/teshis_log). Oturum başında sıfırlanır."""
@@ -139,10 +220,13 @@ class Tracker(object):
             # mesaj kutusu izlenebiliyor mu (bkz. _read_health): son vazgeçmelerin zamanları, sorunun başı / son
             # vazgeçme, biten sorun dönemlerinin toplam süresi
             self._giveups = collections.deque()
+            self._giveups_h = collections.deque()             # son bir saatin vazgeçmeleri (seyrek kayıp; bkz. _read_health)
+            self._slow_t = -1e9                               # 'seyrek kayıp' notunun en son yazıldığı an
             self._giveup_n = self.log_reader.stats["giveup"]
             # en alttaki satır bölgenin alt kenarında kesik mi (bkz. _cut_health): sayaç, art arda kesik kare, son an
             self._cut_n, self._cut_run, self._cut_t, self._cut_warned = self.log_reader.stats.get("cut", 0), 0, 0.0, False
-            self.read = {"since": 0.0, "last": 0.0, "bad_sec": 0.0}
+            # scroll0 / fail0: son vazgeçme anında okuyucunun 'hizalanan kayma' ve 'hizalama hatası' sayaçları
+            self.read = {"since": 0.0, "last": 0.0, "bad_sec": 0.0, "scroll0": 0, "fail0": 0}
             self._flags = {}                 # durum -> onu 'var' sayan kaynaklar (ölüm: "dialog" yazısı, "hp" can 0)
             self._pos = {"dc": 0, "dead": 0}
             self._neg = {"dc": 0, "dead": 0}
@@ -910,6 +994,9 @@ class Tracker(object):
         # masraf takibi sarı 'Using ...' satırlarını da okur: açıkken mavi olmayan satırlar da okunur
         want_all = self.on("inv_enabled") or self.on("save_lines", False) or self.on("cost_enabled", False)
         only_blue = self.on("only_blue")
+        if "log" in self._reader_reset:                       # bölge Kurulum'dan değişti (bkz. regions_changed)
+            self._reader_reset.discard("log")
+            self.log_reader.reset(grid=True)
         lines = self.log_reader.read(frame, lambda blue: blue or want_all or not only_blue)
         st = self.log_reader.stats
         self.dbg.update(rows=st["rows"], blue=st["blue"], ocr=st["ocr"], last=st["last"], align_fail=st["align_fail"],
@@ -933,6 +1020,11 @@ class Tracker(object):
     READ_N = 3                       # bu kadar vazgeçme ...
     READ_WIN = 180.0                 # ... şu kadar saniye içinde olursa 'mesaj kutusu izlenemiyor'
     READ_OK = 180.0                  # son vazgeçmeden bu kadar saniye sonra 'yeniden izlenebiliyor'
+    READ_OK_FAST = 45.0              # okuma yeniden YÜRÜYORSA (kutu kayıyor ve hizalanıyor) bu kadar saniye yeter
+    READ_OK_SCROLL = 8               # 'yürüyor' sayılması için son vazgeçmeden beri hizalanan kayma sayısı
+    READ_REC_SCROLL = 2              # 'düzeliyor' göstergesi için gereken kayma sayısı (bkz. read_recovering)
+    READ_SLOW_N = 4                  # bir saatte bu kadar vazgeçme: uyarı eşiğine varmayan SEYREK ama süren kayıp ...
+    READ_SLOW_WIN = 3600.0           # ... saatte en çok bir kez haber verilir
 
     def _read_health(self, giveups, now):
         """Mesaj kutusu İZLENEBİLİYOR MU? (4.17)
@@ -942,32 +1034,84 @@ class Tracker(object):
         oluyorsa kutu izlenemiyordur: kutu çok küçüktür (bölgenin yarısını kaplayan 8 satırlık kutuda 22 dakikada 134
         vazgeçme, kaçan bir değerli drop), üstü bir pencereyle örtülüdür ya da elle kaydırılıyordur.
         4.16'ya kadar bu yalnızca alt satırdaki sayaçta ve rapor notunda görünüyordu; artık bir UYARIDIR ('alarm_read':
-        ses + şerit + Telegram; telefon araması yapılmaz) ve sorun bitince 'yeniden izlenebiliyor' diye bildirilir."""
+        ses + şerit + Telegram; telefon araması yapılmaz) ve sorun bitince 'yeniden izlenebiliyor' diye bildirilir.
+
+        4.22 — iki değişiklik (gerçek oturum, 2.12.2026):
+          * Uyarı, kutunun üstündeki pencere kapatıldıktan sonra 3 dakika daha duruyor, takılmış gibi görünüyordu (kural:
+            son vazgeçmeden READ_OK saniye sonra). Okuma yeniden yürüyorsa — son vazgeçmeden beri kutu en az
+            READ_OK_SCROLL kez kaydı, her seferinde hizalandı ve tek bir hizalama hatası olmadı — READ_OK_FAST saniye
+            yeter. Kutu hâlâ örtülüyse ya da akış durduysa kayma olmaz: eski kural (READ_OK) geçerlidir.
+          * Uyarı eşiğine (3 dakikada 3) varmayan seyrek kayıp sessiz kalıyordu: aynı oturumda uyarı bir kez geldi, sonra
+            saatte ~6 vazgeçme (her biri görünen yeni satırları, drop dahil, kaçırır) hiç bildirilmedi. Bir saat içinde
+            READ_SLOW_N vazgeçme olursa saatte en çok bir kez 'uyarı' düzeyinde olay yazılır (ses / arama yok)."""
         new = giveups - self._giveup_n
         self._giveup_n = giveups
-        q = self._giveups
-        for _ in range(max(0, new)):
-            q.append(now)
-        while q and now - q[0] > self.READ_WIN:
-            q.popleft()
+        q, hq = self._giveups, self._giveups_h
+        with self.lock:                                       # (hq'yu arayüz de okur: read_slow, snapshot içinden)
+            for _ in range(max(0, new)):
+                q.append(now)
+                hq.append(now)
+            while q and now - q[0] > self.READ_WIN:
+                q.popleft()
+            while hq and now - hq[0] > self.READ_SLOW_WIN:
+                hq.popleft()
         rd = self.read
+        st = self.log_reader.stats
         if new > 0:
             rd["last"] = now
+            rd["scroll0"], rd["fail0"] = st.get("scroll", 0), st.get("align_fail", 0)
         if not self.state["read"]:
             if len(q) >= self.READ_N:
                 with self.lock:
                     self.state["read"] = True
                     rd["since"] = q[0]
+                    self._slow_t = now                        # (asıl uyarı geldi: 'seyrek kayıp' notu ayrıca yazılmaz)
                     self._alarm("okuma", "MESAJ KUTUSU İZLENEMİYOR: drop ve coin satırları kaçıyor (kutu küçük ya da üstü "
                                          "örtülü olabilir)", self.on("alarm_read"))
-        elif now - rd["last"] >= self.READ_OK:
-            with self.lock:
-                self.state["read"] = False
-                d = max(0.0, rd["last"] - rd["since"])
-                rd["bad_sec"] += d
-                q.clear()
-                self.log("okuma", "Mesaj kutusu yeniden izlenebiliyor (yaklaşık %s izlenemedi; o sürede gelen satırlar "
-                                  "kaçmış olabilir)" % core.fmt_dur(max(1, d)))
+            elif len(hq) >= self.READ_SLOW_N and now - self._slow_t >= self.READ_SLOW_WIN:
+                self._slow_t = now
+                # ('warn': Olaylar'da 'Dikkat' olarak görünür; ses, Telegram ve arama yok — bkz. engine._drain)
+                self.log("okuma", "Mesaj kutusunda son bir saatte %d kez satır kaçmış olabilir (okuyucu kutuyu bir önceki "
+                                  "kareyle eşleştiremedi; o an görünen yeni satırlar sayılmadı). Kutunun üstü açık mı, "
+                                  "bölge kutuya oturuyor mu? Kurulum → Otomatik bul ile denetle. Sürerse nedeni "
+                                  "Raporlar\\teshis_hizalama klasöründeki kayıtlardan görülür." % len(hq),
+                         "warn" if self.on("alarm_read") else "info")
+        else:
+            quiet = now - rd["last"]
+            if quiet >= self.READ_OK or (quiet >= self.READ_OK_FAST and self._read_flowing(self.READ_OK_SCROLL)):
+                with self.lock:
+                    self.state["read"] = False
+                    d = max(0.0, rd["last"] - rd["since"])
+                    rd["bad_sec"] += d
+                    q.clear()
+                    self.log("okuma", "Mesaj kutusu yeniden izlenebiliyor (yaklaşık %s izlenemedi; o sürede gelen satırlar "
+                                      "kaçmış olabilir)" % core.fmt_dur(max(1, d)))
+
+    def _read_flowing(self, n):
+        """Son vazgeçmeden beri okuma yürüyor mu: kutu en az n kez kaydı ve hizalandı, hiç hizalama hatası olmadı."""
+        rd, st = self.read, self.log_reader.stats
+        return st.get("scroll", 0) - rd.get("scroll0", 0) >= n and st.get("align_fail", 0) == rd.get("fail0", -1)
+
+    def read_recovering(self, now=None):
+        """'Mesaj kutusu izlenemiyor' uyarısı sürerken okuma yeniden başladı mı (arayüz 'düzeliyor' diye gösterir; uyarı
+        READ_OK_FAST saniye sonra kendiliğinden kalkar)."""
+        now = now or time.time()
+        return bool(self.state.get("read")) and now - self.read["last"] >= 5.0 and self._read_flowing(self.READ_REC_SCROLL)
+
+    def read_slow(self, now=None):
+        """Son bir saatteki vazgeçme sayısı (READ_SLOW_N'den azsa 0): seyrek ama süren kayıp göstergesi."""
+        now = now or time.time()
+        with self.lock:
+            n = sum(1 for t in self._giveups_h if now - t <= self.READ_SLOW_WIN)
+        return n if n >= self.READ_SLOW_N else 0
+
+    def regions_changed(self, names):
+        """Bölgesi Kurulum'dan değiştirilen okuyucuların satır hafızası eski kesite göredir: bir sonraki okumada
+        sıfırlanır (işçinin iş parçacığında; bkz. process_log / process_chat). 4.21'e kadar takip sürerken kaydedilen
+        bölge okuyucuya haber verilmeden değişiyordu: okuyucu yeni kesiti eskisiyle hizalayamayıp vazgeçiyor, o an gelen
+        satırlar kaçabiliyordu (bölgeyi izleme kendi değişikliklerinde okuyucuyu zaten sıfırlar: runtime.Worker._follow)."""
+        with self.lock:
+            self._reader_reset |= set(names) & {"log", "chat"}
 
     CUT_WARN = 240                   # en alttaki satır bu kadar karede kesik görünürse (saniyede 4 turda ~1 dk) haber verilir
 
@@ -1299,6 +1443,9 @@ class Tracker(object):
 
     # ------------------------------------------------------------ Genie
     def process_chat(self, frame):
+        if "chat" in self._reader_reset:                      # bölge Kurulum'dan değişti (bkz. regions_changed)
+            self._reader_reset.discard("chat")
+            self.chat_reader.reset(grid=True)
         lines = self.chat_reader.read(frame, lambda blue: True)
         self.dbg["chat"] = self.chat_reader.stats["ocr"]
         self._save_lines("sohbet", [t for _b, t in lines])
@@ -2042,6 +2189,8 @@ class Tracker(object):
                 "gb_coin": int(self.cfg.get("gb_coin") or 0),
                 "state": dict(self.state), "active": self.active_alarms(), "dbg": dict(self.dbg),
                 "gaps": self.log_reader.gaps, "read_bad_sec": int(self.read_bad_seconds()),
+                # 4.22: uyarı sürerken okuma yeniden başladı mı · son bir saatteki vazgeçme (eşiğin altındaysa 0)
+                "read_rec": self.read_recovering(now), "read_slow": self.read_slow(now),
                 "ended": self.ended, "spot": self.cfg.get("spot", ""),
                 "paused": self.paused, "active_sec": self.active_seconds(), "drops_30": d30,
                 "me": dict(self.me), "inv": dict(self.inv), "solo": not self.party_known(),
@@ -2213,7 +2362,13 @@ class Tracker(object):
             "uyari": s["dbg"].get("warn") or "",
             "oyun_kare_hizi": s["dbg"].get("fps_game", {}),
             "log_okuma": {k: self.log_reader.stats.get(k) for k in ("rows", "pitch", "align_fail", "giveup", "partial", "held",
-                                                                    "cut", "late", "veto", "skipped", "ocr", "tpl")},
+                                                                    "cut", "late", "veto", "skipped", "ocr", "tpl", "scroll")},
+            # 4.22 (teşhis): işçinin turları — yavaş tur sayısı, en uzun tur ve o turda en uzun süren iş; son bir saatte
+            # mesaj kutusunda kaç kez hizalamadan vazgeçildi (bkz. Tracker.note_tick, _read_health)
+            "tur": self.tick_summary(),
+            "vazgecme_son_saat": sum(1 for t in list(self._giveups_h) if now - t <= self.READ_SLOW_WIN),
+            "bolge_log": list((self.cfg.get("regions") or {}).get("log") or []),
+            "arayuz_olcegi": self.cfg.get("ui_scale"), "goruntu_boyutu": list(self.cfg.get("regions_size") or []),
             "coin_satiri": self.coin_lines, "kesilen_mob": s["mobs"],
             "baslangic": datetime.datetime.fromtimestamp(s["started"]).isoformat(timespec="seconds"),
             "sure_sn": s["active_sec"],

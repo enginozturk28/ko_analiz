@@ -8,7 +8,7 @@ import cv2
 
 import safeio
 
-VERSION = "4.21"
+VERSION = "4.22"
 FROZEN = getattr(sys, "frozen", False)
 # Ayarlar, raporlar, geçmiş: exe'nin / betiğin yanında. Gömülü dosyalar (Tesseract): exe'nin içinde.
 APP_DIR = os.path.dirname(os.path.abspath(sys.executable if FROZEN else __file__))

@@ -243,8 +243,17 @@ class Worker(threading.Thread):
                 t0 = time.time()
                 had_err = False
                 frame = None
+                # Teşhis (4.22): bu turun işleri ve süreleri. İşler sırayla çalışır; biri uzarsa mesaj kutusuna o süre
+                # boyunca bakılamaz (bkz. Tracker.note_tick). Hizalamadan vazgeçildiğinde son turlar diske yazılır.
+                marks, tm = [], [t0]
+
+                def mark(name, marks=marks, tm=tm):
+                    t = time.time()
+                    marks.append((name, int((t - tm[0]) * 1000)))
+                    tm[0] = t
                 try:
                     frame, warn = cap.grab()
+                    mark("yakalama")
                     if cap.restart_needed and not restart_warned:
                         restart_warned = True
                         self.q.put(("oyun", "Oyun yeniden açıldı: pencereden okumaya devam etmek için KO Takip'i kapatıp "
@@ -329,14 +338,17 @@ class Worker(threading.Thread):
                             except Exception:
                                 had_err = True
                                 self._err(name, traceback.format_exc())
+                            mark(name)
                     if frame is not None and tick % 6 == 4:      # (boyut değişimi 'auto_follow' kapalıyken de izlenir)
                         self._follow(frame)
+                        mark("izleme")
                     tr.check_timers()
                     for idx in tr.take_shot_requests():          # olay anının ekran görüntüsü
                         if frame is not None:
                             tr.save_shot(idx, frame)
                     if tick % 15 == 0 and self.cfg.get("status_file", True):
                         tracker.write_status(STATUS_PATH, tr.status_dict(True))
+                    mark("diger")                                # zamanlayıcılar, olay görüntüsü, durum dosyası
                 except Exception:
                     had_err = True
                     self._err("görüntü yakalama", traceback.format_exc())
@@ -348,6 +360,7 @@ class Worker(threading.Thread):
                 tick += 1
                 dt = time.time() - t0
                 tr.dbg.update(stage="bekle", ticks=tick, ms=int(dt * 1000), errors=self.errors)
+                tr.note_tick(t0, dt, marks)
                 self.last_tick = time.time()
                 wait = period - dt if frame is not None else 1.0
                 if wait > 0:

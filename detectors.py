@@ -43,6 +43,7 @@ class LineReader(object):
     # 14 px. En alttaki satırın görünen kısmı bundan kısaysa yazısı KESİKTİR ('Picked up' -> 'Picked un', 'got' -> 'aot'
     # ya da daha kötüsü): olduğu gibi okunmaz, yukarı kayana kadar bekletilir (bkz. _held).
     FULL = 0.8
+    TRACE_N = 8                     # teşhis: son kaç okumanın karesi ve kararı saklanır (bkz. trace)
 
     def __init__(self, crop_right=38):
         self.crop_right = crop_right
@@ -61,7 +62,14 @@ class LineReader(object):
         self.stats = {"rows": 0, "blue": 0, "ocr": 0, "align_fail": 0, "last": "", "cached": 0,
                       "skipped": 0, "late": 0, "pitch": 0.0, "veto": 0, "giveup": 0, "partial": 0, "held": 0,
                       "cut": 0,                # cut: en alttaki satırın yazısının kesik göründüğü kare sayısı
-                      "tpl": 0}                # tpl: Tesseract'a gitmeden şablonlardan okunan satır (bkz. pre_text)
+                      "tpl": 0,                # tpl: Tesseract'a gitmeden şablonlardan okunan satır (bkz. pre_text)
+                      "scroll": 0}             # scroll: kutunun kaydığı ve hizalamanın bulunduğu kare sayısı (4.22)
+        # Teşhis (4.22): son TRACE_N okumanın (an, kare, durum, kayma, satır sayısı, okunan yeni satır) kaydı. Hizalamadan
+        # vazgeçildiğinde çağıran bunu diske yazar (Tracker._save_giveup): vazgeçmeden ÖNCEKİ kareler ve aralarındaki
+        # süre görülür. 4.21'e kadar yalnızca son hizalanan kare ile vazgeçilen kare saklanıyordu; aradaki karelerde ne
+        # olduğu (kutu kaç satır kaydı, okuma ne kadar gecikti) bilinemiyordu. durum: "ok" | "ilk" | "atla" | "hizasiz" |
+        # "vazgec". Kareler her turda yeniden kesildiği için burada tutulan yalnızca başvurudur (kopya değil).
+        self.trace = collections.deque(maxlen=self.TRACE_N)
         self._hold = None               # altta yarım görünen, bekletilen satır: [imza, kaç karedir]
         self._ok_frame = None           # son hizalanan kare (teşhis için)
         self.on_giveup = None           # teşhis: fn(son_hizalanan_kare, şimdiki_kare) — hizalamadan vazgeçildiğinde
@@ -247,6 +255,10 @@ class LineReader(object):
             return False
         return True
 
+    def _mark(self, frame, state, sft=None, new=0):
+        """Teşhis kaydına bu okumayı ekler (bkz. trace)."""
+        self.trace.append((time.time(), frame, state, sft, int(self.stats["rows"]), int(new)))
+
     def read(self, frame, want):
         """want(mavi_mi) -> bool : o satır okunsun mu. Dönüş: [(mavi_mi, metin)]"""
         self.held_now = False
@@ -267,6 +279,7 @@ class LineReader(object):
             self.stats["skipped"] += 1
             self._skip_run += 1
             if self._skip_run < 12:
+                self._mark(frame, "atla")
                 return []
             # ~4 sn'dir az satır var: kutu gerçekten boşalmış (yeniden giriş, ışınlanma). Eski ortalamayı
             # bırak; yoksa kutu yeniden dolana kadar gelen coin/drop satırları hiç okunmuyordu.
@@ -301,6 +314,7 @@ class LineReader(object):
             self.prev = (sigs, blue, list(has), cmpf)         # ilk kare: görünenler okunmuş sayılır
             self.blue_hist.appendleft(cur)
             self._ok_frame = frame
+            self._mark(frame, "ilk")
             return []
         psigs, pblue, pdone, pcmp = self.prev
         sft = self._shift(psigs, pblue, pcmp, sigs, blue, cmpf, whole=abs(p - round(p)) <= 0.15)
@@ -309,8 +323,10 @@ class LineReader(object):
             self.gaps += 1
             self.fails += 1
             if self.fails <= self.MAX_WAIT:
+                self._mark(frame, "hizasiz")
                 return []                                     # eski hafızayla sonraki kareyi dene
             self.stats["giveup"] += 1
+            self._mark(frame, "vazgec")
             if self.on_giveup:
                 try:
                     self.on_giveup(self._ok_frame, frame)
@@ -322,6 +338,8 @@ class LineReader(object):
             self.fails = 0
             return []
         self.fails = 0
+        if sft:
+            self.stats["scroll"] += 1
         idx = N - sft
         # 'Okundu' işareti kutu kaydıkça satırla birlikte taşınır; işareti olmayan satır YENİDİR (mavi olsun olmasın).
         # 4.12'ye kadar mavi olmayan satırlar 'kaymadan sonra en altta kalan hücreler' diye seçiliyordu; ızgaranın son
@@ -395,6 +413,7 @@ class LineReader(object):
             self.stats["last"] = out[-1][1][:40]
         self.prev = (sigs, blue, done, cmpf)
         self._ok_frame = frame
+        self._mark(frame, "ok", sft, len(out))
         self.held_now = bool(held)
         if held:                                              # bekletilen satır henüz okunmadı: 'görüldü' geçmişine girmez
             cur = [(i, sg) for i, sg in cur if i not in held]

@@ -5,7 +5,9 @@ Kutu çizdirmek yerine her bölge kendi yapısından tanınır:
   self / hud  : sol üstte renkli can barı + altında mavi mana barı (SelfBars); ad satırı barların hemen üstünde
   party_hp    : alt alta can + mana barı çiftleri (PartyHP) — panel oyunda nereye taşınırsa taşınsın bulunur
   inventory   : 7 x 4 slot ızgarası (slot aralarındaki koyu çizgilerin düzeni); altın rakamı ızgaranın üstünde
-  log / chat  : alttaki sekme yazıları ("System", "Whisper") çapa alınır; okunamazsa köşeye göre varsayılan konum
+  log         : kutunun sağ alt köşesi kaydırma çubuğundan (yalnızca piksel; kutu köşede olmak zorunda değil: 4.22);
+                çubuk görünmüyorsa sohbet gibi sekme yazılarından
+  chat        : alttaki sekme yazıları ("Whisper" ...) çapa alınır; okunamazsa köşeye göre varsayılan konum
   alert       : ekranın ortası (sabit oran)
 Knight Online arayüzü çözünürlükle ölçeklenmez (piksel boyutu sabittir, köşelere/kenarlara tutunur); kutu boyutları
 1920x1080'de, arayüz ölçeği 1.0 iken ölçülen değerlerdir. Oyun ayarlarındaki ARAYÜZ ÖLÇEĞİ (UI scale) ise her şeyi
@@ -291,11 +293,104 @@ def tab_scale(frame):
     return float(np.mean(near)) if len(near) >= 2 else None
 
 
+# ------------------------------------------------------------------ mesaj kutusunun kaydırma çubuğu (4.22)
+# Mesaj kutusu oyunda SÜRÜKLENEBİLİR ve yeri karaktere göre saklanır: köşede durmak zorunda değildir (gerçek oturumlarda
+# sağ kenardan 20-27 piksel içeride ve köşedeki yerinden 24 piksel yukarıda görüldü). 4.21'e kadar bölgenin sağ kenarı
+# 'ekranın kenarı' sayılıyordu: kutu içerideyken kaydırma çubuğunun düğmeleri okuyucunun karesine giriyor, rakam okuyucu
+# coin satırlarını tanıyamıyor (3.207 satırın 52'si) ve hizalama bozuluyordu (bkz. testler/test_kutu_kose.py).
+# Kutunun sağındaki kaydırma çubuğu her zaman aynı piksellerle çizilir:
+#   iz       : iki ince dikey çizgi (parlaklık ~30), aralarında 9k piksel; çizgilerin hemen içi ve dışı koyudur (1-8)
+#   düğmeler : izin altında turuncu ▼, onun altında MAVİ 'en alta in' düğmesi (parlak camgöbeği bir benek)
+# Sol çizgi kutunun sağ kenarından 19k, mavi beneğin üst satırı kutunun alt kenarından 16k piksel uzaktadır. Böylece
+# kutunun sağ alt köşesi OCR'sız, birkaç milisaniyede ve piksel kesinliğinde bulunur (ölçüler 1920x1080'de, arayüz
+# ölçeği 1.0 ve 1.1'de, köşedeki ve taşınmış kutularda ölçüldü).
+BAR_GAP = 9.0                      # izin iki çizgisi arası (ölçek 1.0)
+BAR_X1 = 17.0                      # sol çizgiden bölgenin sağ kenarına (kutunun sağ kenarının 2 piksel içi; köşede W - 2)
+BAR_Y1 = 16.0                      # mavi beneğin üst satırından bölgenin alt kenarına (kutunun alt kenarı; köşede H - 73k)
+BAR_MIN = 40.0                     # iz en az bu kadar satırda görülmeli (küçültülmüş ya da üstü örtülü kutu da bulunsun)
+
+
+def find_log_bar(frame, scale=1.0, near=None):
+    """Mesaj kutusunun kaydırma çubuğundan kutunun SAĞ ALT köşesi: (x1, y1) = bölgenin sağ ve alt kenarı; bulunamazsa None.
+    Yalnızca piksel ölçer (OCR yok): takip sırasında düzenli çağrılabilir.
+    near: (x1, y1) verilirse yalnızca o köşenin çevresinde aranır; verilmezse karenin sağ yarısında (sohbet kutusunun
+    böyle bir çubuğu yoktur; envanter gibi pencerelerin çerçevesindeki benzer çizgiler kısadır ve altlarında mavi düğme
+    olmaz).
+    Emniyet: iz deseni satır satır aranır (çizgi + hemen içi / dışı koyu), en az BAR_MIN·k satırda tutmalı ve izin
+    altında mavi düğme bulunmalıdır. Kutunun alt bölümü örtülüyse (düğme görünmüyor) None döner: çağıran eski yeri korur."""
+    H, W = frame.shape[:2]
+    k = float(scale or 1.0)
+    if near is None:
+        xa, xb, ya, yb = int(W * 0.45), W, int(H * 0.2), H
+    else:
+        nx, ny = int(near[0]), int(near[1])
+        xa, xb = max(0, nx - int(round(240 * k))), min(W, nx + int(round(220 * k)))
+        ya, yb = max(0, ny - int(round(560 * k))), min(H, ny + int(round(200 * k)))
+    need = int(round(BAR_MIN * k))
+    if xb - xa < 40 or yb - ya < need:
+        return None
+    mx = frame[ya:yb, xa:xb].max(axis=2).astype(np.int16)
+    n = mx.shape[1]
+    d0 = int(round(BAR_GAP * k))
+    bridge = int(round(30 * k))
+    # Kutu YARI SAYDAMDIR: zemini karanlık sahnede 5, gündüz / çimenlik sahnede 50-120 parlaklığındadır. Desen bu yüzden
+    # görece tanımlanır (gerçek görüntülerde ölçüldü): çizgi, hemen dışındaki zeminden en az 5 parlak; izin içi çizginin
+    # %60'ından koyu ve dış zeminden açık değil (izin kendi koyu dolgusu vardır).
+    for d in (d0, d0 - 1, d0 + 1):                           # (ölçekli çizimde aralık bir piksel oynayabilir)
+        if d < 5 or n < d + 4:
+            continue
+        L, R = mx[:, 1:n - d - 1], mx[:, 1 + d:n - 1]         # sol / sağ çizgi adayları (aynı satırda, d piksel arayla)
+        A, B = mx[:, 2:n - d], mx[:, d:n - 2]                 # çizgilerin hemen içi
+        O1, O2 = mx[:, 0:n - d - 2], mx[:, 2 + d:n]           # hemen dışı
+        hi = np.maximum(L, R)
+        ok = ((L >= 15) & (R >= 15) & (hi <= 235) & (np.abs(L - R) <= np.maximum(15, (hi * 35) // 100))
+              & (A * 10 <= L * 6 - 40) & (B * 10 <= R * 6 - 40)
+              & (O1 <= L - 5) & (O2 <= R - 5) & (A <= O1 + 2) & (B <= O2 + 2))
+        sc = ok.sum(axis=0)
+        for c in sorted((int(c) for c in np.flatnonzero(sc >= need)), key=lambda c: -int(sc[c]))[:6]:
+            rows = [int(r) for r in np.flatnonzero(ok[:, c])]
+            best, s, p = (0, 0), rows[0], rows[0]             # en uzun koşu (birkaç satırlık boşluk köprülenir)
+            for r in rows[1:]:
+                if r - p > 4:
+                    if p - s > best[0]:
+                        best = (p - s, p)
+                    s = r
+                p = r
+            if p - s > best[0]:
+                best = (p - s, p)
+            if best[0] + 1 < need:
+                continue
+            e = best[1]
+            for r in rows:                                    # izin alt ucu: arkadan geçen parlaklık deseni birkaç satır
+                if e < r <= e + bridge:                       # bozabilir; hemen altındaki satırlar da izdendir
+                    e = r
+            xl, last = xa + c + 1, ya + e                     # sol çizginin sütunu, izin görüldüğü en alt satır
+            sub = frame[last + 1:min(H, last + 1 + int(round(110 * k))), xl + 1:xl + d].astype(np.int16)
+            if sub.shape[0] < 3 or sub.shape[1] < 3:
+                continue
+            # mavi 'en alta in' düğmesi: izin sütunlarında, izin altında parlak camgöbeği bir benek (birkaç satır)
+            cy = (sub[:, :, 0] >= 170) & (sub[:, :, 1] >= 130) & (sub[:, :, 2] <= 120) & (sub[:, :, 0] - sub[:, :, 2] >= 90)
+            on = [int(r) for r in np.flatnonzero(cy.sum(axis=1) >= 2)]
+            if len(on) < 3:
+                continue
+            top = end = on[0]
+            for r in on[1:]:
+                if r - end > 1:
+                    break
+                end = r
+            if not 3 <= end - top + 1 <= int(round(14 * k)) + 2:
+                continue
+            return (min(W, xl + int(round(BAR_X1 * k))), min(H, last + 1 + top + int(round(BAR_Y1 * k))))
+    return None
+
+
 def find_docked(frame, scale=1.0):
     """Alttaki sekme yazılarından mesaj (log) ve sohbet kutularını bulur.
     Dönüş: {"log": (kutu, nasıl), "chat": (kutu, nasıl)} — sekme okunamazsa köşeye göre varsayılan konum.
     scale: arayüz ölçeği; kutular köşelere tutunur ve ölçekle büyür (1.1'de mesaj kutusunun alt kenarı H-73 değil
-    H-80'dedir: sabit ölçülerle bölge sekme çubuğuna 7 piksel taşıyordu)."""
+    H-80'dedir: sabit ölçülerle bölge sekme çubuğuna 7 piksel taşıyordu).
+    4.22: mesaj kutusunun yeri önce kaydırma çubuğundan aranır (find_log_bar): kutu köşede değilse de gerçek sağ alt
+    köşesi bulunur. Çubuk görünmüyorsa eski yöntem (sekme yazıları, köşeye yaslı kutu) geçerlidir."""
     H, W = frame.shape[:2]
     k = float(scale or 1.0)
     y_off = max(0, H - int(round(80 * k)) - 6)
@@ -339,10 +434,18 @@ def find_docked(frame, scale=1.0):
     y1 = bottom(ry) if ry else bottom(ly)
     yc = bottom(ly) if ly else y1
     box = _clip([W - 491 * k, y1 - 272 * k, W - 2, y1], W, H)
+    # 4.22: kutunun gerçek sağ alt köşesi (kaydırma çubuğundan; piksel kesinliğinde). Köşedeki yerine 2 pikselden yakınsa
+    # bilinen yere oturtulur (ölçekli çizimde yuvarlama bir piksel oynatabilir; köşedeki kutunun bölgesi hep aynı kalsın).
+    bar = find_log_bar(frame, k)
+    if bar:
+        bx = W - 2 if abs(bar[0] - (W - 2)) <= 2 else bar[0]
+        by = home if abs(bar[1] - home) <= 2 else bar[1]
+        box = _clip([bx - 489 * k, by - 272 * k, bx, by], W, H)
     fit = fit_log_box(frame, box)                 # kutu oyunda genişletilmiş / daraltılmış olabilir
     box = fit or box
-    box = fit_log_bottom(frame, box, k) or box    # (emniyet) alt kenar yine de bir satırı kesiyorsa aşağı alınır
-    out["log"] = (box, FOUND if (ry or fit) else DEFAULT)
+    if not bar:
+        box = fit_log_bottom(frame, box, k) or box    # (emniyet) alt kenar yine de bir satırı kesiyorsa aşağı alınır
+    out["log"] = (box, FOUND if (ry or fit or bar) else DEFAULT)
     dx = sorted(ldx)[len(ldx) // 2] if ldx else 0
     if abs(dx) <= 8:
         dx = 0
@@ -473,6 +576,22 @@ def fit_log_bottom(frame, box, scale=1.0):
     return [x0, y0, x1, ny] if ny - y1 >= 2 else None
 
 
+def fit_log_corner(frame, box, corner):
+    """Mesaj kutusu bölgesini kutunun gerçek sağ alt köşesine (find_log_bar) taşır: kutu oyunda sürüklenmiş, karakter
+    değişince başka yerde açılmış ya da bölgenin sağ kenarı ekran kenarında kalmış olabilir. Bölgenin boyutu korunur
+    (kutu taşınmıştır); sol kenar sonra satırların gerçek başlangıcına oturtulur (kutunun genişliği de değişmiş olabilir).
+    Dönüş: yeni kutu ya da None (fark 3 pikselden az: dokunulmaz)."""
+    H, W = frame.shape[:2]
+    x0, y0, x1, y1 = [int(v) for v in box]
+    dx, dy = int(corner[0]) - x1, int(corner[1]) - y1
+    if abs(dx) < 3 and abs(dy) < 3:
+        return None
+    nb = _clip([x0 + dx, y0 + dy, x1 + dx, y1 + dy], W, H)
+    if nb[2] - nb[0] < 200 or nb[3] - nb[1] < 60:
+        return None
+    return fit_log_box(frame, nb) or nb
+
+
 def _log_rows(frame, box):
     """Mesaj kutusunda kaç yazı satırı var (doğrulama için)."""
     x0, y0, x1, y1 = box
@@ -530,6 +649,10 @@ def detect(frame, cols=7, rows=4):
         info[name] = {"how": how, "detail": ""}
     n = _log_rows(frame, regions["log"])
     info["log"]["detail"] = "%d yazı satırı" % n if n else "yazı satırı görünmüyor — kutuyu kontrol et"
+    lb = regions["log"]
+    off = (W - 2 - lb[2], int(round(H - 73 * k)) - lb[3])     # (4.22) kutu köşede değilse: sağdan / alttan kaç piksel içeride
+    if info["log"]["how"] == FOUND and (off[0] > 2 or abs(off[1]) > 2):
+        info["log"]["detail"] += " · kutu köşede değil (sağdan %d, alttan %d piksel içeride)" % off
     info["chat"]["detail"] = "Genie mesajları buradan okunur"
     regions["alert"] = _clip([W * 0.34, H * 0.35, W * 0.66, H * 0.654], W, H)
     info["alert"] = {"how": "sabit alan", "detail": "ölüm ve bağlantı kutusunun çıktığı yer"}
@@ -581,7 +704,10 @@ class Follower(object):
     4.15: oyunun arayüz ölçeği de izlenir. Ölçek değişince bütün pencereler büyür / küçülür ve yer değiştirir; kayıtlı
     bölgeler eski ölçeğe göre kalırsa mesaj kutusu bölgesi sekme çubuğuna taşar, envanter hücreleri kayar (sayım
     şaşar), altın okunamaz. Ölçek iki ölçümde üst üste farklı çıkarsa mesaj ve sohbet kutuları ile (açıksa) envanter
-    yeniden bulunur; dönen sözlükte "ui_scale" anahtarı yeni ölçektir (bölge değildir: çağıran ayara yazar)."""
+    yeniden bulunur; dönen sözlükte "ui_scale" anahtarı yeni ölçektir (bölge değildir: çağıran ayara yazar).
+    4.22: mesaj kutusunun YERİ de izlenir (kaydırma çubuğundan, yalnızca piksel; bkz. find_log_bar): kutu oyunda
+    sürüklenince ya da karakter değişince başka yerde açılınca bölge arkasından gider. O güne kadar bölgenin sağ kenarı
+    ekran kenarında kalıyor, kaydırma çubuğu okuyucunun karesine giriyordu."""
     PARTY_EVERY, INV_EVERY, LOG_EVERY, SCALE_EVERY = 10.0, 30.0, 12.0, 30.0
 
     def __init__(self):
@@ -652,9 +778,16 @@ class Follower(object):
                     out["inventory"], out["gold"] = inv[0], inv[1]
         if now - self._log_t >= self.LOG_EVERY and cfg["regions"].get("log"):
             self._log_t = now
-            # genişlik (4.10) ve alt kenar (4.19.2: en alttaki satırı kesen bölge kendiliğinden düzelir)
-            fit = fit_log_box(frame, cfg["regions"]["log"]) or \
-                fit_log_bottom(frame, cfg["regions"]["log"], cfg.get("ui_scale"))
+            box, k = cfg["regions"]["log"], cfg.get("ui_scale")
+            # 4.22: önce kutunun gerçek sağ alt köşesi (kaydırma çubuğu: kutu oyunda taşınmış / köşede değil), sonra
+            # genişlik (4.10). Çubuk görünmüyorsa eski denetimler: genişlik ve alt kenar (4.19.2: en alttaki satırı kesen
+            # bölge kendiliğinden düzelir). Çubuk görünürken alt kenar ondan bellidir: alt kenar denetimi yapılmaz (ikisi
+            # bölgeyi sırayla bir aşağı bir yukarı çekmesin; her değişiklik okuyucunun satır hafızasını sıfırlar).
+            bar = find_log_bar(frame, k, near=(box[2], box[3]))
+            if bar:
+                fit = fit_log_corner(frame, box, bar) or fit_log_box(frame, box)
+            else:
+                fit = fit_log_box(frame, box) or fit_log_bottom(frame, box, k)
             if fit and fit == self._log_new:              # iki denetim üst üste aynı sonucu verdi: gerçekten değişmiş
                 out["log"], self._log_new = fit, None
             else:

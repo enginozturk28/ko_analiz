@@ -367,7 +367,10 @@ PAGES.canli = {
     if (!x) return put($('#lv-resume'), resumeCard(s.resume));
     const r = x.rates[mine() ? 'me' : 'party'], st = x.state, me = x.me || {}, g = s.gb || {}, tlOn = tlOf(1) != null;
     // ---- oturum çubuğu
-    const live = s.running ? (s.paused ? ['Duraklatıldı', 'var(--amber)'] : (x.active.length ? ['Uyarı: ' + x.active[0], 'var(--red)'] : ['Canlı', 'var(--green)'])) : ['Oturum bitti', 'var(--dim)'];
+    // (4.22) tek süren uyarı 'mesaj kutusu izlenemiyor' ise ve okuma yeniden başladıysa kırmızı uyarı yerine 'düzeliyor' yazar:
+    // uyarı kısa süre sonra kendiliğinden kalkar; takılmış gibi görünmesin
+    const recOnly = x.read_rec && x.active.length === 1 && st.read;
+    const live = s.running ? (s.paused ? ['Duraklatıldı', 'var(--amber)'] : (recOnly ? ['Mesaj kutusu düzeliyor…', 'var(--amber)'] : x.active.length ? ['Uyarı: ' + x.active[0], 'var(--red)'] : ['Canlı', 'var(--green)'])) : ['Oturum bitti', 'var(--dim)'];
     put($('#lv-live'), '<span class="dot" style="background:' + live[1] + (s.running && !s.paused ? '' : ';animation:none') + '"></span><span style="color:' + (live[1] === 'var(--dim)' ? 'var(--mut)' : live[1]) + '">' + esc(live[0]) + '</span>');
     put($('#lv-btns'), s.running ? '<button class="btn" data-act="pause">' + (s.paused ? 'Devam et' : 'Duraklat') + '</button><button class="btn red" data-act="stop">Durdur ve rapor al</button>'
       : '<button class="btn green" data-act="start">Yeni takip başlat</button>' + (s.resume && s.resume.done ? '<button class="btn" data-act="resume" title="Aynı oturum sürer: aradaki süre duraklatma sayılır, Geçmiş’te tek kayıt kalır.">Bu oturuma devam et</button>' : '') + (s.report ? '<button class="btn" data-act="report">Raporu göster</button>' : ''));
@@ -473,7 +476,9 @@ PAGES.canli = {
       (x.genie_on ? '<span class="mut">· Genie ' + (!x.genie || x.genie.running == null ? 'bilinmiyor' : x.genie.running ? 'açık' : '<b class="bad">kapalı</b>') + '</span>' : '') + '</span>';
     // mesaj kutusu izlenemiyorsa (ya da bu oturumda bir süre izlenemediyse) burada görünür; sağlıklı oturumda satır çıkmaz
     const rb = x.read_bad || 0, rbt = rb >= 90 ? Math.round(rb / 60) + ' dk' : rb + ' sn';
-    if (st.read) h += '<span class="si" title="Kutu çok küçük, üstü bir pencereyle örtülü ya da elle kaydırılıyor. Kutuyu kayıtlı bölgeyi dolduracak kadar büyüt (en az 14-16 satır) ve üstünü açık tut."><span class="bad" style="display:inline-flex">' + ic('msg') + '</span><b class="bad">Mesaj kutusu izlenemiyor</b><span class="mut">drop ve coin kaçıyor · kutuyu büyüt, üstünü açık tut</span></span>';
+    if (st.read && x.read_rec) h += '<span class="si" title="Okuma yeniden başladı: kutu kayıyor ve satırlar eşleşiyor. Böyle sürerse uyarı bir dakika içinde kendiliğinden kalkar."><span class="warn" style="display:inline-flex">' + ic('msg') + '</span><b class="warn">Mesaj kutusu yeniden okunuyor</b><span class="mut">uyarı birazdan kalkar</span></span>';
+    else if (st.read) h += '<span class="si" title="Kutu çok küçük, üstü bir pencereyle örtülü ya da elle kaydırılıyor. Kutuyu kayıtlı bölgeyi dolduracak kadar büyüt (en az 14-16 satır) ve üstünü açık tut."><span class="bad" style="display:inline-flex">' + ic('msg') + '</span><b class="bad">Mesaj kutusu izlenemiyor</b><span class="mut">drop ve coin kaçıyor · kutuyu büyüt, üstünü açık tut</span></span>';
+    else if (x.read_slow) h += '<span class="si" title="Okuyucu kutuyu bir önceki kareyle eşleştiremedi; o an görünen yeni satırlar (drop dahil) sayılmadı. Coin, envanter açıksa cüzdandan tamamlanır. Kutunun üstü açık mı, bölge kutuya oturuyor mu: Kurulum → Otomatik bul. Sürerse nedeni Raporlar\\teshis_hizalama klasöründeki kayıtlardan görülür."><span class="warn" style="display:inline-flex">' + ic('msg') + '</span>Mesaj kutusu <b class="warn">son 1 saatte ' + x.read_slow + ' kez okunamadı</b></span>';
     else if (rb) h += '<span class="si" title="Bu sürede gelen drop ve coin satırları kaçmış olabilir. Saatleri Olaylar sekmesinde."><span class="mut" style="display:inline-flex">' + ic('msg') + '</span>Mesaj kutusu <b class="warn">~' + rbt + ' izlenemedi</b></span>';
     h += '<div class="grow"></div><button type="button" class="lnk" data-act="detail">' + (detail ? 'Ayrıntıyı gizle' : 'Ayrıntı') + '</button>';
     put($('#lv-status'), h);
