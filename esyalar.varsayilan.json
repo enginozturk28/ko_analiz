@@ -856,6 +856,14 @@
   {
    "aliases": [],
    "junk": false,
+   "name": "Priest Chitin Shell Pauldron",
+   "price": 0,
+   "track": false,
+   "valuable": false
+  },
+  {
+   "aliases": [],
+   "junk": false,
    "name": "Priest Cracker",
    "price": 133000,
    "track": false,
