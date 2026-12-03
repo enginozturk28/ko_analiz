@@ -11,6 +11,7 @@ Ortam:     KT_PORT / KT_TOKEN  sabit kapı ve anahtar (tarayıcıda aynı adresi
            KT_KARAKTER=ayar    Ayarlar'da eski karakter adı yazılı, oyunda başka karakter: ad 12 sn sonra ekrandan okunur
            KT_OKUMA=sorun|duzeliyor|seyrek|bitti   'mesaj kutusu izlenemiyor' uyarısı (duzeliyor / seyrek: 4.22)
            KT_DEVAM=yarim|bitmis|durdu   'oturuma devam' kartı
+           KT_OCR=indiriliyor|hata|yok   'yazı okuma bileşeni' kartı (5.0; takip çalışmıyorken görünür: KT_DEVAM=durdu ile)
 Durdurmak için süreci sonlandır (KT_PORT'u dinleyen python süreci)."""
 import os, sys, json, time, shutil, tempfile, threading, random, urllib.parse
 
@@ -170,7 +171,7 @@ class FakeWorker(object):
             def _ekran():
                 time.sleep(12.0)
                 asil = core.read_hud_all
-                core.read_hud_all = lambda fr: ["Silentarcher", "SilentArcher"]
+                core.read_hud_all = lambda fr, which=None: ["Silentarcher", "SilentArcher"]
                 try:
                     for _ in range(2):
                         with tr.lock:
@@ -260,6 +261,26 @@ if os.environ.get("KT_DEVAM"):                  # 'oturuma devam' kartını dene
         if mode == "bitmis":                     # uygulama yeniden açılmış gibi: 7 dk önce kapatılan oturum
             eng.last_snap = eng.last_report = None
             eng._resume["t"] -= 420
+
+if os.environ.get("KT_OCR"):                    # 'yazı okuma bileşeni' kartını dene (5.0): indiriliyor | hata | yok
+    _mod = os.environ["KT_OCR"]
+    eng.ocr_ensure = lambda manual=False: False            # düzenek hiçbir şey indirmez ('Yeniden dene' etkisizdir)
+    if _mod == "indiriliyor":
+        def _ocr():
+            pct = 0
+            while True:
+                pct = (pct + 2) % 101
+                eng.ocr.update(state="indiriliyor", busy=True, pct=pct, label="Yazı okuma bileşeni (Tesseract) indiriliyor… "
+                               "%.1f MB / 56.9 MB (%%%d)" % (56.9 * pct / 100.0, pct))
+                time.sleep(0.7)
+        threading.Thread(target=_ocr, daemon=True).start()
+    elif _mod == "hata":
+        eng.ocr.update(state="hata", busy=False, pct=0, label="Yazı okuma bileşeni (Tesseract) indirilemedi: sunucuya ulaşılamadı "
+                       "(zaman aşımı). İnternet bağlantını denetleyip 'Yeniden dene'ye bas; olmuyorsa tesseract.zip dosyasını "
+                       "KO_Takip.exe'nin yanına koy.")
+    else:
+        eng.ocr.update(state="yok", busy=False, pct=0, label="Yazı okuma bileşeni (Tesseract) bulunamadı. KO_Takip.exe'nin yanına "
+                       "tesseract.zip dosyasını koy ya da Tesseract'ı kur, sonra 'Yeniden dene'ye bas.")
 
 if "--satirlar" in sys.argv:                 # mini pencerenin satırlarını ve Telegram durumunu yazdır, piyasa güncellemesini dene ve çık
     time.sleep(2.5)

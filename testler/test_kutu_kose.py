@@ -110,6 +110,31 @@ else:
     c7 = [f4.step(bos, cfg4, None, None, now=4000.0 + 13 * i) for i in range(2)]
     s("çubuk görünmüyorsa eski onarım sürer: son satırı kesen alt kenar aşağı alınır (4.19.2)", c7[1].get("log") is not None
       and c7[1]["log"][3] > kesik[3] and c7[1]["log"][:3] == kesik[:3], c7)
+    # 5.0 — takibin ilk turları (eager): köşe LOG_EVERY beklenmeden ölçülür, art arda iki kare aynıysa bölge hemen taşınır
+    f5, cfg5 = ad.Follower(), dict(cfg, regions={"log": list(eski)})
+    e1 = f5.step(img, cfg5, None, None, now=5000.0, eager=True)
+    e2 = f5.step(img, cfg5, None, None, now=5000.25, eager=True)
+    s("ilk turlar: iki kare üst üste aynı köşeyi gösterince bölge çeyrek saniyede taşınır (eskiden ~13 sn)", "log" not in e1
+      and e2.get("log") is not None and e2["log"][2:] == [W - 22, H - 97], (e1, e2))
+    cfg5["regions"]["log"] = e2["log"]
+    e3 = [f5.step(img, cfg5, None, None, now=5000.5 + 0.25 * i, eager=True) for i in range(2)]
+    s("... yerine oturmuş bölgeye bir daha dokunulmaz", all("log" not in c for c in e3), e3)
+    f6, cfg6 = ad.Follower(), dict(cfg, regions={"log": list(eski)})
+    e4 = [f6.step(img, cfg6, None, None, now=5100.0, eager=True), f6.step(img2, cfg6, None, None, now=5100.25, eager=True)]
+    s("ilk turlarda iki kare tutmuyorsa (kutu sürükleniyor) bölge taşınmaz", all("log" not in c for c in e4), e4)
+    f7, cfg7 = ad.Follower(), dict(cfg, regions={"log": list(kesik)})
+    e5 = [f7.step(bos, cfg7, None, None, now=5200.0 + 0.25 * i, eager=True) for i in range(3)]
+    s("ilk turlarda yalnızca köşe (kaydırma çubuğu) ölçülür: çubuk yokken genişlik / alt kenar onarımı olağan aralığını bekler",
+      all("log" not in c for c in e5) and f7.step(bos, cfg7, None, None, now=5200.0 + ad.Follower.LOG_EVERY + 1).get("log") is None
+      and f7.step(bos, cfg7, None, None, now=5200.0 + 2 * ad.Follower.LOG_EVERY + 2).get("log") is not None, e5)
+    # 5.0 — olağan denetimde köşe başka yerde görünürse doğrulama LOG_CONFIRM saniye sonra yapılır (LOG_EVERY beklenmez)
+    f8, cfg8 = ad.Follower(), dict(cfg, regions={"log": list(eski)})
+    g1 = f8.step(img, cfg8, None, None, now=6000.0)
+    g2 = f8.step(img, cfg8, None, None, now=6000.0 + ad.Follower.LOG_CONFIRM - 0.5)
+    g3 = f8.step(img, cfg8, None, None, now=6000.0 + ad.Follower.LOG_CONFIRM + 0.1)
+    s("takip sürerken: köşe başka yerde görünürse %g sn sonra doğrulanıp taşınır (erken değil, %g sn beklemeden)" % (
+        ad.Follower.LOG_CONFIRM, ad.Follower.LOG_EVERY), "log" not in g1 and "log" not in g2 and g3.get("log") is not None
+      and g3["log"][2:] == [W - 22, H - 97] and ad.Follower.LOG_CONFIRM < ad.Follower.LOG_EVERY, (g1, g2, g3))
 
 print("3) gerçek kareler (yerel veri)")
 tam100 = sorted(glob.glob(os.path.join(ortak.VERI, "olcek100_1", "tam_*.png")))

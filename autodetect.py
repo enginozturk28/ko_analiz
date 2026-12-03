@@ -709,6 +709,7 @@ class Follower(object):
     sürüklenince ya da karakter değişince başka yerde açılınca bölge arkasından gider. O güne kadar bölgenin sağ kenarı
     ekran kenarında kalıyor, kaydırma çubuğu okuyucunun karesine giriyordu."""
     PARTY_EVERY, INV_EVERY, LOG_EVERY, SCALE_EVERY = 10.0, 30.0, 12.0, 30.0
+    LOG_CONFIRM = 2.0                # mesaj kutusunun köşesi için bulunan yeni yer bu kadar saniye sonra doğrulanır (5.0)
 
     def __init__(self):
         self._party_t = self._inv_t = self._log_t = self._scale_t = 0.0
@@ -717,10 +718,16 @@ class Follower(object):
         self._size_t = -1e9                  # boyut uyarlaması en son ne zaman denendi
         self._n = 0
 
-    def step(self, frame, cfg, party_slots, inv_visible, now=None, window=True):
+    def step(self, frame, cfg, party_slots, inv_visible, now=None, window=True, eager=False):
         """party_slots: mevcut parti bölgesinde görülen üye sayısı (None: okunmadı); inv_visible: envanter görünüyor mu.
         window: kare oyun penceresinden mi (pencere bulunamayıp tüm ekran okunuyorsa boyut değişimi izlenmez: ekranın
-        boyutu oyunun boyutu değildir). Dönüş: {ad: yeni kutu} (boşsa değişiklik yok). cfg'ye çağıran yazar."""
+        boyutu oyunun boyutu değildir). Dönüş: {ad: yeni kutu} (boşsa değişiklik yok). cfg'ye çağıran yazar.
+        eager (5.0): takibin İLK turları. Mesaj kutusunun köşesi (kaydırma çubuğu) LOG_EVERY beklenmeden ölçülür; art
+        arda iki kare aynı yeri gösterirse bölge hemen taşınır. Kutunun yeri oyunda karakter başına saklanır: kayıtlı
+        bölge başka karakterden kalmışsa eskiden ancak ~13. saniyede düzeliyor, o an okuyucunun satır hafızası
+        sıfırlandığı için bölgenin dışında kalmış en yeni 1-2 satır okunmadan 'okundu' sayılıyordu (gerçek oturumlar,
+        03.12.2026: bir başlangıçta 2 toplama / 2.942 coin, öbüründe 1 toplama). Hızlı denetimde yalnızca köşe ölçülür
+        (kesin yapısal kanıt); genişlik ve alt kenar denetimleri olağan aralığında kalır."""
         now = now or time.time()
         out = {}
         # 4.18: oyun görüntüsünün boyutu değiştiyse (çözünürlük / pencere boyutu) kayıtlı bölgelerin hiçbiri geçerli
@@ -776,7 +783,7 @@ class Follower(object):
                 inv = find_inventory(frame, int(cfg.get("inv_cols", 7)), int(cfg.get("inv_rows", 4)))
                 if inv and inv[0] != list(cfg["regions"].get("inventory") or []):
                     out["inventory"], out["gold"] = inv[0], inv[1]
-        if now - self._log_t >= self.LOG_EVERY and cfg["regions"].get("log"):
+        if (eager or now - self._log_t >= self.LOG_EVERY) and cfg["regions"].get("log"):
             self._log_t = now
             box, k = cfg["regions"]["log"], cfg.get("ui_scale")
             # 4.22: önce kutunun gerçek sağ alt köşesi (kaydırma çubuğu: kutu oyunda taşınmış / köşede değil), sonra
@@ -784,12 +791,21 @@ class Follower(object):
             # bölge kendiliğinden düzelir). Çubuk görünürken alt kenar ondan bellidir: alt kenar denetimi yapılmaz (ikisi
             # bölgeyi sırayla bir aşağı bir yukarı çekmesin; her değişiklik okuyucunun satır hafızasını sıfırlar).
             bar = find_log_bar(frame, k, near=(box[2], box[3]))
-            if bar:
-                fit = fit_log_corner(frame, box, bar) or fit_log_box(frame, box)
+            corner = fit_log_corner(frame, box, bar) if bar else None
+            if eager:
+                fit = corner
+            elif bar:
+                fit = corner or fit_log_box(frame, box)
             else:
                 fit = fit_log_box(frame, box) or fit_log_bottom(frame, box, k)
             if fit and fit == self._log_new:              # iki denetim üst üste aynı sonucu verdi: gerçekten değişmiş
                 out["log"], self._log_new = fit, None
             else:
                 self._log_new = fit
+                if corner:
+                    # (5.0) Kutunun köşesi başka yerde görünüyor: doğrulama LOG_EVERY yerine LOG_CONFIRM saniye sonra
+                    # yapılır. Bölge yanlış yerdeyken en yeni satırlar geç okunur, düzeltme anında okunmamış olanlar
+                    # kaybolur; bekleme ne kadar kısaysa kayıp o kadar az. Kutu sürüklenirken iki ölçüm tutmaz: beklenir.
+                    # (İlk turların hızlı denetimi iki kareyi tutturamadıysa olağan denetim de böylece çabuk gelir.)
+                    self._log_t = now - self.LOG_EVERY + self.LOG_CONFIRM
         return out

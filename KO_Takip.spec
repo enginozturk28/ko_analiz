@@ -9,14 +9,19 @@
 #   (yalnızca exe'de görülen ani kapanmanın baş şüphelisi). Zip'in içine PyInstaller bakmaz: hiçbir DLL köke
 #   taşınmaz, iki takım hiç karşılaşmaz. Kökte yalnızca Python'un ve paketlerin kendi DLL'leri kalır.
 # 4.2 — OpenCV'nin video eklentisi (opencv_videoio_ffmpeg*.dll, ~17 MB) alınmaz; uygulama video okumaz.
+# 5.0 — KT_TESSERACTSIZ=1 ise (yayinla.py --tesseractsiz) Tesseract exe'ye HİÇ girmez: uygulama OCR bileşenini ilk
+#   çalıştırmada indirir (ocrpaket.py; daha önce açılmış kopyası olan bilgisayarda indirme de olmaz). Exe yarıya iner.
 import os, zipfile
 from PyInstaller.utils.hooks import collect_submodules
 
 T = "build_tess"                                    # yayinla.py Tesseract'ı buraya kopyalar
 datas = [("webui", "webui"), ("ikon.ico", ".")]     # yeni arayüzün dosyaları + pencere simgesi
 
-_tess = next((f for f in ("tesseract.exe", "tesseract") if os.path.exists(os.path.join(T, f))), None)
-if _tess:
+SLIM = os.environ.get("KT_TESSERACTSIZ") == "1"
+_tess = None if SLIM else next((f for f in ("tesseract.exe", "tesseract") if os.path.exists(os.path.join(T, f))), None)
+if SLIM:
+    print("Tesseract'sız derleme: OCR bileşeni exe'ye girmiyor (ilk çalıştırmada indirilir).")
+elif _tess:
     _zip = os.path.join(T, "tesseract.zip")
     if os.path.exists(_zip):
         os.remove(_zip)
@@ -38,7 +43,7 @@ a = Analysis(
     pathex=[],
     binaries=[],
     datas=datas,
-    hiddenimports=["pystray._win32", "windows_capture", "engine", "webserver", "shell", "runtime", "ko_takip", "autodetect", "market", "overlay", "ko_arama", "digits", "safeio"] + collect_submodules("telethon"),   # ikinci hesapla arama
+    hiddenimports=["pystray._win32", "windows_capture", "engine", "webserver", "shell", "runtime", "ko_takip", "autodetect", "market", "overlay", "ko_arama", "digits", "safeio", "linemem", "hazir_rakam", "ocrpaket"] + collect_submodules("telethon"),   # ikinci hesapla arama
     hookspath=[],
     hooksconfig={},
     runtime_hooks=[],

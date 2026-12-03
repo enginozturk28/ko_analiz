@@ -68,16 +68,24 @@ def render(lines, pitch, scale, cap, first_top, H, anchor="alt", cover=None, noi
 
 
 def run(name, pitch, mix, frames=260, seed=1, max_step=3, first_top=5, cap_ratio=0.68, H=272, anchor="alt", cycle=False,
-        covers=(), seyrek=None, sablon=False):
+        covers=(), seyrek=None, sablon=False, pitch2=None, degis=None):
     """covers: [(ilk_kare, son_kare, y0, y1)] — o karelerde kutunun [y0, y1) satırları örtülür.
     seyrek: verilirse her 'seyrek' karede TEK satır gelir (gerçek oyundaki gibi: satırlar arasında saniyeler geçer;
     en yeni satır kutunun dibinde uzun süre bekler).
     sablon: mavi satırlar Tesseract'tan ÖNCE 'şablon okuyucuya' sorulur (4.20, LineReader.pre_text). Üçte birini o okur,
-    üçte birinde 'emin değilim' der (satır OCR'a gider), kalanında hata verir (satır yine OCR'a gitmelidir)."""
+    üçte birinde 'emin değilim' der (satır OCR'a gider), kalanında hata verir (satır yine OCR'a gitmelidir).
+    pitch2, degis (5.0): 'degis' numaralı kareden itibaren kutu 'pitch2' aralığıyla (yazı da o ölçüde büyük / küçük) baştan
+    çizilir: oyunda yazı boyutu ya da arayüz ölçeği oturum sürerken değiştirilmiştir. Beklenen: okuyucu vazgeçmeden yeni
+    aralığa geçer, hiçbir satır iki kez okunmaz; yalnızca geçiş anında (kilitlenene kadar) gelen satırlar okunmayabilir."""
     rnd = random.Random(seed)
     # oyundaki gibi: büyük harf yüksekliği satır aralığının ~2/3'ü; alt uzantılı satır altındakine neredeyse değer
-    scale = round(cap_ratio * pitch) / float(cv2.getTextSize("A", cv2.FONT_HERSHEY_SIMPLEX, 1.0, 1)[0][1])
-    cap = cv2.getTextSize("A", cv2.FONT_HERSHEY_SIMPLEX, scale, 1)[0][1]
+    olcu = {}
+    for pp in (pitch, pitch2):
+        if pp:
+            sc = round(cap_ratio * pp) / float(cv2.getTextSize("A", cv2.FONT_HERSHEY_SIMPLEX, 1.0, 1)[0][1])
+            olcu[pp] = (sc, cv2.getTextSize("A", cv2.FONT_HERSHEY_SIMPLEX, sc, 1)[0][1])
+    scale, cap = olcu[pitch]
+    ilk_pitch = pitch
     nrng = np.random.RandomState(seed)
     noise = (nrng.rand(H // 4 + 1, W // 4 + 1, 1) * 230).astype(np.uint8).repeat(4, axis=0).repeat(4, axis=1)[:H, :W].repeat(3, axis=2)
     r = detectors.LineReader(crop_right=38)
@@ -132,6 +140,9 @@ def run(name, pitch, mix, frames=260, seed=1, max_step=3, first_top=5, cap_ratio
         add(-1)
     got = []
     for fr in range(frames):
+        if degis is not None and fr == degis:
+            pitch = pitch2
+            scale, cap = olcu[pitch]
         for _ in range((1 if fr % seyrek == 0 else 0) if seyrek else rnd.choice([0, 0, 1, 1, 2, max_step])):
             add(fr)
         cov = next(((y0, y1) for a, b, y0, y1 in covers if a <= fr <= b), None)
@@ -143,6 +154,8 @@ def run(name, pitch, mix, frames=260, seed=1, max_step=3, first_top=5, cap_ratio
     ids = [int(t[2:]) for _f, t, _b in got if t.startswith("ID")]
     junk = [t for _f, t, _b in got if not t.startswith("ID")]
     expect = {i for i in born if born[i] >= WARM}                # tekil satırlar: her biri tam bir kez
+    if degis is not None:                                     # geçiş anı: yeni aralığa kilitlenene kadar gelenler sayılmaz
+        expect = {i for i in expect if not degis - 1 <= born[i] <= degis + 8}
     cnt = {}
     for i in ids:
         cnt[i] = cnt.get(i, 0) + 1
@@ -164,6 +177,9 @@ def run(name, pitch, mix, frames=260, seed=1, max_step=3, first_top=5, cap_ratio
         if cyc_err <= 0.05 * sum(shared.values()):
             cyc_err = 0
     ok = not dup and not miss and not wrong and not junk and not cyc_err
+    if degis is not None:
+        ok = ok and st["giveup"] == 0 and st["align_fail"] == 0 and st.get("regrid") == 1 and abs(st["pitch"] - pitch2) < 0.3
+        name += " [%g -> %g px, yeniden kilit %s, vazgeçme %d]" % (ilk_pitch, pitch2, st.get("regrid"), st["giveup"])
     if sablon:                                                # şablonla okunan satır OCR'a gitmez, öğretmene de verilmez
         ok = ok and tpl["n"] >= 5 and tpl["hata"] >= 3 and st["tpl"] == tpl["n"] and st["ocr"] == tpl["ocr"]
         name += " [şablon %d, OCR %d]" % (st["tpl"], st["ocr"])
@@ -202,6 +218,11 @@ res = [
     run("şablon önce (pre_text), 16 px", 16, 0.6, seed=71, sablon=True),
     run("şablon önce, son satır yarım, 16 px", 16, 0.6, seed=73, first_top=2, H=332, anchor="ust", sablon=True),
     run("şablon önce, seyrek akış kesik satır", 16, 0.6, frames=520, seed=79, first_top=2, H=330, anchor="ust", seyrek=12, sablon=True),
+    # 5.0: oyunda yazı boyutu oturum sürerken değiştirilir (gerçek oturum, 03.12.2026: 16 -> 18 px; 12 hizasız kare, 3 vazgeçme,
+    # bir coin satırı iki kez sayıldı). Okuyucu art arda üç karede yeni aralığı görünce ona geçer.
+    run("yazı boyutu değişir", 16, 0.4, frames=300, seed=83, pitch2=18, degis=140),
+    run("yazı boyutu değişir (küçülür)", 18, 0.5, frames=300, seed=89, pitch2=15, degis=120),
+    run("yazı boyutu değişir, drop ağırlıklı", 16, 0.75, frames=300, seed=97, pitch2=20, degis=150, max_step=2),
 ]
 print("okuyucu sınamaları:", "TAMAM" if all(res) else "HATA")
 sys.exit(0 if all(res) else 1)

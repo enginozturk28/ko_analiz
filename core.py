@@ -6,9 +6,23 @@ import os, re, sys, json, time, difflib, datetime, html, collections, threading
 import numpy as np
 import cv2
 
-import safeio
+import safeio, ocrpaket
 
-VERSION = "4.22"
+# 5.0: OpenCV tek iş parçacığıyla çalışır. Uygulamanın işlediği kesitler küçüktür (mesaj kutusu 430x272, barlar, altın
+# alanı): OpenCV'nin iş parçacığı havuzu (çekirdek sayısı kadar: 16 çekirdekte 16) bunlarda hız kazandırmaz, ama havuzun
+# boşta bekleyen iş parçacıkları işlemciyi meşgul eder. Ölçüm (2.12.2026, gerçek kareler, saniyede 4 tur, OCR'sız):
+# 16 iş parçacığıyla bir çekirdeğin %42'si, tek iş parçacığıyla %8'i; tur süresi aynı (19-20 ms). Canlı uygulamada
+# sürecin yükünün beşte dördü buydu. Zayıf bilgisayarda bu yük oyunla ve Tesseract'la aynı çekirdekleri paylaşır.
+try:
+    cv2.setNumThreads(1)
+except Exception:
+    pass
+
+VERSION = "5.0"
+# Deneme derlemesinin etiketi (5.0): yayınlanmış sürümle karıştırılmasın diye arayüzde sürümün yanında ve durum.json'da
+# görünür. Sürüm numarası DEĞİŞMEZ (güncelleme denetimi yayınlanan sürümü yine önerir). Yayınlanan sürümde boştur:
+# yayinla.py sürümü yazarken boşaltır.
+BUILD = ""
 FROZEN = getattr(sys, "frozen", False)
 # Ayarlar, raporlar, geçmiş: exe'nin / betiğin yanında. Gömülü dosyalar (Tesseract): exe'nin içinde.
 APP_DIR = os.path.dirname(os.path.abspath(sys.executable if FROZEN else __file__))
@@ -18,74 +32,37 @@ HERE = APP_DIR
 TESS_INFO = {"path": "", "note": ""}          # hangi Tesseract kullanılıyor (teşhis kaydı için)
 
 
-def _bundled_tesseract(exe_name):
-    """exe'nin içindeki tesseract.zip'i BİR KEZ kalıcı bir klasöre açar ve tesseract yolunu döndürür (yoksa None).
-
-    Neden ayrı klasör: Tesseract kendi (MinGW ile derlenmiş) DLL'leriyle gelir; aralarında Python'un kendi
-    DLL'leriyle AYNI ADI taşıyanlar var (libffi-8.dll, zlib1.dll). 4.2-4.3 derlemesinde bu DLL'ler exe'nin kök
-    klasörüne konmuştu: Tesseract'ın libffi-8.dll'i Python'unkinin yerini aldı, yani exe'de ctypes (pencere bulma,
-    ekran yakalama çağrıları) yabancı bir libffi ile çalıştı. 4.4: Tesseract tek bir zip olarak gömülür (PyInstaller
-    içine bakmaz, hiçbir şeyi köke taşımaz) ve %LOCALAPPDATA%\\KO_Takip\\tesseract altına açılır; iki DLL takımı
-    hiç karşılaşmaz. Açma yalnızca ilk çalıştırmada (ve yeni sürümde) yapılır."""
-    z = os.path.join(RES_DIR, "tesseract.zip")
-    if not os.path.isfile(z):
-        return None
-    import zipfile, zlib, shutil, tempfile
-    try:
-        size = os.path.getsize(z)
-        with open(z, "rb") as f:
-            f.seek(max(0, size - 65536))
-            stamp = "%d-%08x" % (size, zlib.crc32(f.read()) & 0xffffffff)     # zip'in dizini: içerik değişince değişir
-        base = os.path.join(os.environ.get("LOCALAPPDATA") or tempfile.gettempdir(), "KO_Takip", "tesseract")
-        dest = os.path.join(base, stamp)
-        exe = os.path.join(dest, exe_name)
-        if not (os.path.exists(os.path.join(dest, ".tamam")) and os.path.exists(exe)):
-            t0 = time.time()
-            os.makedirs(base, exist_ok=True)
-            tmp = "%s.%d.tmp" % (dest, os.getpid())
-            shutil.rmtree(tmp, ignore_errors=True)
-            with zipfile.ZipFile(z) as zf:
-                zf.extractall(tmp)
-            if os.name != "nt":
-                os.chmod(os.path.join(tmp, exe_name), 0o755)
-            open(os.path.join(tmp, ".tamam"), "w").close()
-            try:
-                os.replace(tmp, dest)
-            except OSError:
-                if os.path.exists(os.path.join(dest, ".tamam")):
-                    shutil.rmtree(tmp, ignore_errors=True)        # aynı anda açılan başka kopya bitirmiş
-                else:
-                    shutil.rmtree(dest, ignore_errors=True)       # yarım kalmış eski deneme
-                    os.replace(tmp, dest)
-            TESS_INFO["note"] = "exe'den açıldı (%.1f sn)" % (time.time() - t0)
-            for d in os.listdir(base):                            # eski sürümlerin kopyaları yer tutmasın
-                if d != stamp:
-                    shutil.rmtree(os.path.join(base, d), ignore_errors=True)
-        return exe if os.path.exists(exe) else None
-    except Exception as e:
-        TESS_INFO["note"] = "gömülü Tesseract açılamadı: %r" % (e,)
-        return None
+def tesseract_setup():
+    """Tesseract'ı arar ve pytesseract'a bağlar. İçe aktarmada bir kez çağrılır; OCR bileşeni sonradan indirilirse
+    (5.0; bkz. ocrpaket, Engine.ocr_ensure) yeniden çağrılır. Dönüş: kullanılan tesseract yolu ya da "".
+    Sıra: uygulamanın kendi Tesseract'ı (exe'nin içindeki / daha önce açılmış / exe'nin yanındaki paket; yalnızca exe
+    olarak çalışırken) -> eski derleme düzeni -> bilgisayarda kurulu Tesseract."""
+    if pytesseract is None:
+        return ""
+    exe = "tesseract.exe" if os.name == "nt" else "tesseract"
+    own, note = ocrpaket.find(exe, RES_DIR, APP_DIR) if FROZEN else (None, "")
+    TESS_INFO.update(path="", note=note)
+    for p in (own or "",                                           # uygulamanın kendi Tesseract'ı (ayrı klasöre açılır)
+              os.path.join(RES_DIR, "tesseract", exe),            # eski derleme düzeni
+              os.path.join(APP_DIR, "tesseract", exe),
+              r"C:\Program Files\Tesseract-OCR\tesseract.exe",
+              r"C:\Program Files (x86)\Tesseract-OCR\tesseract.exe",
+              os.path.join(os.environ.get("LOCALAPPDATA", ""), "Programs", "Tesseract-OCR", "tesseract.exe")):
+        if p and os.path.exists(p):
+            pytesseract.pytesseract.tesseract_cmd = p
+            TESS_INFO["path"] = p
+            td = os.path.join(os.path.dirname(p), "tessdata")
+            if os.path.isdir(td) and (p == own or os.path.dirname(p).startswith((RES_DIR, APP_DIR))):
+                os.environ["TESSDATA_PREFIX"] = td         # uygulamanın kendi Tesseract'ı kendi dil dosyasını bulsun
+            return p
+    return ""
 
 
 try:
     import pytesseract
-    _exe = "tesseract.exe" if os.name == "nt" else "tesseract"
-    _own = _bundled_tesseract(_exe) if FROZEN else None
-    for _p in (_own or "",                                         # exe'ye gömülü Tesseract (4.4: ayrı klasöre açılır)
-               os.path.join(RES_DIR, "tesseract", _exe),          # eski derleme düzeni
-               os.path.join(APP_DIR, "tesseract", _exe),
-               r"C:\Program Files\Tesseract-OCR\tesseract.exe",
-               r"C:\Program Files (x86)\Tesseract-OCR\tesseract.exe",
-               os.path.join(os.environ.get("LOCALAPPDATA", ""), "Programs", "Tesseract-OCR", "tesseract.exe")):
-        if _p and os.path.exists(_p):
-            pytesseract.pytesseract.tesseract_cmd = _p
-            TESS_INFO["path"] = _p
-            _td = os.path.join(os.path.dirname(_p), "tessdata")
-            if os.path.isdir(_td) and (_p == _own or os.path.dirname(_p).startswith((RES_DIR, APP_DIR))):
-                os.environ["TESSDATA_PREFIX"] = _td        # gömülü Tesseract kendi dil dosyasını bulsun
-            break
 except ImportError:  # pragma: no cover
     pytesseract = None
+tesseract_setup()
 
 # ---------------------------------------------------------------- ayarlar
 DEFAULT_CONFIG = {
@@ -138,6 +115,12 @@ DEFAULT_CONFIG = {
     "status_file": True, "save_lines": False, "tray_enabled": True, "autostart": False,
     "debug_record": False,  # teşhis: her oturumun ilk ~5 dk'sında mesaj kutusu karelerini kaydet (Raporlar/teshis_log)
     "digit_shadow": True,   # 4.19: rakam okuyucu çalışsın (öğrenir, Tesseract'la karşılaştırılır)
+    "log_color": True,      # 5.0: mesaj kutusunda yazı zeminden RENGİNE göre ayrılsın (kapalıysa 4.22'deki gibi parlaklığa göre)
+    # 5.0: satır belleği — "acik" (görülmüş satır Tesseract'sız tanınır; varsayılan) | "golge" (yalnızca denetlenir: her
+    # satırı yine Tesseract okur, belleğin yanıtı onunla karşılaştırılır) | "kapali". Deneme sürümünde varsayılan gölgeydi:
+    # 03.12.2026'daki iki gerçek oturumda (6 saat, iki karakter, saydam kutu dahil) ~5.100 karşılaştırmada fark çıkmadı.
+    "line_memory": "acik",
+    "cfg_rev": 1,           # ayar dosyasının düzeni (bkz. load_config: eski düzendeki değerlerin bir kezlik dönüşümü)
     "digit_primary": True,  # 4.20: okuyucu hazır olduğunda altını ve coin tutarını O okusun (emin değilse Tesseract);
                             # kapalıysa 4.19'daki gibi yalnızca gölgede çalışır, sayım Tesseract'ındır
     "recon_fix": True,      # 4.21: satırı okunamayan coin, cüzdandaki artıştan eklensin (kapalıysa sağlama yalnızca ölçülür)
@@ -226,6 +209,10 @@ def load_config(path):
         user["regions_space"] = "screen"        # v2.0 ve öncesi: ekran koordinatı
     if "kucuk_start" not in user and user.get("mini_start") is True:
         user["kucuk_start"], user["mini_start"] = True, False      # 4.9: eski 'mini' artık 'küçük pencere'
+    if "cfg_rev" not in user and user.get("line_memory") == "golge":
+        # 5.0'ın ilk deneme sürümü satır belleğini 'gölge' varsayılanıyla dosyaya yazmıştı; gölge sınandı, varsayılan artık
+        # 'açık'. Düzen numarası olmayan dosyadaki 'gölge' o eski varsayılandır (elle seçilmiş değil): bir kez dönüştürülür.
+        user["line_memory"] = "acik"
     ur = user.get("regions")
     if isinstance(ur, dict) and "self" not in ur and _valid_box(ur.get("hud")):
         h = [int(x) for x in ur["hud"]]         # 4.3 öncesi ayar: can/mana barları ad satırının hemen altında
@@ -351,6 +338,9 @@ def normalize_config(cfg):
         except (TypeError, ValueError):
             v = DEFAULT_CONFIG[k]
         cfg[k] = max(lo, min(hi, v))
+    if cfg.get("line_memory") not in ("acik", "golge", "kapali"):
+        cfg["line_memory"] = DEFAULT_CONFIG["line_memory"]
+    cfg["cfg_rev"] = DEFAULT_CONFIG["cfg_rev"]
     if cfg.get("valuable_scope") not in ("all", "me"):
         cfg["valuable_scope"] = "all"
     if cfg.get("party_source") not in ("panel", "board"):
@@ -448,15 +438,28 @@ def ocr_text(img, psm=6, whitelist=None):
     yol açıyordu ('Pickedup518Coins'). Listesiz okuma aynı doğrulukta ve boşlukları koruyor."""
     if pytesseract is None or img is None or img.size == 0:
         return ""
+    t0 = time.time()
     try:
         return pytesseract.image_to_string(img, config="--psm %d" % psm, timeout=8)
     except Exception as e:
         LAST_ERR[0] = "%s %s" % (datetime.datetime.now().strftime("%H:%M"), repr(e)[:70])
         return ""
+    finally:
+        _ocr_spent(t0)
 
 
-OCR_STATS = {"calls": 0, "lines": 0, "batches": 0, "fallback": 0}
-BATCH_GAP = 36          # toplu okumada satırlar arasındaki beyaz boşluk (piksel, büyütülmüş görüntüde)
+# launch / sec (5.0): Tesseract'ın kaç kez BAŞLATILDIĞI ve toplam kaç saniye beklendiği. Her çağrı ayrı bir süreçtir:
+# hızlı bir bilgisayarda ~0,1 sn, zayıf bir bilgisayarda ~0,5 sn sürer ve o süre boyunca okuyan döngü bekler; takipçi
+# bu sayaçlarla mesaj kutusu dışındaki okumaların payını sınırlar (bkz. Tracker._ocr_gate).
+OCR_STATS = {"calls": 0, "lines": 0, "batches": 0, "fallback": 0, "launch": 0, "sec": 0.0}
+
+
+def _ocr_spent(t0):
+    OCR_STATS["launch"] += 1
+    OCR_STATS["sec"] += max(0.0, time.time() - t0)
+
+
+BATCH_GAP = 36         # toplu okumada satırlar arasındaki beyaz boşluk (piksel, büyütülmüş görüntüde)
 BATCH_MAX = 8           # tek çağrıda en çok satır
 
 
@@ -495,6 +498,14 @@ def ocr_lines(imgs):
 
 def _ocr_batch(imgs):
     """Birden çok satır görüntüsünü tek Tesseract çağrısıyla okur. Dönüş: metin listesi ya da None (çağrı başarısız)."""
+    t0 = time.time()
+    try:
+        return _ocr_batch_run(imgs)
+    finally:
+        _ocr_spent(t0)
+
+
+def _ocr_batch_run(imgs):
     try:
         w = max(im.shape[1] for im in imgs) + 2 * BATCH_GAP
         bands, parts, y = [], [np.full((BATCH_GAP, w), 255, np.uint8)], BATCH_GAP
@@ -541,6 +552,141 @@ def text_mask(bgr):
     # 4.0.1: eşik 110 -> 70. KO'nun mavi (coin/drop) ve kırmızı satırları koyu zeminde ~100-130 parlaklıkta;
     # eski eşikte bu satırlar karede kare görünüp kayboluyor, satır sırası kayıyor ve eski satırlar yeniden sayılıyordu.
     return (mx.astype(np.int16) - bg.astype(np.int16) > 32) & (mx > 70)
+
+
+# ------------------------------------------------------- mesaj kutusunun yazı renkleri (5.0)
+# Oyun, mesaj kutusundaki yazıyı beş KESİN renkle çizer; kenar yumuşatması rengi yalnızca karartır (aynı oranla: sarı
+# (0,255,255) -> (0,219,219), (0,182,182), (0,144,144) ...), kanalların oranını bozmaz. İki bilgisayarda, arayüz ölçeği
+# 1.0 ve 1.1'de, koyu ve saydam zeminli kutuda ölçüldü (6.768 satır): hepsi bu beş renkten biri.
+#   sarı    'Using ...', 'Earned N Experience Points'      kırmızı 'N HP Damage', 'N MP Used', 'You have lost ...'
+#   mor     COIN ve DROP satırları ('Picked up ...', '<ad> got ...')
+#   beyaz   '<mob> received N damage'                       mavi    'N HP Recovered', 'N SP Recovered'
+# text_mask (yerel kontrast) yazıyı zeminden PARLAKLIĞA göre ayırır: kutu karartılmamışsa (saydam zemin) arkadaki sahnenin
+# parlak pikselleri de maskeye girer ve sahne değiştikçe satırların imzası oynar (2.12.2026, ikinci bilgisayar: kareler
+# 2 sn arayla okununca gerçekte aynı olan satırların %45'i 'aynı' eşiğini aşıyordu; renge göre ayırınca %0).
+LOG_PALETTE = ((0, 255, 255), (59, 59, 255), (255, 155, 155), (255, 255, 255), (255, 101, 101))       # BGR
+PAL_YELLOW, PAL_RED, PAL_VIOLET, PAL_WHITE, PAL_BLUE = 0, 1, 2, 3, 4
+PAL_NAMES = ("sarı", "kırmızı", "mor", "beyaz", "mavi")
+
+
+def _pack(bgr):
+    return (bgr[..., 0].astype(np.uint32) << 16) | (bgr[..., 1].astype(np.uint32) << 8) | bgr[..., 2].astype(np.uint32)
+
+
+def palette_layers(bgr, colors=LOG_PALETTE, dark=80):
+    """Her renk için TAM o renkteki piksellerin maskesi: [maske, ...] — harflerin ÇEKİRDEĞİ.
+    Harfin gövdesi tam palet rengindedir; kenar yumuşatması yapılmış pikseller (rengin kararmış tonları) kutunun arkasındaki
+    şeyle karışır: koyu kutuda siyahla (ton kesindir), saydam kutuda sahneyle (ton sahneye göre değişir). Çekirdek ise
+    arkada ne olursa olsun aynıdır. Ölçüm (iki bilgisayar; 6.912 + 2.304 satır görüntüsü): çekirdek piksellerinden çıkan
+    anahtar ile satırın metni bire bir eşleşiyor (85 anahtar = 85 metin; saydam kutuda 291 = 291); kenar tonları da
+    katılınca saydam kutuda aynı metin yüzlerce ayrı kalıba dağılıyordu.
+    Ek koşul: pikselin 5x5 komşuluğunda KOYU bir piksel olmalı (en parlak kanalı <= dark). Oyun yazıyı koyu bir kenar
+    çizgisiyle çizer (koyu kutuda zeminin kendisi koyudur): ölçülen bütün yazı çekirdeklerinin komşuluğunda koyu piksel
+    vardır (iki bilgisayar, %100). Oyun dünyasında aynı renge rastlayan pikseller (karın, parlak göğün doymuş beyazı)
+    böyle bir komşuya sahip değildir ve katmana girmez."""
+    packed = _pack(bgr)
+    near_dark = cv2.dilate((bgr.max(axis=2) <= dark).astype(np.uint8), np.ones((5, 5), np.uint8)).astype(bool)
+    out = []
+    for c in colors:
+        out.append((packed == np.uint32((int(c[0]) << 16) | (int(c[1]) << 8) | int(c[2]))) & near_dark)
+    return out
+
+
+def palette_exact(bgr, colors=LOG_PALETTE):
+    """Görüntü KAYIPSIZ mı (renkler oyunun çizdiği gibi mi)? Dönüş: (tam renkteki piksel sayısı, yakın renkteki sayı,
+    ölçülen palet).
+    Kayıpsız görüntüde yazının gövdesi TEK bir kesin renktedir: bir palet rengine yakın (±12) piksellerin hemen hepsi
+    aynı değerdedir. Sıkıştırılmış ya da yeniden örneklenmiş görüntüde (JPEG, ölçeklenmiş pencere) renkler dağılır.
+    Ölçüm: kayıpsız 269 karede (koyu ve saydam kutu) oran hep 1,00; JPEG'den gelen karelerde 0,07-0,57.
+    Ölçülen palet: her renk için o karede en sık görülen kesin değer (beklenen değerin ±2 yakınında, en az 20 piksel);
+    yoksa beklenen değer. Böylece başka bir ekran kartında renk bir birim kaysa da katmanlar boş kalmaz."""
+    p = bgr.astype(np.int16)
+    packed = _pack(bgr)
+    ex = near = 0
+    cal = []
+    for c in colors:
+        d = np.abs(p - np.array(c, np.int16)).max(axis=2)
+        n = int((d <= 12).sum())
+        chroma = max(c) - min(c) > 8
+        best = tuple(int(v) for v in c)
+        top = 0
+        if n:
+            keys, cnt = np.unique(packed[d <= 2], return_counts=True)
+            if len(keys):
+                i = int(cnt.argmax())
+                top = int(cnt[i])
+                if top >= 20:
+                    k = int(keys[i])
+                    best = (k >> 16, (k >> 8) & 255, k & 255)
+        # Oran yalnızca RENKLİ yazı renklerinden ölçülür: beyaza yakın pikseller oyun dünyasında da boldur (kar, sis,
+        # parlak gök); saydam kutunun arkasında böyle bir sahne varken 'yakın' sayısı şişer ve kayıpsız görüntü kayıplı
+        # sanılırdı. Sarıya / kırmızıya / mora / maviye bu kadar yakın pikseller sahnede seyrektir.
+        if chroma:
+            near += n
+            ex += top
+        cal.append(best)
+    return ex, near, tuple(cal)
+
+
+def text_sig(bgr, color=None, min_px=20, bright=150, dark=80):
+    """Kesitteki arayüz yazısının İMZASI: (renk, boyut, bitler) ya da None (yazı yok / görüntü kayıpsız değil).
+    Oyun arayüz yazılarını (parti panelindeki adlar, sol üstteki ad satırı) da tek, KESİN bir renkle ve koyu bir gölgeyle
+    çizer: o rengin 'yakınında koyu piksel olan' pikselleri yazı aynı kaldıkça birebir aynıdır; yazının arkasından geçen
+    oyun dünyası imzayı değiştirmez. Ölçüm (kayıpsız kareler): parti panelinde üç üyenin imzası 200 karenin 200'ünde
+    aynı (üyeler arası fark 44-104 piksel); ad satırının imzası arka planı değişen 6 karede aynı.
+    color None: kesitte en sık geçen aday renk seçilir (okuma anında). color verilirse o rengin imzası döner: sonraki
+    bakışta 'aynı yazı mı' sorusu, aday renk yeniden seçilmeden, eski imzanın rengiyle sorulur.
+    Kullanım: yazı Tesseract'la okunduğunda imzası saklanır; imza değişmedikçe yeniden okumaya gerek yoktur."""
+    if bgr is None or bgr.ndim != 3 or bgr.size == 0:
+        return None
+    mx = bgr.max(axis=2)
+    near_dark = cv2.dilate((mx <= dark).astype(np.uint8), np.ones((5, 5), np.uint8)).astype(bool)
+    packed = _pack(bgr)
+    if color is None:
+        cand = (mx >= bright) & near_dark
+        if int(cand.sum()) < min_px:
+            return None
+        vals, counts = np.unique(packed[cand], return_counts=True)
+        i = int(np.argmax(counts))
+        if int(counts[i]) < min_px:
+            return None
+        color = int(vals[i])
+    m = (packed == np.uint32(color)) & near_dark
+    if int(m.sum()) < min_px:
+        return None
+    return int(color), m.shape, np.packbits(m).tobytes()
+
+
+def gap_phase(fold):
+    """Satır aralığına KATLANMIŞ yazı yoğunluğundan (fold[r] = r. piksel satırındaki yazı pikseli toplamı, r = y mod
+    aralık) ızgaranın konumu: satırlar arası boşluğun (yoğunluğun en az olduğu satırların) hemen ardındaki piksel satırı.
+    Tam sayıdır: satır başlarının ortalamasından ölçülen faz (line_phase) satırdaki harflere göre 1-2 piksel oynar ve
+    buçuğa denk gelebilir; boşluk ise yazı tipinin ölçüsüdür, kareden kareye değişmez. Yazı yoksa None."""
+    f = np.asarray(fold, np.float64)
+    P = len(f)
+    if P < 4 or f.max() <= 0:
+        return None
+    # Boşluk = yoğunluğu çok düşük satırların EN UZUN (dairesel) koşusu. Alt uzantıların (g, p, y) çekirdek pikselleri
+    # boşluğun içinde tek bir satırda küçük bir tepe yapar ve boşluğu ikiye böler: uzun parça yazının üstündeki kısımdır.
+    low = f <= 0.03 * f.max()
+    if not low.any():
+        return float((int(np.argmin(f)) + 1) % P)
+    if low.all():
+        return None
+    best, i = (0, 0), 0
+    start = next(k for k in range(P) if not low[k])           # koşular, boş olmayan bir satırdan başlanarak sayılır
+    while i < P:
+        k = (start + i) % P
+        if low[k]:
+            n = 1
+            while low[(k + n) % P]:
+                n += 1
+            if n > best[0]:
+                best = (n, (k + n - 1) % P)
+            i += n
+        else:
+            i += 1
+    return float((best[1] + 1) % P)
 
 
 def segment_runs(mask, min_h=6, gap=2):
@@ -602,6 +748,19 @@ def line_phase(runs, pitch):
     return float((np.arctan2(np.sin(ang).sum(), np.cos(ang).sum()) * pitch / (2 * np.pi)) % pitch)
 
 
+def grid_top(phase, pitch, k):
+    """k. ızgara hücresinin satır başı (piksel; hücre 0: üst kenarda kesilmiş satır).
+    Oyun satırları tam piksel aralıkla çizer: aralık tam sayıysa faz ÖNCE tam sayıya yuvarlanır, böylece bütün hücreler
+    aynı kesirle yuvarlanmış olur. 5.0'a kadar her hücre ayrı ayrı 'round(faz + k x aralık)' ile bulunuyordu: faz tam
+    buçuğa denk gelince (satırların yarısı 1., yarısı 2. pikselde başlıyorsa ölçüm 1,5 çıkar) Python'un 'buçuğu çift sayıya
+    yuvarla' kuralı hücreleri dönüşümlü olarak 1 piksel kaydırıyor, aynı satırın imzası kareden kareye tutmuyordu
+    (ikinci bilgisayarın yazı tipinde, renk maskesiyle görüldü)."""
+    P = round(pitch)
+    if abs(pitch - P) < 1e-6:
+        return int(np.floor(phase + 0.5)) + (k - 1) * int(P)
+    return int(np.floor(phase + (k - 1) * pitch + 0.5))
+
+
 def grid_rows(prof, pitch, phase, min_h=6):
     """Mesaj kutusunun satırları, satır ızgarasından: [(hücre, üst, alt, satır_başı)].
 
@@ -619,7 +778,7 @@ def grid_rows(prof, pitch, phase, min_h=6):
     P = int(round(pitch))
     out = []
     for k in range(int((H - phase) / pitch) + 2):
-        top = int(round(phase + (k - 1) * pitch))
+        top = grid_top(phase, pitch, k)
         y0, y1 = max(0, top - 1), min(H, top - 1 + P)
         if y1 - y0 < 3:
             continue
@@ -815,6 +974,7 @@ class NameBook(object):
     (Eski sürüm %55 benzerlikle bağlıyordu: SilentArcher/SilentBoss gibi adlar karışabiliyordu.)"""
 
     PANEL_CUT = 13          # parti paneli bu uzunluktan itibaren adın sonunu kesebilir (gözlenen: 15 harf)
+    CUT_FUZZY = 0.9         # kesilmiş okuma, bilinen uzun adın başına en az bu kadar benzemeli (12-19 harfte: tek harf farkı)
 
     def __init__(self):
         self.party = Clusters(_nk)
@@ -969,6 +1129,11 @@ class NameBook(object):
             e = _nk(self.party.display(k))
             if len(d) >= self.PANEL_CUT and len(e) > len(d) and e.startswith(d[:-1]):
                 r = max(r, 0.95)                # panel uzun adın sonunu kesmiş: 'PressNaughtyHun' = PressNaughtyHunter
+            elif len(d) >= self.PANEL_CUT and len(e) > len(d) and _ratio(d[:-1], e[:len(d) - 1]) >= self.CUT_FUZZY:
+                # ... ve kesilmiş adın bir harfini de yanlış okumuş: 'PressNeughtyHu' = PressNaughtyHunter (5.0). Böyle bir
+                # okuma ne tam ön ek sayılıyor ne de 'ikiz ad' kuralından geçiyordu; aynı yazım üç kez okununca AYRI bir
+                # kişi açılıyor, o üyenin tahmini coin'i iki ada bölünüyordu (gerçek oturum, 03.12.2026: 413K + 231K).
+                r = max(r, 0.9)
             elif self._other(nm, k):
                 continue                        # adı baştan aynı, 2+ harf farklı ('PressDreas' / 'PressDreasen'): başka kişi
             sc.append((r, k))
@@ -1280,13 +1445,16 @@ def parse_gold(txt):
 
 
 def read_gold(frame):
-    """Altını üç ölçekte okur, en az ikisi aynıysa o değeri döndürür (tek okumaya güvenmez)."""
-    vals = [parse_gold(ocr_text(prep_for_ocr(frame, sc), psm=7)) for sc in (3, 4, 5)]
-    vals = [v for v in vals if v is not None]
-    if not vals:
-        return None
-    v, n = collections.Counter(vals).most_common(1)[0]
-    return v if n >= 2 else None
+    """Altını üç ölçekte okur, en az ikisi aynıysa o değeri döndürür (tek okumaya güvenmez).
+    5.0: üçüncü okuma yalnızca sonucu değiştirebilecekse yapılır. İlk ikisi aynı değeri verdiyse karar bellidir; ikisi
+    de okuyamadıysa üçüncü tek başına iki oy edemez. Sonuç 4.22 ile birebir aynıdır; Tesseract çağrısı çoğu okumada
+    üçten ikiye iner (okunamayan alanda da: her çağrı ayrı bir süreçtir, zayıf bilgisayarda ~0,5 sn)."""
+    a = parse_gold(ocr_text(prep_for_ocr(frame, 3), psm=7))
+    b = parse_gold(ocr_text(prep_for_ocr(frame, 4), psm=7))
+    if a == b:
+        return a                                            # (ikisi de None: okunamadı)
+    c = parse_gold(ocr_text(prep_for_ocr(frame, 5), psm=7))
+    return c if c is not None and c in (a, b) else None
 
 
 # Sol üstteki ad satırı: 'Lv70 SilentArcher'. Ad, SEVİYE SAYISINDAN SONRA gelen kelimedir.
@@ -1307,15 +1475,19 @@ def hud_name(text):
     return best
 
 
-def read_hud_all(frame):
+def read_hud_all(frame, which=None):
     """Ad satırını iki ayrı hazırlıkla okur: [ad ya da None, ad ya da None] (çağıran oylar: Tracker.read_main_name).
     Tek kelime kipi (psm 8) kullanılır: satır kipinde (psm 7) Tesseract, çerçeve süsü yüzünden gerçek görüntülerin
-    beşte birinde hiçbir şey döndürmüyordu (183 karede doğru okuma: eski yöntem 126, bu yöntem 182)."""
+    beşte birinde hiçbir şey döndürmüyordu (183 karede doğru okuma: eski yöntem 126, bu yöntem 182).
+    which (5.0): 0 / 1 verilirse yalnızca o hazırlık okunur ve tek öğeli liste döner: takip sırasında iki hazırlık art
+    arda iki turda okunur (her turda en çok bir Tesseract çağrısı; bkz. Tracker.read_main_name)."""
     if frame is None or frame.size == 0:
-        return [None, None]
+        return [None, None] if which is None else [None]
     frame = _hud_trim(frame)
-    inv = 255 - cv2.resize(frame.max(axis=2), None, fx=4, fy=4, interpolation=cv2.INTER_CUBIC)
-    return [hud_name(ocr_text(im, psm=8)) for im in (prep_for_ocr(frame, 4), inv)]
+    preps = (lambda: prep_for_ocr(frame, 4),
+             lambda: 255 - cv2.resize(frame.max(axis=2), None, fx=4, fy=4, interpolation=cv2.INTER_CUBIC))
+    use = preps if which is None else (preps[int(which) % 2],)
+    return [hud_name(ocr_text(p(), psm=8)) for p in use]
 
 
 def _hud_trim(frame):
@@ -1432,6 +1604,15 @@ def _notes(s):
         notes.append("Sağlama (gözlem): topladığın her coin cüzdanını aynı tutarda artırır. Envanter açıkken cüzdandaki coin "
                      "artışı ile aynı sürede sayılan coin karşılaştırılır; fark, okunamayan ya da yanlış okunan satırları "
                      "gösterir. Düzeltme kapalı ('recon_fix'): yalnızca ölçülür.")
+    gp = s.get("recon_gaps") or {}
+    if gp.get("n"):
+        gw, gc = int(gp.get("wallet") or 0), int(gp.get("counted") or 0)
+        notes.append("Cüzdan %d kez, toplam %s görülemedi: envanter penceresi kapalıydı (AFK farmda Genie, Transformation Scroll "
+                     "basınca kapatır) ya da altın alanı örtülüydü. O sırada altın, sağlama ve doluluk izlenemez; coin ve drop mesaj "
+                     "kutusundan sayılmaya devam eder. O sürelerde cüzdan %s%s, satırlardan sayılan coin %s%s." % (
+                         gp["n"], fmt_dur(int(gp.get("sec") or 0)), "+" if gw >= 0 else "−", fmt_int(abs(gw)), fmt_int(gc),
+                         " (fark +%s: arada satış yapılmadıysa satırı okunamayan coin)" % fmt_int(gw - gc)
+                         if gw - gc > max(3000, 0.05 * max(gw, 0)) else ""))
     if s["coin_bad"]:
         notes.append("%d coin satırının miktarı okunamadı; toplam coin biraz eksik olabilir." % s["coin_bad"])
     bad = int(s.get("read_bad_sec") or 0)

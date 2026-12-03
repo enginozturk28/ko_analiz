@@ -19,7 +19,7 @@ Kavramlar
   harf (glyph)       mürekkep haritasında, sütun boşluklarıyla ayrılan parça: (x0, x1, y0, y1)
   kelime             harf aralığı dar, kelime aralığı geniştir (satır yüksekliğine göre)
   şekil kümesi       GlyphSet: etiket -> o etiketin görülen biçimleri (ortalama yama, kaç kez görüldü)"""
-import os, re, json, time, pickle, threading, collections
+import os, re, json, time, base64, pickle, threading, collections
 import numpy as np
 import cv2
 
@@ -73,6 +73,43 @@ def ink_map(bgr, inner=False):
     if pk < 24:                                              # yazı yok (düz zemin)
         return np.zeros_like(mx)
     return np.clip(d / pk, 0.0, 1.0)
+
+
+COLOR_TOL = 12.0        # ink_color: pikselin 's x renk' ışınından sapması (kanal başına) en çok bu kadar olabilir ...
+COLOR_REL = 0.15        # ... ya da yazının o pikseldeki payıyla orantılı pay (parlak piksel mutlak olarak daha çok sapar)
+COLOR_SMAX = 1.06       # yazının kendi renginden PARLAK piksel yazı değildir (açık pembe / leylak zemin; pay: renk ölçüm hatası)
+
+
+def ink_color(bgr, color, tol=COLOR_TOL, rel=COLOR_REL, smax=COLOR_SMAX):
+    """Yazı piksellerinin 0..1 haritası, RENKTEN: bir piksel 's x renk' ise (yazının o pikseldeki payı s) değeri s'dir;
+    rengin ışınına uymayan piksel (zemin, başka renkte yazı, kaydırma çubuğu) sıfırdır.
+
+    Neden (5.0, gerçek oturum 03.12.2026): ink_map yazıyı PARLAKLIĞA göre ayırır. Mesaj kutusu karartılmamışsa (saydam
+    zemin) ve arkasındaki sahne parlaksa harflerin koyu kenar çizgisi ile sahne arasındaki fark harflerin çevresinde bir
+    pus bırakır; 'up' ile tutar arasındaki boşluk kapanır, satır dört kelimeye bölünemez ve coin satırı tanınmaz
+    (o oturumda coin satırlarının %23'ü, parlak bir sahnede %84'ü Tesseract'a kaldı). Oyun yazıyı tek, kesin bir renkle
+    ve koyu bir kenar çizgisiyle çizer: harfin kenar yumuşatması o rengin kararmış tonlarıdır (ışın üzerinde), sahne ise
+    değildir.
+    Ölçüm (435 etiketli gerçek coin satırı; iki bilgisayar, iki yazı boyutu, koyu ve saydam kutu): parlaklık haritası
+    54, bu harita 435 satırı doğru okudu; yanlış okuma yok. Koyu kutuda iki harita aynı şekilleri verir (rakam farkı
+    <= 0,004; eşik 0,12): öğrenilmiş şablonlar geçerli kalır.
+    Pay neden orantılı: sabit pay iki bilgisayardan birinde yetmedi (14: yumuşatma pikselleri eleniyor, 30: koyu nötr
+    zemin haritaya giriyor). Koyu gri bir zemin (g) ışına 0,27 x g uzaktadır; orantılı pay bunu g > ~44 için dışarıda
+    bırakır, daha koyusu ise yazı eşiğinin (INK_T) altında kalır.
+    Sınırı: zeminin kendisi yazının rengine yakınsa (mor gök, leylak sis) renkle ayrılamaz: harita dolar, satır
+    bölünemez ve okuma 'emin değil' çıkar (yanlış tutar çıkmaz: her rakam şablona uymak zorundadır); çağıran o zaman
+    parlaklık haritasını, o da olmazsa Tesseract'ı dener (bkz. DigitReader.read_coin_line)."""
+    if bgr is None or bgr.size == 0 or bgr.ndim != 3:
+        return np.zeros((0, 0), np.float32)
+    v = np.asarray(color, np.float32).reshape(3)
+    vv = float(v @ v)
+    if vv <= 0:
+        return np.zeros(bgr.shape[:2], np.float32)
+    p = bgr.astype(np.float32)
+    s = (p @ v) / vv
+    res = np.abs(p - s[..., None] * v).max(axis=2)
+    ok = (res <= np.maximum(float(tol), float(rel) * float(v.max()) * s)) & (s <= float(smax))
+    return np.where(ok, np.clip(s, 0.0, 1.0), 0.0).astype(np.float32)
 
 
 def _runs(v, thr=0):
@@ -349,7 +386,8 @@ class DigitReader(object):
     boyutu ve rengi iki alanda farklıdır."""
 
     def __init__(self):
-        self.sets = {"gold": GlyphSet(), "log": GlyphSet()}
+        self.sets = {"gold": GlyphSet(), "log": GlyphSet(), "hp": GlyphSet()}       # 'hp' (5.0): kendi can barının yazısı
+        self.last_ink = None             # son coin satırının tutarını veren harita (bkz. read_coin_line)
 
     # ---------------------------------------------------------------- sayı alanı (altın)
     def _number(self, bgr):
@@ -397,10 +435,48 @@ class DigitReader(object):
             s.learn(patch(ink, g), ch)
         return True
 
+    # ---------------------------------------------------------------- 'şimdi/en çok' yazısı (kendi can barın; 5.0)
+    # Bar üstündeki beyaz yazı ('1770/2067'): rakamlar ve bölü işareti. Girdi, kesitin EN KÜÇÜK kanalıdır (beyaz yazı
+    # yüksek, renkli bar düşük; bkz. detectors.SelfBars.number_image). Gerçek karelerde (kayıpsız 8 + ekran görüntüsü 46;
+    # arayüz ölçeği 1.0 ve 1.1) yazı her seferinde Tesseract'ın okuduğu harf sayısına bölündü.
+    RATIO_RE = re.compile(r"^(0|[1-9][0-9]{0,5})/([1-9][0-9]{0,5})$")
+
+    def read_ratio(self, grey, kind="hp"):
+        """Yazı -> (şimdi, en çok) ya da None (bir harften emin değil / yazım 'sayı/sayı' değil / şimdi > en çok)."""
+        ink = ink_map(grey)
+        gl = glyphs(ink)
+        if not 3 <= len(gl) <= 13:
+            return None
+        s = self.sets[kind]
+        out = []
+        for g in gl:
+            lab = s.read(patch(ink, g))
+            if lab is None:
+                return None
+            out.append(lab)
+        m = self.RATIO_RE.match("".join(out))
+        if not m:
+            return None
+        cur, top = int(m.group(1)), int(m.group(2))
+        return (cur, top) if cur <= top else None
+
+    def learn_ratio(self, grey, cur, top, kind="hp"):
+        """Öğretmenin (Tesseract) okuduğu '<şimdi>/<en çok>' ile yazının harflerini eşler. Harf sayısı tutmuyorsa False."""
+        ink = ink_map(grey)
+        gl = glyphs(ink)
+        txt = "%d/%d" % (int(cur), int(top))
+        if len(gl) != len(txt):
+            return False
+        s = self.sets[kind]
+        for g, ch in zip(gl, txt):
+            s.learn(patch(ink, g), ch)
+        return True
+
     # ---------------------------------------------------------------- coin satırı (mesaj kutusu)
     @staticmethod
-    def _line(bgr):
-        ink = ink_map(bgr)
+    def _line(bgr, color=None):
+        """(mürekkep haritası, kelimeler). color verilirse harita renkten çıkar (ink_color), yoksa parlaklıktan (ink_map)."""
+        ink = ink_map(bgr) if color is None else ink_color(bgr, color)
         return ink, words(glyphs(ink))
 
     @staticmethod
@@ -409,14 +485,8 @@ class DigitReader(object):
         y0, y1 = min(g[2] for g in w), max(g[3] for g in w)
         return _clean(ink[y0:y1, x0:x1])
 
-    def read_coin_line(self, bgr):
-        """Satır bir coin satırı mı, tutarı ne? Dönüş: (coin_mi, tutar).
-          coin_mi: True / False / None (None = kalıp kelimeler henüz öğrenilmedi, karar verilemez)
-          tutar:   int ya da None (coin satırı ama bir rakamdan emin değil)"""
-        ink, ws = self._line(bgr)
+    def _read_coin(self, ink, ws):
         s = self.sets["log"]
-        if not all(s.known("w:" + w) for w in COIN_WORDS if w):
-            return None, None
         if len(ws) != len(COIN_WORDS):
             return False, None
         for w, name in zip(ws, COIN_WORDS):
@@ -430,10 +500,38 @@ class DigitReader(object):
             out.append(lab)
         return True, int("".join(out))
 
-    def learn_coin_line(self, bgr, amount):
-        """Tesseract'ın 'Picked up <amount> Coins.' diye okuduğu satırdan rakamları ve kalıp kelimeleri öğrenir."""
-        ink, ws = self._line(bgr)
+    def read_coin_line(self, bgr, color=None):
+        """Satır bir coin satırı mı, tutarı ne? Dönüş: (coin_mi, tutar).
+          coin_mi: True / False / None (None = kalıp kelimeler henüz öğrenilmedi, karar verilemez)
+          tutar:   int ya da None (coin satırı ama bir rakamdan emin değil)
+        color (5.0): satırın yazı rengi (BGR; mesaj kutusu okuyucusu renk kipindeyken verir). Verilirse harita önce
+        RENKTEN çıkarılır (ink_color: arkadaki sahne ve kaydırma çubuğu haritaya girmez); o haritayla tutar okunamazsa
+        eski harita (parlaklık) da denenir. İki harita da aynı şablonlarla karşılaştırılır: hangisinden gelirse gelsin
+        okunan tutar şablona uymuş tutardır. self.last_ink: tutarı veren harita ('renk' | 'parlaklik' | None)."""
+        self.last_ink = None
+        s = self.sets["log"]
+        if not all(s.known("w:" + w) for w in COIN_WORDS if w):
+            return None, None
+        first = None
+        if color is not None:
+            first = self._read_coin(*self._line(bgr, color))
+            if first[1] is not None:
+                self.last_ink = "renk"
+                return first
+        res = self._read_coin(*self._line(bgr))
+        if res[1] is not None:
+            self.last_ink = "parlaklik"
+            return res
+        return bool(res[0] or (first is not None and first[0])), None
+
+    def learn_coin_line(self, bgr, amount, color=None):
+        """Tesseract'ın 'Picked up <amount> Coins.' diye okuduğu satırdan rakamları ve kalıp kelimeleri öğrenir.
+        color verilmişse şekiller renk haritasından alınır (saydam kutuda zeminden etkilenmez); o harita satırı dört
+        kelimeye bölemiyorsa eskisi gibi parlaklık haritasından."""
         txt = str(int(amount))
+        ink, ws = self._line(bgr, color)
+        if color is not None and (len(ws) != len(COIN_WORDS) or len(ws[2]) != len(txt)):
+            ink, ws = self._line(bgr)
         if len(ws) != len(COIN_WORDS) or len(ws[2]) != len(txt):
             return False
         s = self.sets["log"]
@@ -443,6 +541,26 @@ class DigitReader(object):
             if name:
                 s.learn(self._word_patch(ink, w), "w:" + name, WORD_NEW_T)
         return True
+
+    # ---------------------------------------------------------------- hazır şekiller (5.0)
+    def seed(self, kind, shapes, count=TRUST_N - 1):
+        """Hazır şekilleri (bkz. hazir_rakam) kümeye ekler; yalnızca o etiketin HİÇ şekli yoksa. Dönüş: eklenen etiket sayısı.
+        count < TRUST_N: hazır şekil körü körüne kullanılmaz; bu bilgisayarda öğretmenin (Tesseract) aynı rakamı bir
+        kez doğrulamasıyla 'biliniyor' olur (GlyphSet.learn o biçimin sayacını artırır). Yazı tipi farklıysa doğrulama
+        hiç gelmez: hazır şekil kullanılmadan kalır, okuyucu kendi şekillerini eskisi gibi öğrenir.
+        shapes: {etiket: ((yükseklik, genişlik), base64(float32 yama))}"""
+        st = self.sets[kind]
+        n = 0
+        for lab, (shape, raw) in (shapes or {}).items():
+            if st.cls.get(lab):
+                continue
+            try:
+                img = np.frombuffer(base64.b64decode(raw), np.float32).reshape(tuple(shape)).copy()
+            except Exception:
+                continue
+            st.cls[str(lab)] = [[img, int(count)]]
+            n += 1
+        return n
 
     # ---------------------------------------------------------------- saklama
     def dump(self):
@@ -515,17 +633,20 @@ class Shadow(object):
     Okuma iş parçacığı (line / gold) ile arayüz (summary) aynı anda çalışabilir: sayaçlar kilit altındadır.
     Raporlar/rakam_golge altına yazılanlar: ozet.json (bu çalışmanın ve BÜTÜN çalışmaların toplam sayaçları),
     farklar.jsonl + PNG'ler (farklı okunan / tanınamayan / emin olunamayan alanların kayıpsız görüntüleri; en çok KEEP)."""
-    KEEP = 300                       # saklanan örnek görüntü (bütün çalışmalar boyunca en çok)
+    KEEP = 300                       # klasörde tutulan örnek görüntü (en çok; dolunca en eskiler silinir: bkz. _sample)
+    KEEP_RUN = 40                    # bir çalışmada aynı türden en çok bu kadar örnek saklanır
     KEEP_UNSURE = 60                 # ... bunların en çok kaçı 'emin değil' örneği olabilir (bir çalışmada)
     SAVE_EVERY = 120.0
     VERIFY_EVERY = 25                # asıl kipte kaç okumada bir Tesseract'la denetlenir
-    FIELDS = ("gold", "coin", "line")
+    VERIFY_HP = 150                  # can yazısı (5.0): kaç şablon okumasında bir denetlenir (gösterim değeri; ~5 dakikada bir)
+    FIELDS = ("gold", "coin", "line", "hp")
 
     def __init__(self, path=None, profile="", out_dir=None, primary=False):
         self.path, self.profile, self.out_dir = path, str(profile), out_dir
         self.primary = bool(primary)
-        self._vg = self._vc = 0          # denetim sayaçları (altın / coin satırı)
+        self._vg = self._vc = self._vh = 0   # denetim sayaçları (altın / coin satırı / can yazısı)
         self.reader = load(path, profile) if path else DigitReader()
+        self.seeded = self._seed()       # hazır şekiller (5.0): eklenen rakam sayısı
         self.st = {k: collections.Counter() for k in self.FIELDS}
         self.base = {k: collections.Counter() for k in self.FIELDS}       # önceki çalışmaların toplamı (aynı düzen)
         self._lock = threading.Lock()
@@ -533,9 +654,14 @@ class Shadow(object):
         self._dirty = False
         self._n_samples = 0
         self._n_unsure = 0
+        self._files = []                 # klasördeki örnek görüntüler, eskiden yeniye (adları zaman damgasıyla başlar)
+        self._run = collections.Counter()   # bu çalışmada tür başına saklanan örnek sayısı
+        self._seq = 0
         if out_dir:
             try:
-                self._n_samples = len([f for f in os.listdir(out_dir) if f.endswith(".png")])
+                self._files = sorted((f for f in os.listdir(out_dir) if f.endswith(".png")), key=self._order)
+                self._n_samples = len(self._files)
+                self._seq = max([self._order(f)[1] for f in self._files] or [0])       # sıra numarası çalışmalar boyunca sürer
             except OSError:
                 pass
             try:
@@ -547,19 +673,76 @@ class Shadow(object):
             except (OSError, ValueError, TypeError):
                 pass
 
+    def _seed(self):
+        """Altın alanının hazır rakam şekillerini ekler (bkz. hazir_rakam, DigitReader.seed). Şekiller yalnızca arayüz
+        ölçeğine bağlıdır (çözünürlüğe değil): düzen 'GxY@ölçek' biçimindeyse ve o ölçeğin hazır şekilleri varsa."""
+        try:
+            import hazir_rakam
+            if "@" not in self.profile:
+                return 0
+            return self.reader.seed("gold", hazir_rakam.GOLD.get(self.profile.rsplit("@", 1)[-1]))
+        except Exception:
+            return 0
+
     def _sample(self, kind, bgr, teacher, mine):
-        """Alanın kayıpsız görüntüsünü ve iki okumayı saklar (sonradan bakmak için)."""
-        if not self.out_dir or self._n_samples >= self.KEEP or bgr is None:
+        """Alanın kayıpsız görüntüsünü ve iki okumayı saklar (sonradan bakmak için).
+        5.0: kayıt DÖNERLİDİR. Klasörde en çok KEEP görüntü tutulur; dolunca en eskiler (farklar.jsonl'deki satırlarıyla
+        birlikte) silinir. Bir çalışmada aynı türden en çok KEEP_RUN örnek saklanır (tek bir sorun bütün klasörü
+        doldurup öbür türlerin örneklerini silmesin). 4.22'ye kadar sınır bütün çalışmaların toplamıydı: klasör bir kez
+        dolunca (gerçek kullanım: 02.12.2026, 38 dakikada 277 'satir_tanimadi') sonraki hiçbir sorunun görüntüsü
+        saklanmıyordu."""
+        if not self.out_dir or bgr is None or self._run[kind] >= self.KEEP_RUN:
             return
         try:
             os.makedirs(self.out_dir, exist_ok=True)
-            self._n_samples += 1
-            name = "%s_%s_%03d" % (time.strftime("%Y%m%d_%H%M%S"), kind, self._n_samples)
+            self._run[kind] += 1
+            self._seq += 1
+            name = "%s_%s_%03d" % (time.strftime("%Y%m%d_%H%M%S"), kind, self._seq)
             cv2.imwrite(os.path.join(self.out_dir, name + ".png"), bgr)
             with open(os.path.join(self.out_dir, "farklar.jsonl"), "a", encoding="utf-8") as f:
                 f.write(json.dumps({"t": round(time.time(), 2), "alan": kind, "tesseract": teacher, "sablon": mine,
                                     "dosya": name + ".png"}, ensure_ascii=False) + "\n")
+            self._files.append(name + ".png")
+            self._trim()
+            self._n_samples = len(self._files)
         except Exception:
+            pass
+
+    @staticmethod
+    def _order(name):
+        """Örnek dosyasının sırası: (zaman damgası, sıra numarası). Ad: '<YYYYAAGG_SSDDSS>_<tür>_<sıra>.png'."""
+        try:
+            return name[:15], int(name[:-4].rsplit("_", 1)[-1])
+        except ValueError:
+            return name[:15], 0
+
+    def _trim(self):
+        """Klasörde KEEP'ten fazla örnek varsa en eskileri ve farklar.jsonl'deki satırlarını siler."""
+        old = self._files[:max(0, len(self._files) - self.KEEP)]
+        if not old:
+            return
+        self._files = self._files[len(old):]
+        gone = set(old)
+        for f in old:
+            try:
+                os.remove(os.path.join(self.out_dir, f))
+            except OSError:
+                pass
+        p = os.path.join(self.out_dir, "farklar.jsonl")
+        try:
+            with open(p, encoding="utf-8") as f:
+                lines = f.readlines()
+            keep = []
+            for l in lines:
+                try:
+                    if json.loads(l).get("dosya") not in gone:
+                        keep.append(l)
+                except (ValueError, AttributeError):
+                    continue
+            with open(p + ".tmp", "w", encoding="utf-8") as f:
+                f.writelines(keep)
+            os.replace(p + ".tmp", p)
+        except OSError:
             pass
 
     def _unsure(self, kind, field, bgr, teacher):
@@ -599,15 +782,18 @@ class Shadow(object):
                 self.gold(bgr, t, verify=True)
         return v
 
-    def coin_text(self, bgr, teacher=None):
+    def coin_text(self, bgr, teacher=None, color=None):
         """ASIL okuma (4.20): satır bir coin satırıysa ve tutarı şablonlardan kesin okunuyorsa oyunun yazdığı biçimde
         metni ('Picked up 742 Coins.'); değilse None (satır Tesseract'la okunur ve line() ile öğretilir).
         teacher: fn(bgr) -> core.parse_line sonucu (Tesseract). Her VERIFY_EVERY coin satırında bir çağrılır ve sonucu
-        karşılaştırılır; dönen metin YİNE şablonun okuduğudur (denetim okuması sayımı değiştirmez)."""
+        karşılaştırılır; dönen metin YİNE şablonun okuduğudur (denetim okuması sayımı değiştirmez).
+        color (5.0): satırın yazı rengi; verilirse rakamlar renkten ayrılır (bkz. DigitReader.read_coin_line). 'renk'
+        sayacı: tutarı renk haritasının verdiği okumalar."""
         if not self.primary or not self.trusted("log"):
             return None
         try:
-            is_coin, amount = self.reader.read_coin_line(bgr)
+            is_coin, amount = self.reader.read_coin_line(bgr, color)
+            by_color = self.reader.last_ink == "renk"
         except Exception:
             return None
         if not is_coin or not amount or amount <= 0:
@@ -616,13 +802,66 @@ class Shadow(object):
             self._vc += 1
             due = teacher is not None and self._vc % self.VERIFY_EVERY == 0
             self.st["coin"]["tpl"] += 1
+            if by_color:
+                self.st["coin"]["renk"] += 1
             self._dirty = True
         if due:
             try:
-                self.line(bgr, teacher(bgr), verify=True)
+                self.line(bgr, teacher(bgr), verify=True, color=color)
             except Exception:
                 pass                                         # (öğretmen çalışmadı: denetim atlanır, okuma geçerlidir)
         return "Picked up %d Coins." % amount
+
+    # ---------------------------------------------------------------- kendi can barının yazısı (5.0)
+    def hp_ready(self):
+        """Can yazısını okumaya hazır mı: on rakam ve bölü işareti öğrenilmiş."""
+        return self.reader.ready("hp") == 10 and self.reader.sets["hp"].known("/")
+
+    def read_hp(self, grey, teacher=None):
+        """ASIL okuma: can barının üstündeki 'şimdi/en çok' yazısı, şablonlardan: (şimdi, en çok). Okuyucu hazır değilse
+        ya da bu görüntüden emin değilse None (çağıran Tesseract'la okur ve hp() ile öğretir).
+        teacher: fn(grey) -> (şimdi, en çok) | None (Tesseract). Her VERIFY_HP okumada bir çağrılır ve karşılaştırılır;
+        dönen değer YİNE şablonun okuduğudur."""
+        if not self.primary or not self.hp_ready():
+            return None
+        try:
+            v = self.reader.read_ratio(grey, "hp")
+        except Exception:
+            v = None
+        if v is None:
+            return None
+        with self._lock:
+            self._vh += 1
+            due = teacher is not None and self._vh % self.VERIFY_HP == 0
+            self.st["hp"]["tpl"] += 1
+            self._dirty = True
+        if due:
+            try:
+                t = teacher(grey)
+            except Exception:
+                t = None
+            if t is not None:
+                self.hp(grey, t, verify=True)
+        return v
+
+    def hp(self, grey, value, verify=False):
+        """Tesseract'ın okuduğu (şimdi, en çok) ile karşılaştır, sonra bu okumadan öğren (bkz. gold)."""
+        try:
+            value = (int(value[0]), int(value[1]))
+            mine = self.reader.read_ratio(grey, "hp")
+            key = "unsure" if mine is None else "same" if mine == value else "diff"
+            if key == "diff":
+                self._sample("can", grey, "%d/%d" % value, "%d/%d" % mine)
+            learned = False if (verify and key == "diff") else self.reader.learn_ratio(grey, value[0], value[1], "hp")
+            with self._lock:
+                self.st["hp"][key] += 1
+                self.st["hp"]["learn" if learned else "skip"] += 1
+                if self.primary:
+                    self.st["hp"]["verify" if verify else "ocr"] += 1
+                self._dirty = True
+        except Exception:
+            with self._lock:
+                self.st["hp"]["error"] += 1
 
     def gold(self, bgr, value, verify=False):
         """Tesseract'ın (oylamayla) okuduğu altın değeri ile karşılaştır, sonra bu okumadan öğren.
@@ -647,12 +886,13 @@ class Shadow(object):
             with self._lock:
                 self.st["gold"]["error"] += 1
 
-    def line(self, bgr, parsed, verify=False):
+    def line(self, bgr, parsed, verify=False, color=None):
         """Mesaj kutusundan Tesseract'la okunan bir satır. parsed: core.parse_line sonucu (ya da None).
-        verify: bu, şablonla okunmuş bir coin satırının denetimidir (asıl kip); değilse satırı Tesseract okumuştur."""
+        verify: bu, şablonla okunmuş bir coin satırının denetimidir (asıl kip); değilse satırı Tesseract okumuştur.
+        color (5.0): satırın yazı rengi (okuma ve öğrenme renk haritasından; bkz. DigitReader.read_coin_line)."""
         try:
             is_coin = bool(parsed) and parsed[0] == "coin"
-            guess, mine = self.reader.read_coin_line(bgr)
+            guess, mine = self.reader.read_coin_line(bgr, color)
             lk = None
             if guess is not None:
                 lk = ("hit" if guess else "miss") if is_coin else ("false" if guess else "ok")
@@ -670,7 +910,7 @@ class Shadow(object):
                     ck = "unsure"
                     if guess:
                         self._unsure("coin_emin_degil", "log", bgr, int(parsed[1]))
-                learned = False if (verify and ck == "diff") else self.reader.learn_coin_line(bgr, parsed[1])
+                learned = False if (verify and ck == "diff") else self.reader.learn_coin_line(bgr, parsed[1], color)
             with self._lock:
                 if lk:
                     self.st["line"][lk] += 1
@@ -691,11 +931,13 @@ class Shadow(object):
         with self._lock:
             cur = {k: dict(self.st[k]) for k in self.FIELDS}
             tot = {k: dict(self.base[k] + self.st[k]) for k in self.FIELDS}
-        return {"gold": cur["gold"], "coin": cur["coin"], "line": cur["line"], "total": tot, "primary": self.primary,
-                "ready": {"gold": r.ready("gold"), "log": r.ready("log")},
-                "shapes": {"gold": r.sets["gold"].count(), "log": r.sets["log"].count()},
-                "conflicts": {"gold": r.sets["gold"].conflicts, "log": r.sets["log"].conflicts},
-                "profile": self.profile}
+        return {"gold": cur["gold"], "coin": cur["coin"], "line": cur["line"], "hp": cur["hp"], "total": tot,
+                "primary": self.primary,
+                # (hp: on rakam + bölü işareti = 11)
+                "ready": {"gold": r.ready("gold"), "log": r.ready("log"), "hp": r.ready("hp") + int(r.sets["hp"].known("/"))},
+                "shapes": {"gold": r.sets["gold"].count(), "log": r.sets["log"].count(), "hp": r.sets["hp"].count()},
+                "conflicts": {"gold": r.sets["gold"].conflicts, "log": r.sets["log"].conflicts, "hp": r.sets["hp"].conflicts},
+                "profile": self.profile, "seeded": self.seeded}
 
     def flush(self, force=False):
         """Öğrenilenleri ve özet sayaçları ara ara diske yazar."""

@@ -13,6 +13,7 @@ import numpy as np
 import cv2
 
 import core, capture, tracker, itemdb, updater, autodetect, market, overlay, ko_arama, safeio
+import ocrpaket
 import ko_telegram as tgmod
 import tray as traymod
 import runtime as kt           # Worker, grab_game, dosya yolları, hata kaydı (iki arayüzün ortak çalışma zamanı)
@@ -91,6 +92,9 @@ class Engine(object):
         self.upd = {"info": None, "busy": False, "label": "Henüz denetlenmedi.", "tone": "muted",
                     "last_check": time.time() - UPDATE_EVERY + 6}
         self.setup = {"busy": False, "result": None, "test": None, "frame": None, "size": None, "error": ""}
+        # OCR bileşeni (Tesseract; 5.0, bkz. ocrpaket): state "ok" = kullanıma hazır · "yok" = bulunamadı ·
+        # "indiriliyor" · "hata" = indirilemedi (label nedenini söyler; 'Yeniden dene' ile ocr_ensure yeniden çağrılır)
+        self.ocr = {"state": "ok" if core.TESS_INFO["path"] else "yok", "label": "", "busy": False, "pct": 0}
         self.tg_state = {"label": "", "tone": "muted"}
         self.shell = None                # pencere yöneticisi (shell.Shell); başlatıcı atar
         self.quit_ev = threading.Event()
@@ -312,8 +316,14 @@ class Engine(object):
                 self._resume = None
                 return self._fail("Devam edilecek oturum bulunamadı.")
             diag("takip başlatılıyor…%s" % (" (oturuma devam)" if resume else ""))
+            if self.ocr["busy"]:
+                return self._fail("Yazı okuma bileşeni (Tesseract) indiriliyor (%%%d). Bitince takibi başlat." % self.ocr["pct"])
             if not core.tesseract_version():
-                return self._fail("Tesseract OCR bulunamadı ya da çalışmıyor. Kur_ve_Baslat.bat'ı tekrar çalıştır.")
+                if self.ocr_ensure():                     # eksik: indirme başladı (5.0; bkz. ocrpaket)
+                    return self._fail("Yazı okuma bileşeni (Tesseract) bu bilgisayarda yok: şimdi indiriliyor (bir kez, ~%d MB). "
+                                      "Bitince takibi başlat." % max(1, ocrpaket.PACKAGE["size"] // 1048576))
+                return self._fail(self.ocr["label"] or "Tesseract OCR bulunamadı ya da çalışmıyor. Kur_ve_Baslat.bat'ı tekrar çalıştır.")
+            self.ocr.update(state="ok", label="")
             diag("tesseract tamam; oyundan kare alınıyor")
             try:
                 fr, warn, _src, found = kt.grab_game(self.cfg)
@@ -740,7 +750,7 @@ class Engine(object):
             if a and a["kind"] == "valuable" and not a["acked"] and time.time() - a.get("t", 0) > 45:
                 a["acked"] = True                        # değerli drop şeridi kendiliğinden kapanır
             out = {
-                "v": core.VERSION, "running": bool(tr), "paused": bool(tr and tr.paused),
+                "v": core.VERSION, "build": core.BUILD, "running": bool(tr), "paused": bool(tr and tr.paused),
                 "clock": tr.active_seconds() if tr else (s or {}).get("active_sec", 0),
                 "spot": self.cfg.get("spot", ""), "spots": self.spots(), "muted": self.muted,
                 "scope": self.cfg.get("scope", "me"), "topmost": bool(self.cfg.get("topmost")),
@@ -752,6 +762,8 @@ class Engine(object):
                 "upd": {"available": bool(self.upd["info"]), "version": (self.upd["info"] or {}).get("version", ""),
                         "notes": (self.upd["info"] or {}).get("notes", ""), "busy": self.upd["busy"],
                         "label": self.upd["label"], "tone": self.upd["tone"], "can": updater.can_self_update()},
+                # OCR bileşeni (5.0): hazır değilse arayüz 'Takip çalışmıyor' kartının üstünde durumu gösterir
+                "ocr": {"state": self.ocr["state"], "label": self.ocr["label"], "busy": self.ocr["busy"], "pct": self.ocr["pct"]},
                 "report": bool(self.last_report), "ended": bool(s and not tr),
                 # kaldığı yerden sürdürülebilecek oturum (takip çalışmıyorken): yarım kalmış ya da az önce bitmiş
                 "resume": (dict(self._resume) if self._resume and not tr else None),
@@ -1577,9 +1589,11 @@ class Engine(object):
         elif s["party_now"] is not None:
             L.append("Parti: %d%s kişi%s" % (s["party_now"], "/%d" % s["ref"] if s["ref"] else "", " ⚠" if st["party_low"] else ""))
         inv = s.get("inv") or {}
-        if inv.get("visible"):
+        if inv.get("visible") and inv.get("seen"):
             eta = " · ~%d dk sonra dolar" % round(inv["eta"] / 60.0) if inv.get("eta") else ""
             L.append("Envanter: %d / %d dolu%s%s" % (inv["used"], inv["total"], eta, " ⚠" if st.get("inv") else ""))
+        elif self.cfg.get("inv_enabled") and inv.get("checked"):       # (5.0) oyun envanteri kapatmış: sayım sürer, altın izlenemez
+            L.append("Envanter: pencere kapalı (altın ve doluluk izlenemiyor)%s" % (" ⚠" if st.get("inv") else ""))
         net = s.get("gold_net")
         L.append("Coin: %s%s" % (core.fmt_coin(s["coins"]), " · altın net %s%s" % ("+" if net >= 0 else "−", core.fmt_coin(abs(net)))
                                   if net is not None else ""))
@@ -1739,6 +1753,55 @@ class Engine(object):
             if added or updated:
                 self._items_changed()
                 self.event("Fiyat listesi güncellendi: %d yeni eşya, %d fiyat/tür (kendi düzenlediklerin korundu)" % (added, updated))
+
+    # ================================================================== OCR bileşeni (5.0)
+    def ocr_ensure(self, manual=False):
+        """Tesseract yoksa OCR bileşenini arka planda indirir, doğrular ve kurar (bkz. ocrpaket.download). Açılışta ve
+        'Takibi başlat' / 'Yeniden dene' ile çağrılır. Dönüş: indirme başladı mı (ya da sürüyor mu).
+        Tesseract zaten varsa (exe'nin içinde geldi, daha önce açılmış, bilgisayarda kurulu) hiçbir şey yapılmaz."""
+        o = self.ocr
+        if o["busy"]:
+            return True
+        if core.TESS_INFO["path"] and not manual:
+            o.update(state="ok", label="")
+            return False
+        if manual and core.tesseract_setup() and core.tesseract_version():      # (elle konan paket / sonradan kurulan Tesseract)
+            o.update(state="ok", label="")
+            self.event("Yazı okuma bileşeni (Tesseract) bulundu. Takibi başlatabilirsin.")
+            return False
+        if not ocrpaket.can_download():
+            o.update(state="yok", label="Yazı okuma bileşeni (Tesseract) bulunamadı. KO_Takip.exe'nin yanına %s dosyasını "
+                                         "koy ya da Tesseract'ı kur, sonra 'Yeniden dene'ye bas." % ocrpaket.NAME)
+            return False
+        mb = max(1, ocrpaket.PACKAGE["size"] // 1048576)
+        o.update(state="indiriliyor", busy=True, pct=0, label="Yazı okuma bileşeni (Tesseract) indiriliyor… (bir kez, ~%d MB)" % mb)
+        diag("OCR bileşeni indiriliyor: %s" % ocrpaket.PACKAGE["url"])
+
+        def prog(got, total):
+            o["pct"] = int(got * 100 // total) if total else 0
+            o["label"] = "Yazı okuma bileşeni (Tesseract) indiriliyor… %s / %s (%%%d)" % (
+                updater.fmt_size(got), updater.fmt_size(total), o["pct"])
+
+        def job():
+            try:
+                ocrpaket.download("tesseract.exe" if os.name == "nt" else "tesseract", progress=prog,
+                                  cancel=self.quit_ev.is_set)
+                if not (core.tesseract_setup() and core.tesseract_version()):
+                    raise ocrpaket.PackageError("indirilen bileşen çalıştırılamadı")
+                o.update(state="ok", busy=False, pct=100, label="")
+                diag("OCR bileşeni hazır: %s" % core.TESS_INFO["path"])
+                self.event("Yazı okuma bileşeni (Tesseract) indirildi ve kuruldu. Takibi başlatabilirsin.")
+            except Exception as e:
+                if not isinstance(e, ocrpaket.PackageError):
+                    kt.log_error("OCR bileşeni", traceback.format_exc())
+                msg = str(e) or e.__class__.__name__
+                diag("OCR bileşeni indirilemedi: %s" % msg)
+                o.update(state="hata", busy=False, label="Yazı okuma bileşeni (Tesseract) indirilemedi: %s. İnternet bağlantını "
+                         "denetleyip 'Yeniden dene'ye bas; olmuyorsa %s dosyasını KO_Takip.exe'nin yanına koy." % (msg, ocrpaket.NAME))
+                if not self.quit_ev.is_set():
+                    self.event("Yazı okuma bileşeni indirilemedi: %s" % msg, "warn")
+        threading.Thread(target=job, daemon=True).start()
+        return True
 
     def upd_install(self):
         u = self.upd

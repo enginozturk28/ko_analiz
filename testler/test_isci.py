@@ -26,16 +26,27 @@ tracker.SHOT_DIR = os.path.join(TMP, "Raporlar", "Goruntuler")
 core.ocr_text = lambda *a, **k: ""                   # ekran ortası / ad satırı: OCR yok
 core.ocr_lines = lambda imgs: [""] * len(imgs)
 ad._words = lambda img, scale=3: []
-ad.Follower.LOG_EVERY = 0.5                          # (uygulamada 12 sn: test saniyeler içinde bitsin)
+# (5.0) Olağan denetim aralığı testin süresinden UZUN tutulur: bölgeyi yalnızca takibin ilk turlarındaki hızlı denetim
+# düzeltebilir (bkz. autodetect.Follower.step, eager). 4.22'de düzeltme ancak ikinci olağan denetimde (~13. saniye)
+# geliyordu; o ana kadar bölgenin dışında kalan en yeni satırlar okunmadan 'okundu' sayılıyordu.
+ad.Follower.LOG_EVERY = 60.0
 
 W, H = 1000, 700
 KOSE = (W - 22, H - 97)                              # kutu sağdan 20, alttan 24 piksel içeride
 SOL = KOSE[0] - 430
 kareler = os.path.join(TMP, "kareler")
 os.makedirs(kareler)
-for i in range(3):                                   # kutu kayıyor: her karede bir satır yukarı
-    rows = ortak.MESAJ_SATIRLARI[i:] + ortak.MESAJ_SATIRLARI[:i]
-    cv2.imencode(".png", ortak.mesaj_kutusu(KOSE[0], KOSE[1], sol=SOL, W=W, H=H, satirlar=rows))[1].tofile(os.path.join(kareler, "%02d.png" % i))
+# Kutu kayıyor: her karede bir satır yukarı. Kayıt, testin süresi boyunca (en çok 12 sn, kare başına 0,4 sn) GERİ SARMAZ:
+# 5.0'a kadar üç kare dönüyordu; sona gelince kutu 'geriye' kayıyor, okuyucu o kareleri hizalayamıyor ve kaç kez
+# okunduklarına göre (zamanlama) test kimi zaman 'vazgeçme' görüp başarısız oluyordu.
+AKIS = []
+for j in range(4):
+    for t in ortak.MESAJ_SATIRLARI:
+        AKIS.append(t.replace("708", str(700 + 13 * j)).replace("6395", str(6000 + 111 * j)).replace("672", str(660 + 7 * j))
+                    .replace("760", str(750 + 9 * j)).replace("822", str(810 + 5 * j)).replace("140 SP", "%d SP" % (140 + j))
+                    .replace("90 SP", "%d SP" % (90 + j)).replace("40 SP", "%d SP" % (40 + j)).replace("100 SP", "%d SP" % (100 + j)))
+for i in range(36):
+    cv2.imencode(".png", ortak.mesaj_kutusu(KOSE[0], KOSE[1], sol=SOL, W=W, H=H, satirlar=AKIS[i:i + 14]))[1].tofile(os.path.join(kareler, "%02d.png" % i))
 os.environ["KT_REPLAY"] = kareler
 os.environ["KT_REPLAY_SEC"] = "0.4"
 
@@ -50,11 +61,20 @@ cfg.update(main_name="Deneme", fps=10, capture="auto", shots_enabled=False, shot
 print("1) döngü döner; tur süreleri kaydedilir")
 q = queue.Queue()
 w = kt.Worker(cfg, q, itemdb.ItemDB())
-sifir = []
+sifir, sifir_an = [], []
 gercek_sifirla = w.tracker.log_reader.reset
-w.tracker.log_reader.reset = lambda grid=False: (sifir.append(grid), gercek_sifirla(grid))[1]
-w.start()
+
+
+def sifirla(grid=False):
+    st = w.tracker.log_reader.stats
+    sifir.append(grid)
+    sifir_an.append((round(time.time() - t0, 2), st["color"] + st["legacy"], w.tracker.log_reader.prev is not None))
+    return gercek_sifirla(grid)
+
+
+w.tracker.log_reader.reset = sifirla
 t0 = time.time()
+w.start()
 while time.time() - t0 < 12 and not (cfg["regions"]["log"][2] == KOSE[0] and w.tracker.tick_stats["n"] >= 25):
     time.sleep(0.2)
 w.stop()
@@ -85,14 +105,16 @@ s("mesaj kutusu bölgesi kutuyla birlikte taşındı (sağ kenar %d -> %d)" % (E
   and abs(cfg["regions"]["log"][0] - SOL) <= 2, cfg["regions"]["log"])
 s("olay bildirildi", any(o[0] == "bilgi" and "mesaj kutusu" in o[1] and "Yeni konumda" in o[1] for o in olaylar), [o for o in olaylar if o[0] == "bilgi"])
 s("okuyucunun satır hafızası sıfırlandı (ızgarasıyla)", True in sifir, sifir)
+s("(5.0) düzeltme takibin İLK turlarında gelir: okuyucu daha hiçbir kareyi 'okunmuş' saymadan (%s)" % (sifir_an[:1],),
+  bool(sifir_an) and sifir_an[0][0] < 3.0 and sifir_an[0][1] <= kt.Worker.EAGER_TICKS and sifir_an[0][2] is False, sifir_an)
+s("... ve bir kez: sonraki turlarda bölge yeniden oynamaz", len(sifir) == 1, sifir_an)
 try:
     kayit = json.load(open(kt.CFG_PATH, encoding="utf-8"))
 except Exception as e:
     kayit = {"hata": repr(e)}
 s("yeni bölge ayar dosyasına yazıldı", (kayit.get("regions") or {}).get("log") == cfg["regions"]["log"], (kayit.get("regions") or {}).get("log") or kayit.get("hata"))
-# (kayıt üç kareyi döndürür: sona gelince kutu 'geri sarar'; o kareler hizalanamaz, okuyucu bir sonraki karede toparlar)
-s("okuyucu kutuyu izleyebildi: kayan kareler hizalandı, vazgeçme yok", tr.log_reader.stats["scroll"] >= 1 and tr.log_reader.stats["giveup"] == 0,
-  {k: tr.log_reader.stats[k] for k in ("scroll", "align_fail", "giveup")})
+s("okuyucu kutuyu izleyebildi: kayan kareler hizalandı, hizalama hatası ve vazgeçme yok", tr.log_reader.stats["scroll"] >= 2
+  and tr.log_reader.stats["giveup"] == 0 and tr.log_reader.stats["align_fail"] == 0, {k: tr.log_reader.stats[k] for k in ("scroll", "align_fail", "giveup")})
 s("teşhis klasörüne gereksiz dosya yazılmadı", not os.path.exists(os.path.join(TMP, "Raporlar", "teshis_hizalama")))
 
 print("3) Kurulum'dan kaydedilen bölge okuyucuya bildirilir")

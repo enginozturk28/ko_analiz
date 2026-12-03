@@ -47,8 +47,11 @@ eski sürümler oradan 4.19'a güncellenir, 4.19 da sonrakileri `surum.json` üz
   zamanıdır (dosya yolları, hata kaydı, oyunu okuyan işçi). `ko_takip.py` yalnızca eski tkinter arayüzüdür.
   `digits.py` rakam okuyucudur: rakamları şeklinden tanır, şekilleri kullanıcının kendi ekranında Tesseract'tan
   öğrenir. 4.20'den itibaren altını ve coin tutarını önce o okur; emin olmadığında Tesseract okur.
+  5.0: `linemem.py` satır belleğidir (mesaj kutusunda daha önce görülmüş satır Tesseract'a sorulmadan tanınır,
+  işe yaramadığı öğrenilmiş satır okunmaz), `hazir_rakam.py` cüzdan rakamlarının hazır şekilleri, `ocrpaket.py`
+  Tesseract'ın exe'nin dışında bir paket olarak bulunup indirilmesidir (varsayılan derleme Tesseract'ı yine gömer).
   Bildirim: `ko_telegram.py` (bot, menü, CallMeBot) · `ko_arama.py` (ikinci Telegram hesabıyla çaldırma; Telethon).
-- Testler: `python testler/calistir.py` (hepsi) · `--hizli` (gerçek görüntü taramaları hariç, ~1 dk) ·
+- Testler: `python testler/calistir.py` (hepsi, ~12 dk) · `--hizli` (gerçek görüntü taramaları hariç, ~5 dk) ·
   `python testler/calistir.py karakter` (adı uyanlar). Testler çalışan uygulamaya ve kişisel dosyalara dokunmaz.
   Oyundan alınmış gerçek görüntüler depoda yoktur; onları isteyen bölümler `Raporlar/Goruntuler` ve
   `testler/veri/` klasörlerine bakar, yoksa atlanır. `python testler/duzenek.py` arayüzü oyun olmadan, örnek

@@ -4,6 +4,14 @@
     python yayinla.py --surum 4.20 --not "kısa not" --evet     yeni sürüm: derle + GitHub Releases + surum.json + push
     python yayinla.py --sadece-derle                            yalnızca KO_Takip.exe'yi oluştur (yayınlamaz)
     python yayinla.py --sadece-kod --not "..." --evet           yalnızca kaynak kodu gönder (exe/sürüm değişmez)
+    python yayinla.py --tesseract-paketi [--yukle]              OCR bileşeni paketini üret (ve GitHub Releases'e yükle)
+
+OCR bileşeni (5.0)
+  Tesseract 4.22'ye kadar exe'nin içindeydi (exe'nin yaklaşık yarısı). 5.0'dan itibaren ayrı bir paket olarak da
+  yayınlanabilir (tesseract.zip, 'tesseract-<sürüm>' etiketiyle GitHub Releases'te; bir kez yüklenir, uygulama
+  sürümleriyle değişmez): --tesseractsiz ile derlenen exe onu içermez, ilk çalıştırmada indirir (bkz. ocrpaket.py).
+  Paketin adresi, boyutu ve SHA-256 özeti --tesseract-paketi --yukle ile ocrpaket.py'ye yazılır; özet uygulamanın
+  içinde durduğu için başka bir dosya kabul edilmez. Paket yayınlanmadan Tesseract'sız exe derlenemez.
 
 Tek dosyadır: 4.9'a kadar ayrı duran Yayinla.bat ve Exe_Olustur.bat'ın işini de yapar (genellikle Claude çalıştırır).
 
@@ -30,13 +38,16 @@ Derlemeden ve yayından önce hızlı testler çalışır (testler/calistir.py -
 Seçenekler:  --sadece-derle  --sadece-kod  --derleme-yok  --surum 4.3  --not "metin"  --evet  --depo ADRES  --push-yok
              --kopru (köprü sürüm: version.json ve depodaki exe de güncellenir)
              --iz "satır" (commit iletilerinin sonuna eklenecek satır, ör. Co-Authored-By)
-             --fiyat-yok (fiyat listesini bu yayında güncelleme)  --test-yok (testleri atla)"""
-import os, re, sys, json, glob, shutil, hashlib, subprocess, datetime
+             --fiyat-yok (fiyat listesini bu yayında güncelleme)  --test-yok (testleri atla)
+             --tesseractsiz (exe'ye Tesseract'ı gömme: OCR bileşeni ilk çalıştırmada indirilir)"""
+import io, os, re, sys, json, glob, shutil, hashlib, zipfile, subprocess, datetime
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO_URL = "https://github.com/enginozturk28/ko_analiz.git"
 BRANCH = "main"
 EXE = "KO_Takip.exe"
+TESS_ZIP = "tesseract.zip"            # OCR bileşeni paketi (5.0; bkz. ocrpaket.py)
+TESS_OUT = "paket_cikti"              # --tesseract-paketi çıktısının klasörü (depoya girmez)
 VERSION_FILE = "version.json"         # 4.18'e kadarki uygulamaların sürüm bilgisi (4.19'da donar)
 MANIFEST_FILE = "surum.json"          # 4.19+: asıl sürüm bilgisi (exe GitHub Releases'te: "release" = etiket)
 PERSONAL = ("ko_takip.json", "durum.json", "gecmis.json", "esyalar.json", "oturum_devam.dat", "rakam_sablon.dat", "Raporlar")
@@ -128,6 +139,7 @@ def gh(*a, check=True):
 
 # ------------------------------------------------------------------ sürüm
 VER_RE = re.compile(r'^VERSION = "([^"]+)"', re.M)
+BUILD_RE = re.compile(r'^BUILD = "[^"]*"', re.M)          # deneme derlemesinin etiketi: sürüm yazılırken boşaltılır
 
 
 def read_version():
@@ -143,7 +155,7 @@ def write_version(v):
     with open(p, encoding="utf-8", newline="") as f:
         s = f.read()
     with open(p, "w", encoding="utf-8", newline="") as f:
-        f.write(VER_RE.sub('VERSION = "%s"' % v, s, count=1))
+        f.write(BUILD_RE.sub('BUILD = ""', VER_RE.sub('VERSION = "%s"' % v, s, count=1), count=1))
 
 
 def vt(v):
@@ -257,31 +269,155 @@ def step_build(changed):
     build_exe()
 
 
-def build_exe():
-    """Tesseract'ı içine gömülü tek dosyalık KO_Takip.exe'yi oluşturur (eski Exe_Olustur.bat).
-    Ayarlar KO_Takip.spec dosyasındadır: Tesseract exe'nin içine tek bir zip olarak girer."""
-    if os.name != "nt":
-        die("exe sadece Windows'ta oluşturulabilir")
-    tess = next((d for d in (r"C:\Program Files\Tesseract-OCR",
+def find_tesseract():
+    """Bu bilgisayarda kurulu Tesseract'ın klasörü ya da None."""
+    return next((d for d in (r"C:\Program Files\Tesseract-OCR",
                              os.path.join(os.environ.get("LOCALAPPDATA", ""), "Programs", "Tesseract-OCR"))
                  if os.path.exists(os.path.join(d, "tesseract.exe"))), None)
+
+
+def tess_files(tess):
+    """Uygulamayla dağıtılan Tesseract dosyaları: [(disk yolu, paketteki ad)] — tesseract.exe, bütün DLL'leri, İngilizce
+    dil dosyası ve ayar klasörü (4.4'ten beri exe'ye gömülenle aynı içerik)."""
+    out = [(os.path.join(tess, "tesseract.exe"), "tesseract.exe")]
+    out += [(f, os.path.basename(f)) for f in glob.glob(os.path.join(tess, "*.dll"))]
+    td = os.path.join(tess, "tessdata")
+    out.append((os.path.join(td, "eng.traineddata"), "tessdata/eng.traineddata"))
+    for root, _dirs, files in os.walk(os.path.join(td, "configs")):
+        for f in files:
+            p = os.path.join(root, f)
+            out.append((p, "tessdata/" + os.path.relpath(p, td).replace(os.sep, "/")))
+    return sorted(out, key=lambda t: t[1].lower())
+
+
+def build_tess_zip(tess, dest):
+    """OCR bileşeni paketini YENİDEN ÜRETİLEBİLİR biçimde yazar (sabit sıra, sabit tarih, sabit sıkıştırma): aynı Tesseract
+    kurulumundan her seferinde bayt bayt aynı dosya çıkar. Dönüş: (boyut, sha256)."""
+    os.makedirs(os.path.dirname(dest), exist_ok=True)
+    with zipfile.ZipFile(dest, "w", zipfile.ZIP_DEFLATED, compresslevel=6) as z:
+        for path, name in tess_files(tess):
+            zi = zipfile.ZipInfo(name, date_time=(2020, 1, 1, 0, 0, 0))
+            zi.compress_type = zipfile.ZIP_DEFLATED
+            zi.external_attr = 0o644 << 16
+            with open(path, "rb") as f:
+                z.writestr(zi, f.read(), compresslevel=6)
+    return os.path.getsize(dest), sha256(dest)
+
+
+def tess_version(tess):
+    try:
+        out = subprocess.run([os.path.join(tess, "tesseract.exe"), "--version"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                             text=True, encoding="utf-8", errors="replace").stdout
+    except OSError:
+        out = ""
+    m = re.search(r"tesseract\s+v?(\d+\.\d+\.\d+)", out or "")
+    return m.group(1) if m else ""
+
+
+PACKAGE_RE = re.compile(r'^PACKAGE = \{.*\}$', re.M)
+
+
+def read_package():
+    """ocrpaket.py'deki paket tanımı: {"url", "sha256", "size"} (yayınlanmadıysa boş değerler)."""
+    with io.open(os.path.join(HERE, "ocrpaket.py"), encoding="utf-8") as f:
+        m = PACKAGE_RE.search(f.read())
+    try:
+        return json.loads(m.group(0).split("=", 1)[1]) if m else {}
+    except ValueError:
+        return {}
+
+
+def write_package(url, digest, size):
+    """Paketin adresini, özetini ve boyutunu ocrpaket.py'ye yazar (uygulama indirdiği dosyayı bunlarla doğrular)."""
+    p = os.path.join(HERE, "ocrpaket.py")
+    with io.open(p, encoding="utf-8") as f:
+        s = f.read()
+    new, n = PACKAGE_RE.subn('PACKAGE = %s' % json.dumps({"url": url, "sha256": digest, "size": int(size)}), s)
+    if n != 1:
+        die("ocrpaket.py içinde PACKAGE satırı bulunamadı")
+    with io.open(p, "w", encoding="utf-8", newline="\n") as f:
+        f.write(new)
+
+
+def step_tess_package():
+    """--tesseract-paketi: OCR bileşeni paketini üretir; --yukle ile GitHub Releases'e ('tesseract-<sürüm>' etiketi)
+    yükler, doğrular ve paketin tanımını ocrpaket.py'ye yazar. Paket bir kez yüklenir; uygulama sürümleriyle değişmez."""
+    tess = find_tesseract()
     if not tess:
+        die("Tesseract bulunamadı. Kur_ve_Baslat.bat'ı bir kez çalıştır (Tesseract'ı kurar), sonra yeniden dene.")
+    ver = tess_version(tess)
+    if not ver:
+        die("Tesseract'ın sürümü okunamadı (%s)" % tess)
+    dest = os.path.join(HERE, TESS_OUT, TESS_ZIP)
+    say("OCR bileşeni paketi üretiliyor (Tesseract %s)…" % ver)
+    size, digest = build_tess_zip(tess, dest)
+    tag = "tesseract-" + ver
+    say("  dosya : %s\\%s (%.1f MB)" % (TESS_OUT, TESS_ZIP, size / 1048576.0))
+    say("  sha256: %s" % digest)
+    if "--yukle" not in ARGS:
+        say("Yalnızca üretildi; yayınlanmadı. Yayınlamak için: python yayinla.py --tesseract-paketi --yukle")
+        return
+    slug = repo_slug()
+    if not slug:
+        die("depo adresi GitHub'da değil: paket yüklenemez")
+    url = "https://github.com/%s/releases/download/%s/%s" % (slug, tag, TESS_ZIP)
+    if not YES:
+        ask("'%s' etiketiyle GitHub Releases'e yüklenecek (herkese açık). Hazır olunca Enter'a bas" % tag)
+
+    def good(x):
+        return bool(x) and x["size"] == size and (not x["digest"] or x["digest"].lower() == "sha256:" + digest)
+
+    a = release_asset(tag, TESS_ZIP)
+    if good(a):
+        say("GitHub Releases: %s zaten yüklü." % tag)
+    else:
+        notes = ("KO Takip'in yazı okuma bileşeni: Tesseract OCR %s (Apache License 2.0; Windows derlemesi: UB Mannheim) ve "
+                 "İngilizce dil dosyası. Uygulama, exe'nin içinde gelmediği kurulumlarda bu dosyayı ilk çalıştırmada bir kez "
+                 "indirir ve SHA-256 özetiyle doğrular.\n\nSHA-256: %s" % (ver, digest))
+        if a is None:
+            gh("release", "create", tag, dest, "--title", "Tesseract %s (KO Takip OCR bileşeni)" % ver, "--notes", notes,
+               "--target", git_out("rev-parse", "origin/%s" % BRANCH), "--latest=false")
+        else:
+            gh("release", "upload", tag, dest, "--clobber")
+        a = release_asset(tag, TESS_ZIP)
+        if not good(a):
+            die("GitHub Releases'teki paket doğrulanamadı (%s): beklenen %d bayt, sha256 %s…" % (a, size, digest[:12]))
+        say("GitHub Releases: %s yüklendi ve doğrulandı." % tag)
+    write_package(url, digest, size)
+    say("ocrpaket.py güncellendi (adres, boyut, SHA-256). Bu değişiklik bir sonraki kaynak gönderimiyle depoya girer;")
+    say("ardından --tesseractsiz ile derlenen exe paketi ilk çalıştırmada bu adresten indirir.")
+
+
+def build_exe():
+    """Tek dosyalık KO_Takip.exe'yi oluşturur (eski Exe_Olustur.bat). Ayarlar KO_Takip.spec dosyasındadır.
+    Varsayılan: Tesseract exe'nin içine tek bir zip olarak girer (4.4'ten beri). --tesseractsiz: girmez (5.0); uygulama
+    onu ilk çalıştırmada indirir. Bunun için paket yayınlanmış olmalıdır (ocrpaket.py'de adres ve özet)."""
+    if os.name != "nt":
+        die("exe sadece Windows'ta oluşturulabilir")
+    slim = "--tesseractsiz" in ARGS
+    tess = find_tesseract()
+    if slim:
+        pk = read_package()
+        if not (pk.get("url") and len(str(pk.get("sha256") or "")) == 64 and int(pk.get("size") or 0) > 0):
+            die("Tesseract'sız exe için önce OCR bileşeni paketi yayınlanmalı: python yayinla.py --tesseract-paketi --yukle")
+    elif not tess:
         die("Tesseract bulunamadı. Kur_ve_Baslat.bat'ı bir kez çalıştır (Tesseract'ı kurar), sonra yeniden dene.")
     say("[1/3] Paketler denetleniyor…")
     # Not: --upgrade bilerek yok. Her derlemede bütün paketleri en yeni sürüme çekmek, çalışan bir kurulumu
     # yeni bir paket sürümü yüzünden bozabiliyordu. Eksik olan kurulur, kurulu olan olduğu gibi kalır.
     run([sys.executable, "-m", "pip", "install", "-q", "-r", "requirements.txt", "pyinstaller"])
-    say("[2/3] Tesseract kopyalanıyor…")
     bt = os.path.join(HERE, "build_tess")
     shutil.rmtree(bt, ignore_errors=True)
-    os.makedirs(os.path.join(bt, "tessdata"))
-    for f in [os.path.join(tess, "tesseract.exe")] + glob.glob(os.path.join(tess, "*.dll")):
-        shutil.copy2(f, bt)
-    shutil.copy2(os.path.join(tess, "tessdata", "eng.traineddata"), os.path.join(bt, "tessdata"))
-    if os.path.isdir(os.path.join(tess, "tessdata", "configs")):
-        shutil.copytree(os.path.join(tess, "tessdata", "configs"), os.path.join(bt, "tessdata", "configs"))
+    if slim:
+        say("[2/3] Tesseract exe'ye gömülmüyor (OCR bileşeni ilk çalıştırmada indirilir)…")
+    else:
+        say("[2/3] Tesseract kopyalanıyor…")
+        for path, name in tess_files(tess):
+            os.makedirs(os.path.dirname(os.path.join(bt, name)), exist_ok=True)
+            shutil.copy2(path, os.path.join(bt, name))
     say("[3/3] KO_Takip.exe oluşturuluyor (birkaç dakika sürebilir)…")
-    run([sys.executable, "-m", "PyInstaller", "--noconfirm", "--clean", "--log-level", "WARN", "KO_Takip.spec"])
+    run([sys.executable, "-m", "PyInstaller", "--noconfirm", "--clean", "--log-level", "WARN", "KO_Takip.spec"],
+        env=dict(os.environ, KT_TESSERACTSIZ="1" if slim else "0"))
     built = os.path.join(HERE, "dist", EXE)
     if not os.path.exists(built):
         die("dist\\%s oluşmadı (yukarıdaki çıktıya bak)" % EXE)
@@ -421,15 +557,15 @@ def push():
             "Sorunu giderince aynı komutu --derleme-yok ekleyerek yeniden çalıştır (kaldığı yerden sürer).")
 
 
-def release_asset(tag):
-    """GitHub Releases'teki v<sürüm> yayınının exe dosyası: {"size", "digest"} · yayın var ama dosya yoksa {} · yayın
-    yoksa None."""
+def release_asset(tag, name=EXE):
+    """GitHub Releases'teki <tag> yayınının 'name' dosyası (varsayılan: exe): {"size", "digest"} · yayın var ama dosya
+    yoksa {} · yayın yoksa None."""
     code, out = gh("release", "view", tag, "--json", "assets,isDraft,tagName", check=False)
     if code != 0:
         return None
     try:
         for a in json.loads(out).get("assets") or []:
-            if a.get("name") == EXE:
+            if a.get("name") == name:
                 return {"size": int(a.get("size") or 0), "digest": str(a.get("digest") or "")}
     except ValueError:
         die("gh çıktısı okunamadı: %s" % out[:200])
@@ -524,6 +660,9 @@ def step_code_only(notes):
 def main():
     say("KO Takip — yayınla")
     say("==================")
+    if "--tesseract-paketi" in ARGS:
+        step_tess_package()
+        return
     if "--sadece-derle" in ARGS:
         step_tests()
         build_exe()

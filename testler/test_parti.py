@@ -79,6 +79,20 @@ satirlar(tr, "PressNaughtyHunter got Wings of Harpy", "PressNaughtyHunter got Wi
 panel(tr, ["PressNova", "PressNaughtyHun"], tekrar=4)
 s_("tam ad önce biliniyorsa paneldeki kesik okunuş ona bağlanır (ikinci kişi açılmaz)", [n for n, _k in uyeler(tr)][1] == "PressNaughtyHunter"
    and sorted(tr.names.party.spell) == ["PressNaughtyHunter", "PressNova"], (uyeler(tr), list(tr.names.party.spell)))
+# 5.0 — gerçek oturum (03.12.2026): üçüncü üyenin o oturumda hiç dropu yok (adı drop satırında doğrulanamıyor); panel bir an
+# iki kişi gösterince oylar sıfırlandı ve ad bundan sonra hep KESİLMİŞ ve BİR HARFİ BOZUK okundu ('PressNeughtyHu'). Bu okuma
+# ne tam ön ek sayılıyor ne ikiz ad kuralından geçiyordu: ayrı bir kişi açıldı, üyenin tahmini coin'i iki ada bölündü.
+tr = takipci(members="PressBoss, PressNaughtyHunter")
+ekran_adi(tr, "PressNova", 2)
+panel(tr, ["PressNova", "PressBoss", "PressNaughtyHun"], tekrar=4)
+satirlar(tr, "Picked up 300 Coins")
+panel(tr, ["PressNova", "PressBoss"])                                  # panel bir an iki kişi gösterdi: oylar sıfırlanır
+panel(tr, ["PressNova", "PressBoss", "PressNeughtyHu"], tekrar=8)
+satirlar(tr, "Picked up 600 Coins")
+s = tr.snapshot()
+s_("kesilmiş ve bir harfi bozuk okunan ad bilinen üyedir (5.0): ikinci kişi açılmaz, tahmini coin bölünmez",
+   [n for n, _k in uyeler(tr)] == ["PressNova", "PressBoss", "PressNaughtyHunter"] and "PressNeughtyHu" not in s["coin_est"]
+   and s["coin_est"].get("PressNaughtyHunter") == 900 and "PressNeughtyHu" not in tr.names.party.spell, (uyeler(tr), s["coin_est"], list(tr.names.party.spell)))
 
 print("5) İkiz adlar panelde de ayrı kişilerdir")
 tr = takipci()

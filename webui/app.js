@@ -121,7 +121,7 @@ function render() {
   document.body.classList.toggle('alarm', !!(s.alarm && s.alarm.kind === 'alarm' && s.alarm.active));
   // üst çubuk
   const v = $('#ver');
-  v.textContent = s.upd.available ? '⬆ v' + s.upd.version + ' hazır — güncelle' : 'v' + s.v;
+  v.textContent = s.upd.available ? '⬆ v' + s.upd.version + ' hazır — güncelle' : 'v' + s.v + (s.build ? ' · ' + s.build : '');
   v.classList.toggle('new', s.upd.available);
   const sp = $('#spot');
   if (document.activeElement !== sp) sp.value = s.spot || '';
@@ -332,6 +332,16 @@ function valueLineSvg(list, x) {
 
 // Kaldığı yerden sürdürülebilecek oturum (takip çalışmıyorken): uygulama oturum sürerken kapanmışsa 'yarım kalan',
 // oturum raporlanıp bitmişse 'son oturum'. Devam edilirse aradaki süre duraklatma sayılır.
+// OCR bileşeni (5.0): Tesseract bu bilgisayarda yoksa uygulama onu bir kez indirir; o sırada / indirilemezse durum
+// 'Takip çalışmıyor' kartının üstünde görünür.
+function ocrCard(o) {
+  if (!o || o.state === 'ok') return '';
+  const busy = o.state === 'indiriliyor';
+  const bar = busy ? '<div style="height:8px;border-radius:4px;background:var(--line);margin:12px 0 4px;overflow:hidden"><div style="height:100%;width:' + Math.max(2, Math.min(100, o.pct || 0)) + '%;background:var(--gold)"></div></div>' : '';
+  return '<div class="card" style="max-width:720px;padding:18px 24px;margin-bottom:12px;border-color:var(--gold)"><div class="ct" style="font-size:16px">' +
+    (busy ? 'Yazı okuma bileşeni indiriliyor' : 'Yazı okuma bileşeni eksik') + '</div><p class="mut" style="margin:8px 0 0">' + esc(o.label || 'Tesseract bulunamadı.') + '</p>' + bar +
+    (busy ? '' : '<div style="margin-top:12px"><button class="btn" data-act="ocrretry">Yeniden dene</button></div>') + '</div>';
+}
 function resumeCard(r) {
   if (!r) return '';
   const d = new Date(r.t * 1000), hm = String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0');
@@ -349,7 +359,7 @@ function resumeCard(r) {
 PAGES.canli = {
   enter(el) {
     const tw = id => '<div class="tw" id="' + id + '"></div>';
-    el.innerHTML = '<div id="lv-empty" hidden><div id="lv-resume"></div><div class="card" style="max-width:720px;padding:22px 24px"><div class="ct" style="font-size:18px">Takip çalışmıyor</div>' +
+    el.innerHTML = '<div id="lv-ocr"></div><div id="lv-empty" hidden><div id="lv-resume"></div><div class="card" style="max-width:720px;padding:22px 24px"><div class="ct" style="font-size:18px">Takip çalışmıyor</div>' +
       '<p class="mut" style="margin:8px 0 16px">İlk kullanımda Kurulum sayfasında “Otomatik bul” ile bölgeleri buldur, sonra başlat. Oyun açık olmalı; önüne pencere gelebilir ama oyunu simge durumuna küçültme.</p>' +
       '<button class="btn big green" data-act="start">Takibi başlat</button> <a class="btn big ghost" href="#/kurulum">Kurulum</a></div></div>' +
       '<div id="lv-main" hidden><div class="tbar"><span class="stat" id="lv-live"></span><span id="lv-btns" style="display:flex;flex-wrap:wrap;gap:8px"></span><div class="grow"></div><span id="lv-scope"></span></div>' +
@@ -364,6 +374,7 @@ PAGES.canli = {
     const s = S, x = s.s;
     if (!$('#lv-main')) return;
     $('#lv-empty').hidden = !!x; $('#lv-main').hidden = !x;
+    put($('#lv-ocr'), ocrCard(s.ocr));                       // (takip çalışmıyorken de, biten oturumun özeti dururken de görünür)
     if (!x) return put($('#lv-resume'), resumeCard(s.resume));
     const r = x.rates[mine() ? 'me' : 'party'], st = x.state, me = x.me || {}, g = s.gb || {}, tlOn = tlOf(1) != null;
     // ---- oturum çubuğu
@@ -469,9 +480,10 @@ PAGES.canli = {
     h += '<span class="si"><span class="mut" style="display:inline-flex">' + ic('users') + '</span>Parti <b>' + (x.solo ? 'solo' : (x.party_now == null ? '…' : x.party_now + (x.ref ? ' / ' + x.ref : ''))) + '</b>' +
       (x.party_hp.length ? '<span class="pm">' + x.party_hp.map(m => '<i class="' + (m.low ? 'low' : '') + '" title="' + esc(m.name) + ' %' + m.pct + '"><b style="height:' + m.pct + '%"></b></i>').join('') + '</span>' : '') +
       x.party_hp.filter(m => m.low).map(m => '<b class="warn">' + esc(m.name) + ' %' + m.pct + '</b>').join(' ') + '</span>';
-    const inv = x.inv || {};
-    h += '<span class="si"><span class="' + (st.inv ? 'bad' : 'mut') + '" style="display:inline-flex">' + ic('box') + '</span>Envanter <b class="' + (st.inv ? 'bad' : '') + '">' + (!x.inv_on ? 'kapalı' : inv.seen && inv.visible ? inv.used + ' / ' + inv.total : '—') + '</b>' +
-      (x.inv_on && inv.seen && inv.visible && inv.eta ? '<span class="mut">~' + Math.max(1, Math.round(inv.eta / 60)) + ' dk sonra dolar</span>' : x.inv_on && inv.seen && !inv.visible ? '<span class="mut">pencere kapalı</span>' : '') + '</span>';
+    // 5.0: 'pencere kapalı' = oyunda envanter penceresi açık değil (takip kapalı değil): AFK farmda Genie kapatır; sayım sürer
+    const inv = x.inv || {}, invShut = x.inv_on && inv.checked && !inv.visible;
+    h += '<span class="si"' + (invShut ? ' title="Oyunda envanter penceresi kapalı (Genie, Transformation Scroll basınca kapatır). Coin ve drop mesaj kutusundan sayılmaya devam eder; altın neti, sağlama ve doluluk pencere yeniden açılınca izlenir."' : '') + '><span class="' + (st.inv ? 'bad' : 'mut') + '" style="display:inline-flex">' + ic('box') + '</span>Envanter <b class="' + (st.inv ? 'bad' : '') + '">' + (!x.inv_on ? 'izlenmiyor' : inv.seen && inv.visible ? inv.used + ' / ' + inv.total : '—') + '</b>' +
+      (x.inv_on && inv.seen && inv.visible && inv.eta ? '<span class="mut">~' + Math.max(1, Math.round(inv.eta / 60)) + ' dk sonra dolar</span>' : invShut ? '<span class="mut">pencere kapalı · altın izlenemiyor</span>' : '') + '</span>';
     h += '<span class="si"><span class="' + (con[1] === 'bad' ? 'bad' : 'mut') + '" style="display:inline-flex">' + ic('link') + '</span><b class="' + con[1] + '">' + con[0] + '</b>' +
       (x.genie_on ? '<span class="mut">· Genie ' + (!x.genie || x.genie.running == null ? 'bilinmiyor' : x.genie.running ? 'açık' : '<b class="bad">kapalı</b>') + '</span>' : '') + '</span>';
     // mesaj kutusu izlenemiyorsa (ya da bu oturumda bir süre izlenemediyse) burada görünür; sağlıklı oturumda satır çıkmaz
@@ -1184,6 +1196,7 @@ const ACT = {
   async cfgsave() { const r = await act('cfg_save', { cfg: PAGES.ayarlar.collect() }); if (r) { CFG = r.cfg; toast('Ayarlar kaydedildi'); PAGES.ayarlar.load(); } },
   tgconnect: () => act('tg_connect', { token: ($('#set [data-k="tg_token"]') || {}).value }), tgtest: () => act('tg_test'),
   updcheck: () => act('upd_check'),
+  ocrretry: () => act('ocr_retry'),
   async mktnow() {                                           // Ayarlar'daysa önce formdaki anahtar / sunucu kaydedilir, sonra sorulur
     if (route === 'ayarlar' && $('#set')) { const c = await act('cfg_save', { cfg: PAGES.ayarlar.collect() }); if (!c) return; CFG = c.cfg; }
     const r = await act('market_now'); if (r) toast(r.ok ? 'Piyasa fiyatları soruluyor… ilerleme satırda görünür.' : 'Şu an sorulamıyor (ayrıntı satırda).');

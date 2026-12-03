@@ -137,10 +137,11 @@ def sahne(num):
     return img
 
 
-def oynat_sahne(box, adim=0.25):
+def oynat_sahne(box, adim=0.25, renk=True):
     """oynat() gibi, ama kareler taşınmış kutulu sahneden kesilir. Ek dönüş: okuyucunun karesinin sağ ucunda (son 8 sütun)
-    yazı sayılan piksel bulunan kare sayısı (kaydırma çubuğu kareye giriyor mu)."""
-    tr = ortak.takipci(main="SilentArcher", inv_enabled=False, gold_enabled=False)
+    yazı sayılan piksel bulunan kare sayısı (kaydırma çubuğu kareye giriyor mu; eski maskeyle ölçülür).
+    renk=False: 4.22'nin okuyucusu (yazı parlaklığa göre ayrılır; 5.0'ın renk kipi kapalı)."""
+    tr = ortak.takipci(main="SilentArcher", inv_enabled=False, gold_enabled=False, log_color=renk)
     x0, y0, x1, y1 = box
     last, leke = frames[0][1] - adim, 0
     for num, t in frames:
@@ -164,11 +165,17 @@ fo = ad.Follower()
 adim1 = fo.step(ilk, cfg, None, None, now=1000.0)
 adim2 = fo.step(sahne(frames[40][0]), cfg, None, None, now=1000.0 + ad.Follower.LOG_EVERY + 1)
 s("takipte bölge iki denetimde kutuya oturur (sağ kenar 1918 -> 1898)", "log" not in adim1 and adim2.get("log") == dogru, (adim1, adim2))
-bozuk = oynat_sahne(eski_bolge)
-print("   4.21'in bölgesi : coin satırı %d · coin %d · drop %d · veto %d · kısmi %d · vazgeçme %d · çubuğun kareye girdiği kare %d"
+bozuk = oynat_sahne(eski_bolge, renk=False)
+print("   4.21'in bölgesi, 4.22'nin okuyucusu : coin satırı %d · coin %d · drop %d · veto %d · kısmi %d · vazgeçme %d · çubuğun kareye girdiği kare %d"
       % (bozuk[0], bozuk[1], bozuk[2], bozuk[3]["veto"], bozuk[3]["partial"], bozuk[3]["giveup"], bozuk[4]))
 s("veri sorunu yeniden üretiyor: 4.21'in bölgesinde kaydırma çubuğu okuyucunun karesine giriyor ve hizalama bozuluyor",
   bozuk[4] > 100 and (bozuk[0] < iyi[0] or bozuk[3]["veto"] + bozuk[3]["partial"] > 0), (bozuk[:3], bozuk[4]))
+# 5.0: renk kipinde kaydırma çubuğunun düğmeleri (turuncu, camgöbeği) yazı sayılmaz: bölge yanlış kalsa bile satır kaçmaz
+renkli = oynat_sahne(eski_bolge)
+print("   4.21'in bölgesi, 5.0 renk kipi       : coin satırı %d · coin %d · drop %d · veto %d · kısmi %d · vazgeçme %d · renk kipiyle okunan kare %d"
+      % (renkli[0], renkli[1], renkli[2], renkli[3]["veto"], renkli[3]["partial"], renkli[3]["giveup"], renkli[3]["color"]))
+s("5.0 renk kipi: aynı yanlış bölgede de her coin satırı sayılır, hizalama temiz", renkli[:3] == iyi[:3] and renkli[3]["veto"] == 0
+  and renkli[3]["partial"] == 0 and renkli[3]["giveup"] == 0 and renkli[3]["color"] > 100 and renkli[3]["legacy"] <= 3, (renkli[:3], iyi[:3], renkli[3]))
 if adim2.get("log"):
     yeni = oynat_sahne(adim2["log"])
     print("   bulunan bölge   : coin satırı %d · coin %d · drop %d · veto %d · kısmi %d · vazgeçme %d · çubuğun kareye girdiği kare %d"

@@ -125,7 +125,7 @@ def ekran_adi(tr, ad, tekrar=1, ikinci=None):
     """Sol üstteki ad satırından 'ad' okunmuş gibi davranır (OCR yerine). ikinci: ikinci hazırlığın okuduğu (varsayılan aynı)."""
     import core
     asil = core.read_hud_all
-    core.read_hud_all = lambda fr: [ad, ad if ikinci is None else ikinci]
+    core.read_hud_all = lambda fr, which=None: [ad, ad if ikinci is None else ikinci]     # (iki hazırlık tek seferde)
     try:
         for _ in range(tekrar):
             with tr.lock:
@@ -320,6 +320,69 @@ def zemin(W, H, tur="orman", tohum=1):
     return np.clip(np.array(base, "float32")[None, None, :] + noise + rng.normal(0, 4, (H, W, 3)), 0, 255).astype("uint8")
 
 
+# ------------------------------------------------------------------ envanter ızgarası (5.0)
+def envanter_ciz(dolu=(), k=1.0, cols=7, rows=4, kat=1.0):
+    """Envanterin slot ızgarasını oyundaki gibi çizer (yalnızca ızgara: bölgenin kendisi). Ölçüler gerçek karelerden
+    (ölçek 1.0, hücre 49 piksel): hücreler arasında 2 piksellik gri AYRAÇ çizgisi (parlaklık ~42), iki yanında ikişer
+    piksel siyah şerit; boş slotun içi neredeyse siyah (~8), dolu slotta açık gri çerçeve ve renkli simge.
+    dolu: dolu slotların sıra numaraları (0..cols*rows-1) · kat: karartma (onay kutusu açıkken pencere kararır)."""
+    import numpy as np
+    p = int(round(49 * k))
+    img = np.zeros((rows * p, cols * p, 3), np.uint8)
+    rng = np.random.RandomState(7)
+    for r in range(rows):
+        for c in range(cols):
+            x0, y0 = c * p, r * p
+            ic = img[y0 + 2:y0 + p - 4, x0 + 2:x0 + p - 4]                       # hücrenin içi (çerçeve dahil)
+            ic[:] = 8
+            if r * cols + c in set(dolu):
+                ic[:] = (85, 85, 85)
+                ic[1:-1, 1:-1] = (153, 153, 153)
+                ic[2:-2, 2:-2] = (85, 85, 85)
+                ic[3:-3, 3:-3] = rng.randint(20, 240, (ic.shape[0] - 6, ic.shape[1] - 6, 3))
+            img[y0:y0 + p, x0 + p - 2:x0 + p] = 42                               # sağ ayraç
+            img[y0 + p - 2:y0 + p, x0:x0 + p] = 42                               # alt ayraç
+    return (img.astype(np.float32) * kat).astype(np.uint8) if kat != 1.0 else img
+
+
+# ------------------------------------------------------------------ oyunun onay penceresi (5.0)
+PENCERE_KALIP = (13, 35, 11, 33, 52, 65, 68, 40, 32, 13)     # çerçevenin kesiti, DIŞTAN İÇE (ölçek 1.0; gerçek görüntülerden)
+
+
+def pencere_ciz(img, k=1.0, yazi="Disconnected from server (3) (0)", merkez=None, dugme=True):
+    """img'e (yerinde) oyunun onay penceresini çizer: 'Disconnected from server' / 'Press OK to teleport back…' bu
+    pencerede çıkar. Opak çerçeve (dört kenarda aynı kalıp: koyu çizgi - gri sırt - koyu çizgi), koyu iç alan, beyaz yazı,
+    Confirm düğmesi. Ölçüler gerçek ekran görüntülerinden (ölçek 1.0: dış boyut 345 x 285, sırtlar arası 332 x 270).
+    merkez: pencerenin ortası (x, y); verilmezse img'in ortası. Pencere img'in dışına taşarsa taşan kısmı çizilmez."""
+    import numpy as np, cv2
+    H, W = img.shape[:2]
+    cx, cy = merkez or (W // 2, H // 2)
+    w, h = int(round(345 * k)), int(round(285 * k))
+    n = max(6, int(round(len(PENCERE_KALIP) * k)))
+    kal = np.interp(np.linspace(0, len(PENCERE_KALIP) - 1, n), np.arange(len(PENCERE_KALIP)), PENCERE_KALIP)
+    d = np.zeros((h, w, 3), np.uint8)
+    rng = np.random.RandomState(11)
+    d[:] = np.clip(18 + rng.randint(-4, 5, (h, w, 1)), 0, 255)                          # iç alan: koyu, hafif dokulu
+    for i, v in enumerate(kal):
+        v = int(round(v))
+        cv2.rectangle(d, (i, i), (w - 1 - i, h - 1 - i), (int(v * 0.92), v, int(v * 0.96)), 1)
+    px = max(9, int(round(13 * k)))
+    if yazi:
+        for j, satir in enumerate(yazi.split("\n")):
+            yazi_ciz(d, satir, int(round(28 * k)), int(round(78 * k)) + j * (px + 3), px, (235, 235, 235))
+    if dugme:
+        bw, bh = int(round(98 * k)), int(round(26 * k))
+        bx, by = (w - bw) // 2, h - int(round(52 * k))
+        cv2.rectangle(d, (bx, by), (bx + bw, by + bh), (38, 52, 46), -1)
+        cv2.rectangle(d, (bx, by), (bx + bw, by + bh), (95, 120, 110), 1)
+        yazi_ciz(d, "Confirm", bx + int(round(26 * k)), by + int(round(5 * k)), px, (150, 215, 230))
+    x0, y0 = cx - w // 2, cy - h // 2
+    ax0, ay0, ax1, ay1 = max(0, x0), max(0, y0), min(W, x0 + w), min(H, y0 + h)
+    if ax1 > ax0 and ay1 > ay0:
+        img[ay0:ay1, ax0:ax1] = d[ay0 - y0:ay1 - y0, ax0 - x0:ax1 - x0]
+    return img
+
+
 # ------------------------------------------------------------------ mesaj kutusunun kaydırma çubuğu (4.22)
 def kutu_zemini(W=1000, H=700, tur=None, kat=1.0):
     """Mesaj kutusunun arkası: tur None ise oyundaki gibi neredeyse siyah (parlaklık ~6); 'orman' / 'kar' ise yarı saydam
@@ -366,13 +429,76 @@ MESAJ_SATIRLARI = ["Using Light Feet", "40 SP Used", "Picked up 708 Coins.", "Us
                    "Picked up 760 Coins.", "90 SP Recovered", "SilentBoss got Salamander Staff", "Picked up 822 Coins."]
 
 
-def mesaj_kutusu(x1, y1, sol=None, yazi=True, W=1000, H=700, satirlar=None):
+# Oyunun mesaj kutusunda kullandığı beş KESİN renk (BGR; bkz. core.LOG_PALETTE): satırın türüne göre
+OYUN_SARI, OYUN_KIRMIZI, OYUN_MOR, OYUN_BEYAZ, OYUN_MAVI = (0, 255, 255), (59, 59, 255), (255, 155, 155), (255, 255, 255), (255, 101, 101)
+
+
+def oyun_rengi(text):
+    """Bir mesaj satırının oyundaki rengi: coin / drop mor, 'Using ...' / deneyim sarı, hasar ve harcama kırmızı,
+    geri kazanım mavi, öbürleri ('<mob> received N damage') beyaz."""
+    if "Coins" in text or " got " in text or text.startswith("Picked up"):
+        return OYUN_MOR
+    if text.startswith("Using") or text.startswith("Earned"):
+        return OYUN_SARI
+    if "Recovered" in text:
+        return OYUN_MAVI
+    if "Used" in text or "HP Damage" in text or "lost" in text or "failed" in text:
+        return OYUN_KIRMIZI
+    return OYUN_BEYAZ
+
+
+OYUN_TONLARI = (1.0, 0.859, 0.714, 0.565, 0.4)       # oyunun kenar yumuşatma tonları (255 -> 219, 182, 144, 102)
+
+
+def oyun_yazisi_kesin(img, text, x, y, px, bgr):
+    """Yazıyı oyunun ÇİZDİĞİ GİBİ çizer (5.0'ın renk kipi için): harfin gövdesi TAM 'bgr' rengindedir, kenar pikselleri
+    rengin sabit tonlarıdır ve arkadaki zeminle karışır (koyu kutuda siyahla, saydam kutuda sahneyle); harfin çevresinde
+    oyundaki gibi koyu bir kenar çizgisi vardır. Harfler tam piksele oturur (aynı harf her yerde aynı pikseller),
+    aralarında 1 piksel vardır. Dönüş: yazının bittiği x. (Yalnızca satırın şeridi işlenir: hızlıdır.)"""
+    import numpy as np, cv2
+    from PIL import Image, ImageDraw
+    f = yazi_tipi(px)
+    H, W = img.shape[:2]
+    x, y = int(x), int(y)
+    x0, y0 = max(0, x - 3), max(0, y - 3)
+    x1, y1 = min(W, x + yazi_genisligi(text, px) + 6), min(H, y + px + 9)
+    if x1 - x0 < 4 or y1 - y0 < 4:
+        return x
+    cov = Image.new("L", (x1 - x0, y1 - y0), 0)
+    d = ImageDraw.Draw(cov)
+    cx = x
+    for ch in text:
+        if ch == " ":
+            cx += int(round(px * 0.5))
+            continue
+        d.text((cx - x0, y - y0), ch, font=f, fill=255)
+        cx += int(round(f.getlength(ch))) + 1
+    c = np.asarray(cov).astype(np.float32) / 255.0
+    roi = img[y0:y1, x0:x1]
+    cizgi = cv2.dilate((c >= 0.30).astype(np.uint8), np.ones((3, 3), np.uint8)).astype(bool)      # harfin koyu kenar çizgisi
+    roi[cizgi] = (roi[cizgi].astype(np.float32) * 0.12).astype(np.uint8)
+    ton = np.zeros_like(c)
+    for esik, t in ((0.30, 0.4), (0.48, 0.565), (0.64, 0.714), (0.78, 0.859), (0.93, 1.0)):
+        ton[c >= esik] = t
+    out = roi.astype(np.float32) * (1.0 - ton[..., None]) + np.array(bgr, np.float32)[None, None, :] * ton[..., None]
+    roi[:] = np.where(ton[..., None] > 0, np.round(out), roi).astype(np.uint8)
+    roi[ton >= 1.0] = bgr                                    # gövde: tam renk (yuvarlama payı yok)
+    return cx
+
+
+def mesaj_kutusu(x1, y1, sol=None, yazi=True, W=1000, H=700, satirlar=None, palet=False, arka=None):
     """Kaydırma çubuğu (x1, y1) köşesinde olan, satırları 'sol'dan başlayan (verilmezse kutunun olağan genişliği: 489)
-    çizilmiş mesaj kutusu. Yazı tipi yoksa yalnızca çubuk çizilir."""
-    img = kaydirma_cubugu(kutu_zemini(W, H), x1, y1)
+    çizilmiş mesaj kutusu. Yazı tipi yoksa yalnızca çubuk çizilir.
+    palet: satırlar oyunun kesin renkleriyle çizilir (5.0'ın renk kipi bunlara bakar); değilse eski testlerin iki rengiyle.
+    arka: kutunun arkası (W x H görüntü; verilmezse oyundaki gibi neredeyse siyah) — KARARTILMAMIŞ, saydam zeminli kutu."""
+    img = kaydirma_cubugu(kutu_zemini(W, H) if arka is None else arka.copy(), x1, y1)
     rows = MESAJ_SATIRLARI if satirlar is None else satirlar
     if yazi and yazi_tipi(13) is not None:
         x = (x1 - 489 if sol is None else sol) + 8
         for i, t in enumerate(rows):
-            oyun_yazisi(img, t, x, y1 - 12 - (len(rows) - i) * 16, 13, MAVI if "Coins" in t or " got " in t else BEYAZ)
+            yy = y1 - 12 - (len(rows) - i) * 16
+            if palet:
+                oyun_yazisi_kesin(img, t, x, yy, 13, oyun_rengi(t))
+            else:
+                oyun_yazisi(img, t, x, yy, 13, MAVI if "Coins" in t or " got " in t else BEYAZ)
     return img

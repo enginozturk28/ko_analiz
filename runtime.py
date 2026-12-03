@@ -165,6 +165,7 @@ def required_regions(cfg):
 
 
 DIGITS_PATH_NAME = "rakam_sablon.dat"      # öğrenilen rakam şekilleri (kişisel: bu bilgisayarın ekranına özgü)
+LINEMEM_PATH_NAME = "satir_bellek.dat"     # satır belleği (5.0; kişisel: bu bilgisayarın yazı tipine özgü; bkz. linemem)
 
 
 def digits_profile(cfg):
@@ -190,6 +191,14 @@ def attach_observers(tr, cfg):
             import digits
             tr.digits = digits.Shadow(os.path.join(APP_DIR, DIGITS_PATH_NAME), digits_profile(cfg),
                                       os.path.join(REPORT_DIR, "rakam_golge"), primary=bool(cfg.get("digit_primary", True)))
+        # 5.0 — satır belleği ('line_memory' ayarı): "acik" (varsayılan) = daha önce görülmüş satır bellekten tanınır, işe
+        # yaramadığı öğrenilmiş satır okunmaz · "golge" = yalnızca denetlenir (sayım Tesseract'ındır) · "kapali" = hiç yok
+        mode = str(cfg.get("line_memory", "acik") or "acik")
+        if mode != "kapali":
+            import linemem
+            tr.log_reader.memory = linemem.LineMemory(os.path.join(APP_DIR, LINEMEM_PATH_NAME), digits_profile(cfg),
+                                                      shadow=mode != "acik")
+            tr.mem_dir = os.path.join(REPORT_DIR, "satir_golge")
     except Exception:
         log_error("gözlem araçları", traceback.format_exc())
 
@@ -199,6 +208,7 @@ class Worker(threading.Thread):
     """Oyun görüntüsünü alıp bölgeleri işleyen arka plan iş parçacığı.
     Tek bir karede hata olursa takip durmaz; hata kaydedilir ve devam edilir."""
     LOST_ALARM_SEC = 10
+    EAGER_TICKS = 3                  # takibin (kare alınabilen) ilk kaç turunda mesaj kutusunun yeri okumadan önce denetlenir
 
     def __init__(self, cfg, q, db):
         super().__init__(daemon=True)
@@ -212,6 +222,8 @@ class Worker(threading.Thread):
         self.cap = None
         self.last_frame = None
         self.follower = autodetect.Follower()
+        self._eager = self.EAGER_TICKS   # mesaj kutusunun yeri için kalan hızlı denetim sayısı (bkz. run)
+        self._retry = set()              # Tesseract payı dolu olduğu için bir sonraki tura bırakılan işler (5.0)
 
     def run(self):
         try:
@@ -243,6 +255,7 @@ class Worker(threading.Thread):
                 t0 = time.time()
                 had_err = False
                 frame = None
+                tr.ocr_tick()                                   # (5.0) Tesseract payı: bu turun başı (bkz. Tracker._ocr_gate)
                 # Teşhis (4.22): bu turun işleri ve süreleri. İşler sırayla çalışır; biri uzarsa mesaj kutusuna o süre
                 # boyunca bakılamaz (bkz. Tracker.note_tick). Hizalamadan vazgeçildiğinde son turlar diske yazılır.
                 marks, tm = [], [t0]
@@ -299,30 +312,45 @@ class Worker(threading.Thread):
                                 box = core.widen_hud(box, self.cfg.get("ui_scale"))
                             box = core.clamp_box(box, W, H, min_h=6)
                             if box is None:
-                                if k not in ("gold", "self", "hud"):
+                                # (envanter takibi kapalıyken envanter bölgesine yalnızca 'altın alanı görünür mü' diye bakılır)
+                                if k not in ("gold", "self", "hud") and not (k == "inventory" and not self.cfg.get("inv_enabled")):
                                     tr.dbg["warn"] = "'%s' bölgesi oyun görüntüsünün dışında" % core.REGION_NAMES.get(k, k)
                                 return None
                             x0, y0, x1, y1 = box
                             return np.ascontiguousarray(frame[y0:y1, x0:x1])
 
                         panel = self.cfg.get("party_source", "panel") == "panel"
+                        # 5.0: takibin ilk turlarında mesaj kutusunun yeri okumadan ÖNCE denetlenir (kayıtlı bölge başka
+                        # karakterden kalmış olabilir; bkz. autodetect.Follower.step, eager). Okuyucu satır aralığını
+                        # ölçmek için zaten ilk beş kareyi bekler: bölge o sürede düzelir, okumaya doğru yerden başlanır.
+                        if self._eager > 0:                  # (kare alınabilen ilk turlar sayılır: yakalama geç başlayabilir)
+                            self._eager -= 1
+                            self._follow(frame, eager=True)
+                            mark("izleme")
+                        # 5.0: mesaj kutusu HER turun ilk işidir ve hiçbir şeyi beklemez. Öbür işlerin Tesseract'a düşen
+                        # okumaları ortak bir paya tabidir (bkz. Tracker._ocr_gate): payı dolan iş o tur okumaz (False
+                        # döner) ve bir sonraki turda yeniden çağrılır.
+                        retry, self._retry = self._retry, set()
                         jobs = [("log", tr.process_log)]
                         if self.cfg.get("self_enabled", True):
                             jobs.append(("self", tr.process_self))          # kendi can/mana: her tur, sadece piksel
-                        if tick % 2 == 0 and (self.cfg.get("genie_enabled") or self.cfg.get("save_lines")):
+                        if (tick % 2 == 0 or "chat" in retry) and (self.cfg.get("genie_enabled") or self.cfg.get("save_lines")):
                             jobs.append(("chat", tr.process_chat))
                         if tick % 2 == 1 and (panel or (self.cfg.get("hp_enabled") and tr.party_known())):
                             jobs.append(("party_hp", tr.process_party_hp))
-                        if tick % 6 == 3 and self.cfg.get("inv_enabled"):
+                        # envanter: 'pencere açık mı' kararı altın okumasının da ölçüsüdür; envanter takibi kapalıyken de
+                        # (altın okunuyorsa ve bölge varsa) bakılır. İlk turlarda hemen: altın, karar verilmeden okunmasın.
+                        if (tick % 6 == 3 or tick < 3) and (self.cfg.get("inv_enabled") or (
+                                self.cfg.get("gold_enabled") and self.cfg["regions"].get("inventory"))):
                             jobs.append(("inventory", tr.process_inventory))
                         # altın: HER tur bakılır, yalnızca görüntüsü değişince okunur; 4.20'den itibaren önce rakam okuyucudan
                         # (şablonlar, ~2 ms), o emin değilse Tesseract'tan (4.18'e kadar altı turda bir, her seferinde üç
                         # Tesseract çağrısıyla okunuyordu; bkz. Tracker.process_gold)
                         if self.cfg.get("gold_enabled"):
                             jobs.append(("gold", tr.process_gold))
-                        if tick % 6 == 0:
+                        if tick % 6 == 0 or "alert" in retry:
                             jobs.append(("alert", tr.process_alert))
-                        if tick % 4 == 0 and not panel:                    # War Board yalnızca eski yöntemde okunur
+                        if (tick % 4 == 0 or "board" in retry) and not panel:      # War Board yalnızca eski yöntemde okunur
                             jobs.append(("board", tr.process_board))
                         if tr.hud_due():                     # sol üstteki ad: oturana kadar sık, sonra seyrek
                             jobs.append(("hud", tr.read_main_name))
@@ -334,7 +362,8 @@ class Worker(threading.Thread):
                                 continue
                             tr.dbg["stage"] = name
                             try:
-                                fn(img)
+                                if fn(img) is False:
+                                    self._retry.add(name)
                             except Exception:
                                 had_err = True
                                 self._err(name, traceback.format_exc())
@@ -366,15 +395,15 @@ class Worker(threading.Thread):
                 if wait > 0:
                     self.stop_ev.wait(wait)
 
-    def _follow(self, frame):
+    def _follow(self, frame, eager=False):
         """Parti paneli / envanter oyunda taşındıysa ya da mesaj kutusunun genişliği değiştiyse bölgeyi yeniden bulur
-        ve ayara yazar."""
+        ve ayara yazar. eager: takibin ilk turları (mesaj kutusunun köşesi beklemeden ölçülür)."""
         tr = self.tracker
         panel = self.cfg.get("party_source", "panel") == "panel"
         try:
             ch = self.follower.step(frame, self.cfg, tr.dbg.get("board") if panel else None,
                                     tr.inv.get("visible") if self.cfg.get("inv_enabled") else None,
-                                    window=bool(self.cap and self.cap.hwnd))
+                                    window=bool(self.cap and self.cap.hwnd), eager=eager)
         except Exception:
             self._err("bölge izleme", traceback.format_exc())
             return

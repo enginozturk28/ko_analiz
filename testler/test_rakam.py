@@ -183,8 +183,31 @@ n1 = len([f for f in os.listdir(out2) if f.endswith(".png")])
 a4 = digits.Shadow(os.path.join(tmp, "s2.dat"), "p1", out2)
 a4.gold(altin(22222222), 33333333)
 n2 = len([f for f in os.listdir(out2) if f.endswith(".png")])
+adlar = sorted(f for f in os.listdir(out2) if f.endswith(".png"))
+kayit = [json.loads(l)["dosya"] for l in open(os.path.join(out2, "farklar.jsonl"), encoding="utf-8") if l.strip()]
+son = a4._files[-1]
+kayit_son = [json.loads(l) for l in open(os.path.join(out2, "farklar.jsonl"), encoding="utf-8") if l.strip()][-1]
 digits.Shadow.KEEP = keep
 s("saklanan örnek sayısı sınırlıdır (çalışmalar boyunca)", n1 == 3 and n2 == 3 and a3.summary()["gold"].get("diff") == 5, (n1, n2))
+s("(5.0) kayıt dönerlidir: klasör dolunca EN ESKİ örnek silinir, yenisi saklanır (eskiden dolunca hiçbir şey saklanmıyordu)",
+  son in adlar and kayit_son["dosya"] == son and kayit_son["tesseract"] == 33333333 and kayit_son["sablon"] == 22222222, (son, adlar, kayit_son))
+s("... farklar.jsonl klasördeki görüntülerle aynı kalır (silinen örneğin satırı da silinir)", sorted(kayit) == adlar, (kayit, adlar))
+out3 = os.path.join(tmp, "golge3")
+calisma, digits.Shadow.KEEP_RUN = digits.Shadow.KEEP_RUN, 2
+a5 = digits.Shadow(os.path.join(tmp, "s3.dat"), "p1", out3)
+for i in range(12):
+    v = rnd.randint(100000, 99999999)
+    a5.gold(altin(v, tohum=i), v)
+for i in range(5):
+    a5.gold(altin(11111111 * (i + 1)), 99999999 - i)         # aynı türden beş sorun
+n3 = len([f for f in os.listdir(out3) if f.endswith(".png")])
+a5.flush(force=True)
+a6 = digits.Shadow(os.path.join(tmp, "s3.dat"), "p1", out3)
+a6.gold(altin(22222222), 33333333)
+n4 = len([f for f in os.listdir(out3) if f.endswith(".png")])
+digits.Shadow.KEEP_RUN = calisma
+s("bir çalışmada aynı türden en çok KEEP_RUN örnek saklanır (tek sorun klasörü doldurmasın); yeni çalışmada yeniden saklanır",
+  n3 == 2 and n4 == 3 and a5.summary()["gold"].get("diff") == 5, (n3, n4))
 import threading
 hata = []
 

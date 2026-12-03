@@ -275,13 +275,13 @@ class Sahte(object):
     def read_gold(self, frame, teacher=None):
         return None
 
-    def coin_text(self, raw, teacher=None):
+    def coin_text(self, raw, teacher=None, color=None):
         return None
 
     def trusted(self, kind):
         return False
 
-    def line(self, raw, parsed):
+    def line(self, raw, parsed, color=None):
         self.lines.append(parsed)
 
     def gold(self, frame, v):

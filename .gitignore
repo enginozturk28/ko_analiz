@@ -6,6 +6,8 @@ oturum_devam.dat
 oturum_devam.dat.tmp
 rakam_sablon.dat
 rakam_sablon.dat.tmp
+satir_bellek.dat
+satir_bellek.dat.tmp
 esyalar.json
 *.json.tmp
 hata_kaydi.txt*
@@ -44,3 +46,5 @@ gb_yanit.json
 to_delete/
 testler/veri/
 testler/cikti/
+# OCR bileşeni paketinin üretildiği klasör (yayinla.py --tesseract-paketi; GitHub Releases'e yüklenir)
+paket_cikti/

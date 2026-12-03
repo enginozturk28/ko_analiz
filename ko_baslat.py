@@ -158,6 +158,8 @@ def run_new(args):
     eng.shell = sh
     engine.diag("sunucu 127.0.0.1:%d · tarayıcı: %s" % (srv.port, sh.browser or "bulunamadı (varsayılan tarayıcı kullanılacak)"))
     engine.diag("tesseract: %s %s" % (core.TESS_INFO["path"] or "BULUNAMADI", core.TESS_INFO["note"]))
+    if not core.TESS_INFO["path"]:                     # 5.0: OCR bileşeni exe'nin içinde gelmediyse bir kez indirilir
+        eng.ocr_ensure()
     try:
         with open(lock_path, "w", encoding="utf-8") as f:
             json.dump({"pid": os.getpid(), "port": srv.port, "token": srv.token, "build": build}, f)

@@ -121,5 +121,15 @@ check("PressNaughtyThi -> PressNaughtyThief", nb.match("PressNaughtyThi")[0] == 
 check("PressNaughtyHun -> PressNaughtyHunter", nb.match("PressNaughtyHun")[0] == ("p", "PressNaughtyHunter"), nb.match("PressNaughtyHun"))
 check("PressDreasen -> PressDreasen, PressDreas -> PressDreas", nb.match("PressDreasen")[0] == ("p", "PressDreasen") and nb.match("PressDreas")[0] == ("p", "PressDreas"))
 
+print("8) panelde kısaltılmış VE bir harfi yanlış okunmuş ad (5.0; gerçek oturum 03.12.2026: 'PressNeughtyHu')")
+for okunan, kim in (("PressNeughtyHu", "PressNaughtyHunter"), ("PressNeughtyHun", "PressNaughtyHunter"), ("PressNaughtyHvn", "PressNaughtyHunter"),
+                    ("PressNaghtyHun", "PressNaughtyHunter"), ("PressNeughtyThi", "PressNaughtyThief"), ("PressNaughtyTni", "PressNaughtyThief")):
+    check("%s -> %s" % (okunan, kim), nb.match(okunan)[0] == ("p", kim), nb.match(okunan))
+check("ikiz adlar yine ayrı kişilerdir (kısa adlara bu kural uygulanmaz)", nb.match("PressDreasen")[0] == ("p", "PressDreasen")
+      and nb.match("PressDreas")[0] == ("p", "PressDreas") and nb.match("PressDrees")[0] != ("p", "PressDreasen"), nb.match("PressDrees"))
+nb2 = core.NameBook()
+nb2.set_manual(["PressNova", "PressBoss"])
+check("bilinen uzun ad yoksa kesik okuma kimseye bağlanmaz (yeni üye olabilir)", nb2.match("PressNeughtyHu")[0] is None, nb2.match("PressNeughtyHu"))
+
 print("\nSONUÇ:", "TAMAM" if not fails else "HATA (%d): %s" % (len(fails), "; ".join(fails)))
 sys.exit(1 if fails else 0)

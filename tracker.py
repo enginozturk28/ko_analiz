@@ -35,7 +35,9 @@ class Tracker(object):
         self.itemdb = itemdb if itemdb is not None else default_itemdb()
         self.itemsb = core.ItemBook(self.itemdb.vocab())
         self.useb = core.ItemBook(self.itemdb.use_vocab())      # 'Using <iksir>' satırları yalnızca bunlarla eşlenir
-        self.log_reader = detectors.LineReader(crop_right=38)
+        # 5.0: mesaj kutusu RENK kipiyle okunur (yazı zeminden rengine göre ayrılır; bkz. detectors.LineReader). Görüntü
+        # kayıpsız değilse okuyucu kendiliğinden eski maskeye döner; 'log_color' ayarı kapalıysa hiç kullanılmaz.
+        self.log_reader = detectors.LineReader(crop_right=38, color=bool(cfg.get("log_color", True)))
         self.log_reader.on_giveup = self._save_giveup
         self._giveup_t = 0.0
         # Teşhis (4.22): işçinin son turları (başlangıç anı, süre ms, en uzun süren iş, onun süresi) ve yavaş turların
@@ -43,7 +45,16 @@ class Tracker(object):
         self.ticks = collections.deque(maxlen=80)
         self.tick_stats = {"n": 0, "slow": 0, "max_ms": 0, "max_job": "", "max_t": 0.0, "last": None}
         self._reader_reset = set()        # bölgesi Kurulum'dan değiştirilen okuyucular (bkz. regions_changed)
+        # Tesseract payı (5.0; bkz. _ocr_gate): mesaj kutusu DIŞINDAKİ okumaların Tesseract'ta geçirdiği süre ve en son ne
+        # zaman çalıştıkları. Oturumla sıfırlanmaz; işçi bağlamadan (ocr_budget) hiçbir şeyi kısıtlamaz.
+        self.ocr_budget = False
+        self._ocr = {"log": collections.deque(), "last": {}, "skip": collections.Counter(), "tick": None, "sec": 0.0, "n": 0}
+        # Ekran ortası (5.0; bkz. process_alert): t = en son okunduğu an · ocr = okuma sayısı · box = bunların kaçında
+        # pencere çerçevesi görünüyordu · skip = pencere görünmediği için okunmayan bakış · miss = çerçeve görünmediği
+        # hâlde yazının okunduğu okuma · off = kapıya bu çalışmada güvenilmiyor (her bakışta okunur)
+        self._alert = {"t": 0.0, "ocr": 0, "box": 0, "skip": 0, "miss": 0, "off": False}
         self.chat_reader = detectors.LineReader(crop_right=0)
+        self.chat_reader.follow_pitch = False                # (bkz. LineReader._pitch: ani aralık değişimi yalnızca mesaj kutusunda izlenir)
         self.hp = detectors.PartyHP()
         self.inv_reader = detectors.InventoryReader()
         self.selfbars = detectors.SelfBars()
@@ -52,6 +63,12 @@ class Tracker(object):
         self.recon_dir = None             # coin sağlamasının ham kaydının yazılacağı klasör (Raporlar/saglama)
         self.log_reader.on_text = self._digits_line
         self.log_reader.pre_text = self._digits_pre
+        # 5.0 — satır belleği (bkz. linemem): bellek nesnesini ÇALIŞMA ZAMANI bağlar (runtime.attach_observers); burada
+        # yalnızca 'bu satırı kullanıyor muyum' ölçüsü ve gölgede görülen yanılgıların kaydı bağlanır.
+        self.log_reader.judge = self._line_kind
+        self.log_reader.on_mem_issue = self._mem_issue
+        self.mem_dir = None               # gölgede belleğin yanıldığı satırların örnekleri (Raporlar/satir_golge)
+        self._mem_n = 0
         self.reset()
         self._rec_n = 0
         self._rec_dir = None
@@ -89,6 +106,95 @@ class Tracker(object):
         return {"sayi": ts["n"], "yavas": ts["slow"], "en_uzun_ms": ts["max_ms"], "en_uzun_is": ts["max_job"],
                 "en_uzun_saat": time.strftime("%H:%M:%S", time.localtime(ts["max_t"])) if ts["max_t"] else "",
                 "son_yavas": ts["last"]}
+
+    # ------------------------------------------------------------ Tesseract payı (5.0)
+    # İşçi tek sıra çalışır: bir iş Tesseract'ı beklerken mesaj kutusuna bakılamaz ve kutu o sırada kayar. Mesaj kutusu
+    # dışındaki her şey (ekran ortası yazısı, can sayısı, parti adları, karakter adı, altın, sohbet) bekleyebilir ya da
+    # bir sonraki turda okunabilir; kaçan mesaj satırı ise geri gelmez. Bu yüzden o okumaların Tesseract payı sınırlıdır:
+    #   * bir turda Tesseract zaten çalıştıysa (mesaj kutusu satırları dahil) öbür okumalar bir sonraki tura kalır;
+    #   * son OCR_WIN saniyede bu okumalar sürenin OCR_SHARE'inden fazlasını Tesseract'ta geçirdiyse yenisi başlamaz.
+    # Hiçbir okuma sonsuza dek ertelenmez: OCR_STARVE'daki süreyi dolduran okuma yine çalışır (bağlantı koptu / öldü
+    # denetimi en geç 8 saniyede bir).
+    # Hızlı bilgisayarda (çağrı ~0,1 sn) pay dolmaz: davranış 4.22 ile aynıdır. Zayıf bilgisayarda (çağrı ~0,5 sn;
+    # 2.12.2026'daki oturumda turların çoğu 2-5 sn sürmüştü) tur, mesaj kutusu + en çok bir Tesseract çağrısıdır.
+    OCR_SHARE = 0.25
+    OCR_WIN = 20.0
+    OCR_STARVE = {"alert": 8.0, "self": 12.0, "names": 30.0, "hud": 30.0, "gold": 20.0, "chat": 3.0, "board": 12.0}
+
+    def ocr_tick(self):
+        """İşçi her turun başında çağırır: 'bu turda Tesseract çalıştı mı' ölçüsü sıfırlanır ve pay sınırı açılır."""
+        self.ocr_budget = True
+        self._ocr["tick"] = core.OCR_STATS["launch"]
+
+    def _ocr_gate(self, kind, now=None):
+        """Mesaj kutusu dışındaki bir okuma şimdi Tesseract'ı çağırabilir mi? (yukarıdaki kural)"""
+        if not self.ocr_budget:
+            return True
+        now = now or time.time()
+        g = self._ocr
+        while g["log"] and now - g["log"][0][0] > self.OCR_WIN:
+            g["log"].popleft()
+        waited = now - g["last"].setdefault(kind, now)        # (ilk kez soran okuma 'aç' sayılmaz: bekleme o an başlar)
+        starve = self.OCR_STARVE.get(kind, 15.0)
+        if g["tick"] is not None and core.OCR_STATS["launch"] != g["tick"]:
+            ok = waited >= 2.0 * starve                       # bu turda Tesseract çalıştı: sıradaki tura
+        elif sum(d for _t, d in g["log"]) >= self.OCR_SHARE * self.OCR_WIN:
+            ok = waited >= starve                             # pay dolu: yalnızca süresi dolan okuma
+        else:
+            ok = True
+        if not ok:
+            g["skip"][kind] += 1
+        return ok
+
+    @staticmethod
+    def _ocr_mark():
+        """Bir okumanın başında: Tesseract sayaçlarının o anki değeri (bkz. _ocr_done)."""
+        return core.OCR_STATS["launch"], core.OCR_STATS["sec"]
+
+    def _ocr_done(self, kind, mark):
+        """Bir okuma bitti (mark: başındaki _ocr_mark). Tesseract'ı gerçekten çağırdıysa geçen süre paya yazılır
+        (sohbet okuyucusu gibi çoğu karede Tesseract'a hiç gitmeyen okumalar payı tüketmez)."""
+        now = time.time()
+        g = self._ocr
+        n, sec = core.OCR_STATS["launch"] - mark[0], max(0.0, core.OCR_STATS["sec"] - mark[1])
+        g["last"][kind] = now
+        if n > 0:
+            g["log"].append((now, sec))
+            g["sec"] += sec
+            g["n"] += n
+
+    def _ocr_call(self, kind, fn, *args):
+        """Paya tabi tek çağrı: izin yoksa fn çağrılmaz ve None döner."""
+        if not self._ocr_gate(kind):
+            return None
+        m = self._ocr_mark()
+        try:
+            return fn(*args)
+        finally:
+            self._ocr_done(kind, m)
+
+    def ocr_summary(self, now=None):
+        """durum.json için: Tesseract'ın toplam başlatılma sayısı ve süresi, mesaj kutusu dışındaki okumaların son
+        OCR_WIN saniyedeki payı (%), pay yüzünden ertelenen okumalar."""
+        now = now or time.time()
+        g = self._ocr
+        used = sum(d for t, d in list(g["log"]) if now - t <= self.OCR_WIN)
+        a = self._alert
+        return {"baslatma": int(core.OCR_STATS["launch"]), "sure_sn": round(core.OCR_STATS["sec"], 1),
+                "diger_okuma_sn": round(g["sec"], 1), "diger_okuma_sayi": g["n"],
+                "pay_yuzde": int(round(100.0 * used / self.OCR_WIN)), "ertelenen": dict(g["skip"]),
+                # ekran ortası (bkz. process_alert): okuma = Tesseract'la okunan bakış · pencereli = bunların kaçında
+                # pencere çerçevesi görünüyordu · atlanan = pencere yok diye okunmayan bakış · kacan = çerçeve
+                # görünmediği hâlde yazının okunduğu okuma (0 olmalı) · kapi: 'kapalı' = bu çalışmada her bakışta okunuyor
+                "ekran_ortasi": {"okuma": a["ocr"], "pencereli": a["box"], "atlanan": a["skip"], "kacan": a["miss"],
+                                 "kapi": "kapalı" if a["off"] else "açık"},
+                # adlar (bkz. read_main_name, _names_due): okuma = Tesseract'la okuma · ayni = yazının imzası son
+                # okumadakiyle aynı olduğu için okunmayan bakış
+                "adlar": {"karakter": {"okuma": self._hud["reads"], "ayni": self._hud["same"]},
+                          "parti": {"okuma": self._pn["reads"], "ayni": self._pn["same"]}},
+                # kendi can yazın (bkz. process_self): ayni = yazı değişmemişti · sablon = rakam okuyucu okudu ·
+                # tesseract = Tesseract okudu
+                "can_yazisi": dict(self.me_num)}
 
     @staticmethod
     def _png(path, img):
@@ -205,7 +311,10 @@ class Tracker(object):
             self.mains = []              # bu oturumda ekrandan doğrulanmış karakterlerin (hep sana ait) anahtarları
             self.pair = collections.Counter()        # 'Picked up X' + '<ad> got X' eşleşmeleri: ad -> adet (o ad sensin)
             self._last_pick = None                   # son çözülen satır 'Picked up <eşya>' ise (zaman, eşya)
-            self._hud = {"votes": collections.deque(maxlen=5), "raw": {}, "t": 0.0, "fast": True, "reads": 0}
+            # half: iki hazırlığın ilki okundu, ikincisi bir sonraki turda (5.0) · sig: adın oturduğu okumadaki yazı imzası
+            # (bkz. core.text_sig) · read_t: en son okuma · same: imza aynı olduğu için atlanan okuma sayısı
+            self._hud = {"votes": collections.deque(maxlen=5), "raw": {}, "t": 0.0, "fast": True, "reads": 0,
+                         "half": None, "sig": None, "read_t": 0.0, "same": 0}
             self._me_missing = None      # kendi adın parti panelinde görünmüyor: ne zamandır
             self._me_warned = False
             self._hp_list_warned = False
@@ -237,13 +346,20 @@ class Tracker(object):
             self._hp_low = {}
             self._hp_alarmed = set()
             # parti paneli adları: okuma zamanı, slot başına oylar, son karar (oylar eşitlenince ad gidip gelmesin)
-            self._pn = {"t": 0.0, "n": 0, "votes": {}, "last": {}, "variant": 0}
-            self.inv = {"visible": False, "used": 0, "total": 0, "seen": False, "eta": None}
+            # sig: adların oturduğu son okumadaki yazı imzaları (5.0; bkz. _names_due) · read_t: en son okuma · same: imza
+            # aynı olduğu için atlanan okuma sayısı · reads: okuma sayısı
+            self._pn = {"t": 0.0, "n": 0, "votes": {}, "last": {}, "variant": 0, "sig": None, "read_t": 0.0, "same": 0, "reads": 0}
+            # visible: envanter penceresi şu an açık · seen: bu oturumda açık görüldü · checked: bölgeye en az bir kez bakıldı
+            # · grid: ızgaranın tutan ayraç çizgileri [dikey, yatay] (5.0; bkz. detectors.InventoryReader.lattice)
+            self.inv = {"visible": False, "used": 0, "total": 0, "seen": False, "eta": None, "checked": False, "grid": None}
             self._inv_hist = collections.deque(maxlen=1500)    # (zaman, dolu slot) — dolma tahmini için
             self._inv_warned = False
             self.me = {"seen": False, "hp": None, "mp": None, "cur": None, "max": None, "t": 0.0}   # kendi can/mana
             self._hp0 = 0
             self._me_num_t = 0.0
+            # can yazısı (5.0; bkz. process_self): son okunan yazının imzası ve değeri · rakam okuyucunun son denendiği an
+            self._me_sig, self._me_nums, self._me_tpl_t = None, None, 0.0
+            self.me_num = collections.Counter()               # ayni / sablon / tesseract: can yazısı nereden geldi
             self._self_low = None
             self._self_alarmed = False
             self.coin_log = collections.deque(maxlen=80)       # (zaman, tutar): son coin satırları (canlı akış için)
@@ -268,6 +384,8 @@ class Tracker(object):
             self._hv = 0                                       # 'ağır' veriler (eşya, coin, olay) değişince artar
             self._snap_heavy = None
             self._gold_cand = None
+            self._gold_fail = 0                                # art arda Tesseract'la okunamayan / doğrulanamayan altın okuması
+            self._gold_ocr_at = 0.0                            # altın için Tesseract'ın en son çağrıldığı an
             self._gold_sig, self._gold_ok, self._gold_read_t = None, False, 0.0     # (bkz. process_gold)
             self._gold_hold = 0.0                              # alan titriyorsa bu ana kadar seyrek okunur
             self._gold_ocr_t, self._gold_ocr_v = None, 0       # Tesseract'ın bekletilen uzak değeri: ilk görüldüğü an, değer
@@ -278,6 +396,10 @@ class Tracker(object):
             # artış sayısı · fix = sağlamadan eklenen coin (net) · fix_n = ekleme sayısı (net) · over = satırı sayılıp
             # cüzdanda karşılığı görülmeyen coin (sayımdan DÜŞÜLMEZ)
             self.recon = {"wallet": 0, "counted": 0, "other": 0, "spent": 0, "n": 0, "fix": 0, "fix_n": 0, "over": 0}
+            # 5.0 — envanterin KAPALI kaldığı aralıklar (bkz. _recon_gap): n = kaç kez · sec = toplam süre · wallet = o
+            # sürelerde cüzdandaki net değişim · counted = o sürelerde satırlardan sayılan coin. Sayımı değiştirmez.
+            self.recon_gaps = {"n": 0, "sec": 0.0, "wallet": 0, "counted": 0}
+            self._gap_closed = False                           # son altın görülmesinden beri envanter kapalı görüldü mü
             self._recon_pend = 0                               # son altın görülmesinden beri sayılan coin
             self._recon_last, self._recon_shown = (0, 0.0), 0  # (fark, ne zamandır bu değerde) · arayüzde gösterilen fark
             self._recon_base = 0                               # adımlanmış son oturmuş fark (bkz. _recon_fix)
@@ -307,7 +429,7 @@ class Tracker(object):
     # hafızası) kaydedilmez: uygulama kapalıyken oyun değişmiştir; devam edince yeniden okunur.
     _STATE_KEYS = ("coins", "coin_lines", "coin_bad", "events", "main_key", "main_src", "mains", "pair", "ref", "ref_auto",
                    "coin_log", "coin_est", "hourly_coin_est", "hourly_coin", "hourly_mobs", "coin_b", "est_b", "gold",
-                   "drop_log", "uses", "hammers", "paused_total", "started", "recon", "recon_log")
+                   "drop_log", "uses", "hammers", "paused_total", "started", "recon", "recon_log", "recon_gaps")
 
     def dump_state(self):
         """Oturumu kaldığı yerden sürdürmek için gereken her şey (bkz. load_state). Yalnızca yalın türler içerir
@@ -429,6 +551,9 @@ class Tracker(object):
             self.log_reader.gaps = int(d.get("gaps") or 0)
             r = d.get("recon") if isinstance(d.get("recon"), dict) else {}        # (4.18 kayıtlarında yok)
             self.recon = {k: int(r.get(k) or 0) for k in ("wallet", "counted", "other", "spent", "n", "fix", "fix_n", "over")}
+            g = d.get("recon_gaps") if isinstance(d.get("recon_gaps"), dict) else {}       # (4.22 ve öncesinin kayıtlarında yok)
+            self.recon_gaps = {"n": int(g.get("n") or 0), "sec": float(g.get("sec") or 0.0),
+                               "wallet": int(g.get("wallet") or 0), "counted": int(g.get("counted") or 0)}
             self._recon_shown = self.recon["wallet"] - self.recon["counted"]
             self._recon_last = (self._recon_shown, 0.0)
             self._recon_base = self._recon_shown             # kayıttaki fark yeniden adımlanmaz (eski fark sonradan eklenmez)
@@ -585,6 +710,13 @@ class Tracker(object):
     GOLD_OCR_WAIT = 60.0             # ... aynı değer bu kadar sn boyunca okunmaya devam ederse kabul edilir
     GOLD_RETRY = 2.0                 # okunamayan alan (örtülü / envanter kapalı) bu kadar sn sonra yeniden denenir
     GOLD_SEEN_GAP = 10.0             # altın bu kadar sn'dir görülmüyorsa aradaki değişim sağlamaya katılmaz
+    GOLD_RETRY_MAX = 60.0            # art arda okunamayan alan en seyrek bu aralıkla denenir
+
+    def _gold_wait(self):
+        """Tesseract'la art arda okunamayan / doğrulanamayan altın alanı bir sonraki denemeden önce ne kadar bekletilir:
+        ilk başarısızlıkta beklenmez (ilk değer ikinci bakışta doğrulanır), sonra 2, 4, 8 ... en çok GOLD_RETRY_MAX sn."""
+        n = self._gold_fail
+        return 0.0 if n <= 1 else min(self.GOLD_RETRY_MAX, self.GOLD_RETRY * (2 ** (n - 2)))
 
     def process_gold(self, frame):
         """Envanterdeki altını okur: net bakiye değişimi = şimdi - başlangıç (harcamalar dahil).
@@ -602,8 +734,17 @@ class Tracker(object):
         Okuyucu hazırken bir görüntüyü OKUYAMIYORSA alan olağan dışıdır (üstü örtülü, yarım çizilmiş): o anda
         Tesseract'ın okuduğu, son değerden UZAK değer (GOLD_OCR_JUMP) hemen kabul edilmez. Okuyucu yeniden okuyunca
         onun değeri geçer; okuyucu GOLD_OCR_WAIT boyunca hiç okuyamaz ve Tesseract aynı değeri okumayı sürdürürse
-        (gerçekten yeni bir yazı biçimi) Tesseract'ın değeri kabul edilir ve okuyucu ondan öğrenir."""
-        if not self.on("gold_enabled") or (self.on("inv_enabled") and self.inv.get("seen") and not self.inv.get("visible")):
+        (gerçekten yeni bir yazı biçimi) Tesseract'ın değeri kabul edilir ve okuyucu ondan öğrenir.
+
+        5.0: envanter penceresi AÇIK DEĞİLSE alana hiç bakılmaz (orada oyun dünyası vardır). 4.22'ye kadar yalnızca
+        'envanter bu oturumda görüldüyse ve şimdi görünmüyorsa' atlanıyordu, 'görünüyor' kararı da koyu sahnede
+        yanılıyordu: kapalı envanterde her tur üç Tesseract süreci başlatılıyordu (bkz. detectors.InventoryReader).
+        Açıkken okunamayan / değeri doğrulanamayan alan da giderek SEYREK denenir (2 sn, 4, 8 ... en çok 60 sn):
+        4.22'de yeniden deneme aralığı 2 sn'ydi; turun kendisi 2 sn'yi aşınca (zayıf bilgisayar) her tur deneniyordu.
+        Tesseract'a düşen okuma, mesaj kutusu dışındaki okumaların ortak payına tabidir (bkz. _ocr_gate)."""
+        if not self.on("gold_enabled"):
+            return
+        if self.inv.get("checked") and not self.inv.get("visible"):
             return
         now = time.time()
         try:
@@ -617,16 +758,28 @@ class Tracker(object):
         if (self._gold_sig is None or now < self._gold_hold) and now - self._gold_read_t < self.GOLD_RETRY:
             return        # az önce okunamadı (alan örtülü / envanter kapalı) ya da alan titriyor: eski sıklıkla yetin
         d = self.digits
-        v = d.read_gold(frame, core.read_gold) if d is not None else None      # 4.20: önce şablonlar
+        # 4.20: önce şablonlar (denetim okuması Tesseract'tır: payı doluysa o seferlik atlanır)
+        v = d.read_gold(frame, lambda fr: self._ocr_call("gold", core.read_gold, fr)) if d is not None else None
         tpl = v is not None
         if not tpl:
-            v = core.read_gold(frame)
+            if now - self._gold_ocr_at < self._gold_wait():
+                return        # Tesseract art arda okuyamadı: seyrek denenir (şablon her bakışta yeniden denenir: ~2 ms)
+            if not self._ocr_gate("gold", now):
+                return                                        # Tesseract payı dolu: bir sonraki turda yeniden bakılır
+            self._gold_ocr_at = now
+            m = self._ocr_mark()
+            try:
+                v = core.read_gold(frame)
+            finally:
+                self._ocr_done("gold", m)
         self._gold_read_t = now
         if v is None:
             self._gold_sig = None
+            self._gold_fail += 1
             return
         with self.lock:
             last = self.gold["now"]
+            prev = self._gold_cand
             # tek okumaya güvenme: ilk değer ve büyük sıçramalar iki kez üst üste aynı okunmalı
             ok = (self._gold_cand is not None and abs(v - self._gold_cand) <= max(2000, self._gold_cand // 200)) \
                 or (last is not None and abs(v - last) <= 300000)
@@ -650,6 +803,13 @@ class Tracker(object):
                 # süreci başlatmak 4.18'den DAHA ağır olurdu; bir süre eski sıklığa (GOLD_RETRY) dönülür.
                 self._gold_hold = now + 30.0
             self._gold_sig, self._gold_ok = sig, bool(ok)
+            # 5.0: Tesseract'ın okuduğu, doğrulanmayan ve bir önceki okumayla da TUTMAYAN değer 'başarısız' sayılır (alanda
+            # sayı yok, her bakışta başka bir şey okunuyor). İlk değer bir sonraki bakışta doğrulanır, uzak ama tutarlı
+            # değer GOLD_OCR_WAIT boyunca bekletilir: bunlar başarısızlık değildir. (bkz. _gold_wait)
+            if tpl or ok:
+                self._gold_fail = 0
+            elif prev is None or abs(v - prev) > max(2000, prev // 200):
+                self._gold_fail += 1
             if not ok:
                 return
             if self.gold["start"] is None:
@@ -715,7 +875,39 @@ class Tracker(object):
                     self._recon_ctx = now
                 else:
                     r["other"] += d
+        elif seen > 0:
+            self._recon_gap(now, seen, pend, self.gold["now"] if last is None else last, self.gold["now"] if v is None else v)
         self._recon_mark(now)
+
+    GAP_MIN = 60.0                   # bundan kısa süren kapanmalar (onay kutusu, kısa bir pencere) ayrıca bildirilmez
+
+    def _recon_gap(self, now, seen, pend, last, v):
+        """Altın uzun bir aradan sonra yeniden görüldü (kilit altında): envanter KAPALIYDI. O sürede cüzdandaki değişim
+        ile satırlardan sayılan coin karşılaştırılır ve bildirilir; sayıma DOKUNULMAZ (arada satış ya da harcama yapılmış
+        olabilir: hangisi olduğu bilinemez). AFK farmda Genie, Transformation Scroll basınca envanteri kapatır; pencere
+        kapalıyken coin ve drop mesaj kutusundan sayılmaya devam eder, bu karşılaştırma o sayımın sağlamasıdır.
+        (Duraklatma da aradır ama orada satır sayılmaz: pause() 'en son görülme'yi sıfırlar, buraya gelinmez.)"""
+        dur = now - seen
+        if dur < self.GAP_MIN or last is None or v is None:
+            return
+        d = int(v) - int(last)
+        g = self.recon_gaps
+        g["n"] += 1
+        g["sec"] += dur
+        g["wallet"] += d
+        g["counted"] += int(pend)
+        diff = d - int(pend)
+        recent = [a for _t, a in self.coin_log][-20:]
+        big = diff > max(3000, 4 * max(recent) if recent else 0, 0.05 * max(d, 0))
+        closed, self._gap_closed = self._gap_closed, False     # arada envanter kapalı görüldü mü (yoksa alan örtülüydü)
+        msg = "%s: o sürede cüzdan %s%s, satırlardan sayılan coin %s" % (
+            ("Envanter yeniden açıldı (%s kapalıydı)" if closed else "Altın yeniden okundu (%s okunamadı)") % core.fmt_dur(dur),
+            "+" if d >= 0 else "−", core.fmt_int(abs(d)), core.fmt_int(pend))
+        if big:
+            msg += (" · fark +%s: arada satış yapmadıysan bu kadar coin'in satırı okunamadı (drop satırları da kaçmış "
+                    "olabilir)" % core.fmt_int(diff))
+        self.log("envanter", msg, "warn" if big else "info")
+        self._dirty()
 
     RECON_SETTLE = 3.0               # fark bu kadar sn değişmeden kalınca 'gösterilen fark' olur
 
@@ -884,16 +1076,49 @@ class Tracker(object):
         """Mesaj kutusundan Tesseract'la okunan her satır: rakam okuyucu aynı satırı kendisi de okur (karşılaştırır, öğrenir)."""
         sh = self.digits
         if sh is not None:
-            sh.line(raw, core.parse_line(text))
+            sh.line(raw, core.parse_line(text), color=self.log_reader.coin_color())
 
     def _digits_pre(self, raw, blue):
         """Mesaj kutusunda yeni bir satır, Tesseract'a gitmeden ÖNCE (4.20): coin satırıysa ve rakam okuyucu tutarı
         şablonlardan kesin okuyorsa satırın metnini döner; o satır için Tesseract çağrılmaz. Değilse None: satır eskisi
-        gibi Tesseract'la okunur. (Coin satırı mavidir; mavi olmayan satırlara bakılmaz.)"""
+        gibi Tesseract'la okunur. (Coin satırı mavidir; mavi olmayan satırlara bakılmaz.)
+        5.0: okuyucu renk kipindeyken rakamlar yazının RENGİNDEN ayrılır (bkz. digits.ink_color): karartılmamış kutunun
+        arkasındaki sahne tutarın okunmasını bozmaz."""
         sh = self.digits
         if sh is None or not blue:
             return None
-        return sh.coin_text(raw, self._digits_teacher)
+        return sh.coin_text(raw, self._digits_teacher, color=self.log_reader.coin_color())
+
+    def _line_kind(self, text):
+        """Satır belleği için: takipçi bu satırı kullanıyor mu? 'coin' (tutarı her seferinde başka: ezberlenmez) ·
+        'useful' (drop, 'Picked up <eşya>', 'Using ...', Genie, envanter dolu yazısı) · 'noise' (hiçbir yerde kullanılmaz)."""
+        p = core.parse_line(text, self.names.score)
+        if p:
+            return "coin" if p[0] in ("coin", "coin_bad") else "useful"
+        if detectors.parse_use(text) or detectors.parse_genie(text):
+            return "useful"
+        low = (text or "").lower()
+        if any(core.fuzzy_find(low, kw, 0.85) for kw in self._inv_keywords()):
+            return "useful"
+        return "noise"
+
+    MEM_KEEP = 40                    # gölgede saklanan yanılgı örneği sayısı
+
+    def _mem_issue(self, kind, cls, m, guess, text):
+        """Gölge kipte satır belleği yanıldı: 'diff' (bellekteki metin Tesseract'ın okuduğundan farklı) ya da 'skip' (yok
+        sayacaktı ama satır işe yarıyordu). Satırın maskesi ve iki metin Raporlar/satir_golge altına yazılır."""
+        if not self.mem_dir or self._mem_n >= self.MEM_KEEP:
+            return
+        try:
+            os.makedirs(self.mem_dir, exist_ok=True)
+            self._mem_n += 1
+            name = "%s_%s_%03d" % (datetime.datetime.now().strftime("%Y%m%d_%H%M%S"), kind, self._mem_n)
+            self._png(os.path.join(self.mem_dir, name + ".png"), (m.astype(np.uint8) * 255))
+            with open(os.path.join(self.mem_dir, "farklar.jsonl"), "a", encoding="utf-8") as f:
+                f.write(json.dumps({"t": round(time.time(), 2), "tur": kind, "renk": int(cls), "bellek": guess, "okunan": text,
+                                    "dosya": name + ".png"}, ensure_ascii=False) + "\n")
+        except Exception:
+            self.mem_dir = None
 
     @staticmethod
     def _digits_teacher(raw):
@@ -1358,7 +1583,9 @@ class Tracker(object):
         return [k.strip().lower() for k in re.split(r"[|\n]", self.cfg.get("inv_keywords") or "") if len(k.strip()) >= 4]
 
     def _check_inventory(self, text, now):
-        if not self.on("inv_enabled") or not self.on("inv_msg", False) or not text:
+        """'Envanter dolu' yazısı (mesaj kutusu satırı / ekran ortası). 'inv_msg' ayarı kapalıyken de, envanter penceresi
+        AÇIK DEĞİLSE bakılır (5.0): pencere kapalıyken slotlar sayılamaz, doluluğun tek işareti bu yazıdır."""
+        if not self.on("inv_enabled") or not text or not (self.on("inv_msg", False) or not self.inv.get("visible")):
             return
         low = text.lower()
         for kw in self._inv_keywords():
@@ -1371,8 +1598,12 @@ class Tracker(object):
                 return
 
     def process_inventory(self, frame):
-        """Envanter penceresindeki dolu slotları sayar; 'boş slot <= ayar' olunca uyarır."""
-        if not self.on("inv_enabled"):
+        """Envanter penceresi açık mı; açıksa dolu slotları sayar ve 'boş slot <= ayar' olunca uyarır.
+        5.0: 'açık mı' kararı ızgaranın ayraç çizgilerinden verilir (bkz. detectors.InventoryReader.lattice) ve altın
+        okumasının da ölçüsüdür (process_gold): 'inv_enabled' kapalıyken de, altın okunuyorsa, yalnızca bu karar için
+        çağrılır (slot sayılmaz, uyarı verilmez)."""
+        count = self.on("inv_enabled")
+        if not count and not self.on("gold_enabled"):
             return
         cols, rows = int(self.cfg.get("inv_cols", 7)), int(self.cfg.get("inv_rows", 4))
         if (self.inv_reader.cols, self.inv_reader.rows) != (cols, rows):
@@ -1384,18 +1615,28 @@ class Tracker(object):
                          round(self.inv["eta"] / 60.0) if self.inv.get("eta") else None)
         with self.lock:
             before = shown()
+            self.inv.update(checked=True, grid=r.get("lattice"))
             if not r["visible"]:
                 self.inv["visible"] = False
+                self._gap_closed = True                       # (bkz. _recon_gap: altın bu yüzden görülemiyor)
                 self._inv_full_n = 0
                 self._inv_hidden_since = self._inv_hidden_since or now
-                if self.inv["seen"] and not self._inv_hidden_logged and now - self._inv_hidden_since > 30:
+                # (bu oturumda hiç açık görülmediyse biraz daha beklenir: takip, envanter açılmadan başlatılmış olabilir)
+                if count and not self._inv_hidden_logged and now - self._inv_hidden_since > (30 if self.inv["seen"] else 90):
                     self._inv_hidden_logged = True
-                    self.log("envanter", "Envanter penceresi görünmüyor — envanter takibi yapılamıyor (oyunda envanteri aç)")
+                    self.log("envanter", "Envanter penceresi kapalı: altın, sağlama ve doluluk izlenemiyor; coin ve drop sayımı "
+                                         "mesaj kutusundan sürüyor (Genie, Transformation Scroll basınca envanteri kapatır)")
                 if shown() != before:
                     self.version += 1
                 return
+            if not count:                                     # yalnızca 'açık mı' soruldu
+                if not self.inv["visible"]:
+                    self.inv["visible"] = True
+                    self.version += 1
+                self._inv_hidden_since, self._inv_hidden_logged = None, False
+                return
             if self._inv_hidden_logged:
-                self.log("envanter", "Envanter penceresi yeniden görünüyor")
+                self.log("envanter", "Envanter penceresi yeniden açıldı")
             self._inv_hidden_since, self._inv_hidden_logged = None, False
             if r["used"] != self.inv["used"] or not self.inv["visible"]:
                 self._recon_row("i", r["used"], now)          # (satış / takas: dolu slot azalırken altın artar)
@@ -1446,7 +1687,13 @@ class Tracker(object):
         if "chat" in self._reader_reset:                      # bölge Kurulum'dan değişti (bkz. regions_changed)
             self._reader_reset.discard("chat")
             self.chat_reader.reset(grid=True)
-        lines = self.chat_reader.read(frame, lambda blue: True)
+        if not self._ocr_gate("chat"):
+            return False                                      # Tesseract payı dolu: sohbet bir sonraki turda (5.0)
+        m = self._ocr_mark()
+        try:
+            lines = self.chat_reader.read(frame, lambda blue: True)
+        finally:
+            self._ocr_done("chat", m)
         self.dbg["chat"] = self.chat_reader.stats["ocr"]
         self._save_lines("sohbet", [t for _b, t in lines])
         now = time.time()
@@ -1481,6 +1728,8 @@ class Tracker(object):
         self._recon_flush(now)
         if self.digits is not None:
             self.digits.flush()
+        if self.log_reader.memory is not None:
+            self.log_reader.memory.flush()
         mins = int(self.cfg.get("genie_minutes", 5) or 5)
         with self.lock:
             if not self.ended:
@@ -1509,7 +1758,19 @@ class Tracker(object):
         max_slots = 8 if panel else max(2, min(8, max(self.party_now or 0, self.ref)))
         slots = self.hp.analyze(frame, max_slots)
         now = time.time()
-        raw_names = self.hp.read_names(frame, slots, variant=self._pn["variant"]) if self._names_due(slots, now) else None
+        raw_names = None
+        if self._names_due(slots, now, frame):
+            if self._ocr_gate("names", now):
+                m = self._ocr_mark()
+                try:
+                    raw_names = self.hp.read_names(frame, slots, variant=self._pn["variant"])
+                finally:
+                    self._ocr_done("names", m)
+                # bu okumanın yazı imzaları: adlar oturunca, imza değişmedikçe yeniden okunmaz (bkz. _names_due)
+                self._pn.update(sig=self.hp.name_sigs(frame, slots), read_t=now, reads=self._pn["reads"] + 1)
+            else:                                             # Tesseract payı dolu: adlar bir sonraki çağrıda okunur
+                self._pn["t"] = 0.0
+                self._pn["variant"] ^= 1
         thr = int(self.cfg.get("hp_threshold", 30))
         secs = float(self.cfg.get("hp_seconds", 3))
         alarms = self.on("hp_enabled")
@@ -1592,17 +1853,29 @@ class Tracker(object):
                      % (self.main_display(), ", ".join(m["name"] for m in members)))
 
     # --------------------------------------------------- parti paneli adları (oylama)
-    def _names_due(self, slots, now):
-        """Parti adları şimdi (yeniden) okunsun mu? Adlar belirsizken 2,5 sn'de bir, oturunca 15 sn'de bir okunur.
-        Kişi sayısı değişince oylar sıfırlanır (biri çıkınca alttakiler yukarı kayar)."""
+    NAMES_FORCE = 120.0              # adların yazısı değişmese de en geç bu kadar saniyede bir yeniden okunur
+
+    def _names_due(self, slots, now, frame=None):
+        """Parti adları şimdi (yeniden) okunsun mu? Adlar belirsizken 2,5 sn'de bir, oturunca 15 sn'de bir BAKILIR.
+        Kişi sayısı değişince oylar sıfırlanır (biri çıkınca alttakiler yukarı kayar).
+        5.0: adlar oturmuşsa ve hepsinin yazı imzası (bkz. detectors.PartyHP.name_sigs) son okumadakiyle aynıysa
+        Tesseract çağrılmaz. Slottaki üye değişirse (biri çıkıp yerine başkası girdi, sen başka karakterle girdin) imza
+        değişir ve adlar hemen okunur. (4.22: oturmuş adlar da 15 saniyede bir yeniden okunuyordu.)"""
         pn = self._pn
         if not slots:
             return False
         if len(slots) != pn["n"]:
-            pn.update(n=len(slots), votes={}, last={}, t=0.0)
-        settled = all(self._slot_choice(s["slot"])[2] for s in slots)
+            pn.update(n=len(slots), votes={}, last={}, t=0.0, sig=None)
+        ch = [self._slot_choice(s["slot"]) for s in slots]
+        settled = all(c[2] for c in ch)
         if now - pn["t"] < (15.0 if settled else 2.5):
             return False
+        # (adı hâlâ çözülememiş üye varsa okumalar sürer: farklı karelerden gelen okumalar oylamayı ilerletir)
+        if settled and all(c[0] is not None or c[1] is not None for c in ch) and pn["sig"] is not None                 and now - pn["read_t"] < self.NAMES_FORCE:
+            if self.hp.name_sigs(frame, slots, pn["sig"]) == pn["sig"]:
+                pn["t"] = now
+                pn["same"] += 1
+                return False
         pn["t"] = now
         pn["variant"] ^= 1
         return True
@@ -1800,10 +2073,35 @@ class Tracker(object):
         if slots:
             px = float(slots[0]["pct"]) if slots[0]["bar"] else 0.0
             low_px = 1.0 <= px < thr and self.on("self_hp_enabled", True) and not self._self_alarmed
-            # 'şimdi/en çok' yazısı: gösterim için seyrek okunur; bar 'düşük' diyorsa uyarıdan önce yazıyla doğrulanır
-            if now - self._me_num_t >= (0.0 if low_px else 4.0):
-                self._me_num_t = now
-                nums = self.selfbars.numbers(frame)
+            # 'şimdi/en çok' yazısı: gösterim içindir; bar 'düşük' diyorsa uyarıdan önce yazıyla doğrulanır. 5.0'da sırayla:
+            #   1) yazının pikselleri son okunan yazıyla aynıysa değer de aynıdır: hiçbir şey okunmaz
+            #   2) rakam okuyucu (şekilleri öğrendiyse): Tesseract'sız, en çok saniyede bir (bar 'düşük' diyorsa hemen)
+            #   3) Tesseract (okuyucu hazır değil / emin değil): 4.22'deki gibi 4 saniyede bir ve paya tabi; bar 'düşük'
+            #      diyorsa beklemez (uyarıdan önceki doğrulama ertelenemez). Okuyucu bu okumadan öğrenir.
+            # (4.22: değişsin değişmesin 4 saniyede bir Tesseract; bar düşükken her turda.)
+            grey = self.selfbars.number_image(frame)
+            sig = (grey.shape, (grey >= 160).tobytes()) if grey is not None else None
+            d = self.digits
+            if sig is not None and sig == self._me_sig and self._me_nums is not None:
+                nums = self._me_nums
+                self.me_num["ayni"] += 1
+            else:
+                if d is not None and grey is not None and (low_px or now - self._me_tpl_t >= 1.0):
+                    self._me_tpl_t = now
+                    nums = d.read_hp(grey, lambda g: self._ocr_call("self", self.selfbars.numbers, frame))
+                    self.me_num["sablon"] += nums is not None
+                if nums is None and now - self._me_num_t >= (0.0 if low_px else 4.0) and (low_px or self._ocr_gate("self", now)):
+                    self._me_num_t = now
+                    m = self._ocr_mark()
+                    try:
+                        nums = self.selfbars.numbers(frame)
+                    finally:
+                        self._ocr_done("self", m)
+                    self.me_num["tesseract"] += 1
+                    if nums and d is not None and grey is not None:
+                        d.hp(grey, nums)
+                if nums:
+                    self._me_sig, self._me_nums = sig, nums
         with self.lock:
             if not slots:
                 if self.me["seen"] and now - self.me["t"] > 5:
@@ -1844,8 +2142,14 @@ class Tracker(object):
 
     # ------------------------------------------------------------ parti
     def process_board(self, frame):
-        """Party War Board (eski yöntem; party_source = "board" iken)."""
-        n, idx = core.read_board(frame)
+        """Party War Board (eski yöntem; party_source = "board" iken). Dönüş False: Tesseract payı dolu, okunmadı."""
+        if not self._ocr_gate("board"):
+            return False
+        m = self._ocr_mark()
+        try:
+            n, idx = core.read_board(frame)
+        finally:
+            self._ocr_done("board", m)
         now = time.time()
         with self.lock:
             self._apply_manual()
@@ -1919,10 +2223,43 @@ class Tracker(object):
             self.log(key, msg.split(" (")[0] + " durumu sona erdi")
 
     # ------------------------------------------------------- ölüm / dc
+    # 5.0 — ekran ortası yalnızca oyunun onay penceresi görünürken okunur (bkz. detectors.dialog_frame). Pencere
+    # görünmüyorken de ALERT_IDLE saniyede bir okunur: çerçevenin tanınmadığı bir düzen (çok büyük arayüz ölçeği, elle
+    # daraltılmış bölge) olursa bağlantı kopması yine yakalanır, yalnızca en çok bu kadar gecikir. Böyle bir okuma
+    # pencereyi bulursa (çerçeve tanınmadığı hâlde yazı okundu) kapıya o çalışmada bir daha güvenilmez: eskisi gibi her
+    # seferinde okunur. Yazı bir kez görüldükten sonra durum bitene kadar her seferinde okunur ('bitti' kararını
+    # yalnızca okuma verir).
+    ALERT_IDLE = 20.0
+
     def process_alert(self, frame):
-        txt = core.ocr_text(core.prep_for_ocr(frame, 2), psm=6)
+        """Ekran ortasındaki yazı: bağlantı koptu / öldün. Dönüş False: Tesseract payı dolu olduğu için bu tur okunmadı
+        (işçi bir sonraki turda yeniden çağırır; bkz. _ocr_gate)."""
+        now = time.time()
+        a = self._alert
+        try:
+            box = detectors.dialog_frame(frame, self.cfg.get("ui_scale"))[0]
+        except Exception:
+            box = True                                        # (ölçülemedi: eskisi gibi oku)
+        active = bool(self._pos["dc"] or self._pos["dead"]
+                      or any("dialog" in self._flags.get(k, ()) for k in ("dc", "dead")))
+        if not (box or active or a["off"] or now - a["t"] >= self.ALERT_IDLE):
+            a["skip"] += 1
+            return None
+        if not self._ocr_gate("alert"):
+            return False
+        m = self._ocr_mark()
+        try:
+            txt = core.ocr_text(core.prep_for_ocr(frame, 2), psm=6)
+        finally:
+            self._ocr_done("alert", m)
         dc, dead = core.alert_flags(txt)
         now = time.time()
+        a["t"] = now
+        a["ocr"] += 1
+        a["box"] += bool(box)
+        if (dc or dead) and not box:
+            a["miss"] += 1
+            a["off"] = True
         with self.lock:
             self._check_inventory(txt, now)
             for key, val, msg, opt in (("dc", dc, "BAĞLANTI KOPTU (disconnect)", "alarm_dc"),
@@ -1971,6 +2308,10 @@ class Tracker(object):
     # (3) Ayarlar'daki ad — yalnızca başlangıç tahmini.
     HUD_NEED = 2                     # aynı ad en az bu kadar okumada görülünce doğrulanır
     HUD_FAST, HUD_SLOW = 1.0, 15.0   # okuma aralığı (sn): ad oturana / değişene kadar sık, sonra seyrek
+    # 5.0: ad oturduktan sonra satıra yine HUD_SLOW'da bir BAKILIR ama yazının imzası (bkz. core.text_sig) son okumadakiyle
+    # aynıysa Tesseract çağrılmaz; imza değişince (başka karakter, seviye atlama) hemen okunur. İmza aynı kalsa da en geç
+    # HUD_FORCE saniyede bir yeniden okunur. (4.22: 15 saniyede bir, her seferinde iki Tesseract çağrısı.)
+    HUD_FORCE = 300.0
     PAIR_MIN, PAIR_SHARE = 3, 0.8    # eşleşme kanıtı: en az bu kadar eşleşme ve eşleşmelerin bu oranı aynı adda
     PAIR_GAP = 3.0                   # 'Picked up' ile ardındaki 'got' satırı arasında en çok bu kadar saniye
 
@@ -1980,12 +2321,44 @@ class Tracker(object):
         return (now or time.time()) - h["t"] >= (self.HUD_FAST if h["fast"] else self.HUD_SLOW)
 
     def read_main_name(self, frame):
-        """Sol üstteki ad satırını okur ve oylar; ad doğrulanınca (ya da değişince) karakteri belirler."""
-        names = core.read_hud_all(frame)                     # OCR (kilit dışında)
+        """Sol üstteki ad satırını okur ve oylar; ad doğrulanınca (ya da değişince) karakteri belirler.
+        Dönüş False: okuma bitmedi ('zamanı geldi' kalır; bir sonraki turda yeniden): Tesseract payı doluydu ya da iki
+        hazırlığın yalnızca ilki okundu. Dönüş None: okundu ya da okumaya gerek yoktu (yazı aynı)."""
+        h = self._hud
+        now = time.time()
+        if not h["fast"] and h["sig"] is not None and h["half"] is None and now - h["read_t"] < self.HUD_FORCE:
+            try:
+                same = core.text_sig(frame, h["sig"][0]) == h["sig"]
+            except Exception:
+                same = False
+            if same:                                         # satırdaki yazı, adın oturduğu okumadakiyle aynı
+                with self.lock:
+                    h["t"] = now
+                    h["same"] += 1
+                return None
+        if not self._ocr_gate("hud"):
+            return False
+        # İki hazırlık art arda iki turda okunur (her turda en çok bir Tesseract çağrısı): ilki saklanır ve 'zamanı
+        # geldi' kalır; ikincisi okununca ikisi birlikte, 4.22'deki gibi oylanır.
+        first = h["half"]
+        m = self._ocr_mark()
+        try:
+            got = core.read_hud_all(frame, 0 if first is None else 1)     # OCR (kilit dışında)
+        finally:
+            self._ocr_done("hud", m)
+        if first is None and len(got) == 1:
+            h["half"] = (got[0],)
+            return False
+        h["half"] = None
+        names = list(first or ()) + list(got)
+        try:
+            sig = core.text_sig(frame)
+        except Exception:
+            sig = None
         with self.lock:
-            h = self._hud
-            h["t"] = time.time()
+            h["t"] = h["read_t"] = time.time()
             h["reads"] += 1
+            h["sig"] = None
             toks = [self._hud_token(n) for n in names if n]
             if not toks:                                     # okunamadı: ad henüz bilinmiyorsa yarım dakika sık dene
                 h["fast"] = self.main_src != "ekran" and h["reads"] < 30
@@ -2003,6 +2376,8 @@ class Tracker(object):
                     if c[0][0] != key:                       # (yeni açılan kişi: oylar artık onun anahtarını göstersin)
                         h["votes"] = collections.deque((key if v == c[0][0] else v for v in h["votes"]), maxlen=h["votes"].maxlen)
             h["fast"] = cur is None or self._hud_token(tok[1])[0] != cur
+            if not h["fast"]:                                # ad oturdu ve bu okuma da onu gösteriyor: imzası saklanır
+                h["sig"] = sig
 
     def _hud_token(self, raw):
         """Ad satırından okunan ad -> (oy anahtarı, okunan yazım). Bilinen bir üyenin adıysa (neredeyse birebir) o
@@ -2143,6 +2518,8 @@ class Tracker(object):
             self._recon_flush(self.ended, force=True)
         if self.digits is not None:
             self.digits.flush(force=True)
+        if self.log_reader.memory is not None:
+            self.log_reader.memory.flush(force=True)
 
     def active_alarms(self):
         """Şu an süren ve açık olan uyarılar (arayüz ve durum dosyası için)."""
@@ -2200,6 +2577,7 @@ class Tracker(object):
                 "gold_start": self.gold["start"], "gold_now": self.gold["now"],
                 "gold_net": (self.gold["now"] - self.gold["start"]) if self.gold["start"] is not None else None,
                 "recon": self.recon_summary(now),
+                "recon_gaps": dict(self.recon_gaps),         # envanterin kapalı kaldığı aralıklar (5.0; bkz. _recon_gap)
                 "recon_feed": list(self.recon_log),          # (an, tutar): sağlamadan eklenen coin (canlı akış)
                 "digits": self.digits.summary() if self.digits is not None else None,
             })
@@ -2356,16 +2734,19 @@ class Tracker(object):
         s = self.snapshot()
         now = time.time()
         return {
-            "surum": core.VERSION, "guncelleme": datetime.datetime.now().isoformat(timespec="seconds"),
+            "surum": core.VERSION, "yapi": core.BUILD, "guncelleme": datetime.datetime.now().isoformat(timespec="seconds"),
             "zaman": int(now), "calisiyor": running, "duraklatildi": s["paused"], "spot": s["spot"],
             "kaynak": s["dbg"].get("source"), "yakalama": s["dbg"].get("capture", ""),
             "uyari": s["dbg"].get("warn") or "",
             "oyun_kare_hizi": s["dbg"].get("fps_game", {}),
             "log_okuma": {k: self.log_reader.stats.get(k) for k in ("rows", "pitch", "align_fail", "giveup", "partial", "held",
-                                                                    "cut", "late", "veto", "skipped", "ocr", "tpl", "scroll")},
+                                                                    "cut", "late", "veto", "skipped", "ocr", "tpl", "scroll",
+                                                                    "regrid")},
             # 4.22 (teşhis): işçinin turları — yavaş tur sayısı, en uzun tur ve o turda en uzun süren iş; son bir saatte
             # mesaj kutusunda kaç kez hizalamadan vazgeçildi (bkz. Tracker.note_tick, _read_health)
             "tur": self.tick_summary(),
+            # 5.0 (teşhis): Tesseract'ın başlatılma sayısı ve süresi; mesaj kutusu dışındaki okumaların payı ve ertelenenler
+            "tesseract": self.ocr_summary(now),
             "vazgecme_son_saat": sum(1 for t in list(self._giveups_h) if now - t <= self.READ_SLOW_WIN),
             "bolge_log": list((self.cfg.get("regions") or {}).get("log") or []),
             "arayuz_olcegi": self.cfg.get("ui_scale"), "goruntu_boyutu": list(self.cfg.get("regions_size") or []),
@@ -2382,8 +2763,14 @@ class Tracker(object):
                       "genie_kapali": s["state"]["genie"], "envanter_dolu": s["state"]["inv"],
                       "can_dusuk": s["state"]["hp"]},
             "karakter": s["main"],
+            # (5.0: kafes = ızgaranın tutan ayraç çizgileri [dikey, yatay]; açık envanterde [6, 3] · gorulmus = bu oturumda
+            # açık görüldü · kapali_* = envanterin kapalı kaldığı aralıklar: kaç kez, toplam dakika, o sürelerde cüzdandaki
+            # değişim ve satırlardan sayılan coin)
             "envanter": {"dolu": s["inv"]["used"], "toplam": s["inv"]["total"], "gorunur": s["inv"]["visible"],
-                         "dolmasina_dk": round(s["inv"]["eta"] / 60.0) if s["inv"].get("eta") else None},
+                         "dolmasina_dk": round(s["inv"]["eta"] / 60.0) if s["inv"].get("eta") else None,
+                         "kafes": s["inv"].get("grid"), "gorulmus": bool(s["inv"].get("seen")),
+                         "kapali_sayi": s["recon_gaps"]["n"], "kapali_dk": int(round(s["recon_gaps"]["sec"] / 60.0)),
+                         "kapali_cuzdan": s["recon_gaps"]["wallet"], "kapali_sayilan": s["recon_gaps"]["counted"]},
             "parti": {"solo": s["solo"], "sayi": s["party_now"], "referans": s["ref"],
                       "canlar": [{"ad": m["name"], "can": m["pct"]} for m in s["party_hp"]]},
             "genie": {k: ("acik" if v["running"] else "kapali" if v["running"] is False else "?") for k, v in s["genie"].items()},
@@ -2398,6 +2785,10 @@ class Tracker(object):
                         "eklenen": s["recon"]["fix"], "ekleme_sayisi": s["recon"]["fix_n"], "fazla": s["recon"]["over"],
                         "kalan_fark": s["recon"]["left"], "duzeltme": s["recon"]["fixing"]},
             "rakam_okuyucu": s.get("digits"),
+            # 5.0: satır belleği (bkz. linemem): hit = bellekten tanınan · skip = okunmadan geçilen · miss = Tesseract'ın
+            # okuduğu yeni satır · gölgede same / diff / skip_ok / skip_bad = belleğin yanıtının Tesseract'la uyumu
+            "satir_bellegi": self.log_reader.memory.summary() if self.log_reader.memory is not None else None,
+            "okuyucu_kipi": {k: self.log_reader.stats.get(k) for k in ("color", "legacy", "extra", "mem", "mem_skip", "cached")},
             "droplar": {n: dict(c) for n, c in s["items"].items()},
             "son_olaylar": [{"saat": e[0], "tur": e[1], "metin": e[2], "seviye": e[3]} for e in s["events"][-15:]],
         }

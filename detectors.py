@@ -6,6 +6,7 @@ import numpy as np
 import cv2
 
 import core
+import linemem
 
 
 def _strict(a, b):
@@ -45,8 +46,37 @@ class LineReader(object):
     FULL = 0.8
     TRACE_N = 8                     # teşhis: son kaç okumanın karesi ve kararı saklanır (bkz. trace)
 
-    def __init__(self, crop_right=38):
+    # 5.0 — renk kipi (color=True; mesaj kutusu okuyucusunda açıktır): yazı, zeminden RENGİNE göre ayrılır: maske
+    # yalnızca TAM palet rengindeki piksellerdir (harflerin çekirdeği; core.palette_layers), her satırın rengi kesin
+    # bilinir ve ızgara satırlar arası boşluktan ölçülür (core.gap_phase). Kutunun arkasındaki sahne (karartılmamış,
+    # saydam zeminli kutu) ve kaydırma çubuğunun düğmeleri maskeye girmez. Görüntü kayıpsız değilse (renkler oyunun
+    # çizdiği gibi değilse: bkz. core.palette_exact) okuyucu kendiliğinden eski maskeye (yerel kontrast) döner ve 4.22
+    # gibi çalışır.
+    EXACT_EVERY = 20                # 'görüntü kayıpsız mı' bu kadar karede bir yeniden ölçülür
+    EXACT_MIN = 0.9                 # tam renkteki piksellerin yakın renktekilere oranı (kayıpsız: 1,00 · kayıplı: <= 0,6)
+    EXACT_NEAR = 150                # karar için gereken en az (renkli) yazı pikseli
+    EXACT_INK = 600                 # palet renginde yazı yokken 'yazıya benzer' bu kadar piksel varsa renk kipi kullanılamaz
+    EXTRA_MAX = 6                   # oturumda öğrenilebilecek ek yazı rengi sayısı (bkz. _learn_colors)
+
+    def __init__(self, crop_right=38, color=False):
         self.crop_right = crop_right
+        self.color = bool(color)
+        self._exact = None              # None: henüz ölçülemedi · True: kayıpsız (renk kipi) · False: eski maske
+        self._exact_votes = collections.deque(maxlen=3)
+        self._exact_n = 0
+        self._mode = False              # son karede renk kipi kullanıldı mı
+        self.palette = core.LOG_PALETTE  # ölçülen palet (bkz. core.palette_exact)
+        self._fold = None               # satır aralığına katlanmış yazı yoğunluğu (yumuşatılmış; bkz. _grid)
+        self._gp = [None, 0]            # başka bir ızgara konumu kaç karedir üst üste ölçülüyor
+        self.extra = []                 # oturumda öğrenilen ek yazı renkleri (BGR): palette olmayan düz renkli yazı
+        self._extra_seen = collections.Counter()
+        self.cls = []                   # son karenin satır renkleri: ızgara hücresi -> palet sırası (-1: yok / eski maske)
+        # satır belleği (5.0; bkz. linemem.LineMemory). judge: fn(metin) -> "coin" | "useful" | "noise" (takipçi bu satırı
+        # kullanıyor mu). İkisi de bağlıysa ve renk kipi açıksa çalışır. on_mem_issue: fn(tür, renk, maske, bellek, okunan)
+        # — gölgede belleğin yanıldığı satırlar (teşhis örneği saklamak için).
+        self.memory = None
+        self.judge = None
+        self.on_mem_issue = None
         self.prev = None                # (imzalar, mavi, okundu, satır_var)
         self.blue_hist = collections.deque(maxlen=self.HIST)   # son karelerin satırları [(satır_no, imza)]
         self.recorder = None            # teşhis: fn(kare, karar_sözlüğü)
@@ -54,6 +84,9 @@ class LineReader(object):
         self._ph = None                 # [sin, cos] toplamı (faz için)
         self._phase = None              # ızgaranın sabitlenmiş konumu (bkz. _grid)
         self._p = None                  # sabitlenmiş satır aralığı (bkz. _pitch)
+        self.follow_pitch = True        # satır aralığındaki ani değişim izlensin mi (bkz. _pitch; sohbet kutusunda kapalı)
+        self._jump = []                 # kilitli aralıktan uzak çıkan art arda tek kare tahminleri (bkz. _pitch)
+        self._moving = False            # bu karede satır aralığı değişiyor görünüyor: kare okunmaz
         self.rows_avg = None
         self._skip_run = 0              # art arda atlanan kare sayısı
         self.fails = 0
@@ -63,12 +96,17 @@ class LineReader(object):
                       "skipped": 0, "late": 0, "pitch": 0.0, "veto": 0, "giveup": 0, "partial": 0, "held": 0,
                       "cut": 0,                # cut: en alttaki satırın yazısının kesik göründüğü kare sayısı
                       "tpl": 0,                # tpl: Tesseract'a gitmeden şablonlardan okunan satır (bkz. pre_text)
-                      "scroll": 0}             # scroll: kutunun kaydığı ve hizalamanın bulunduğu kare sayısı (4.22)
+                      "scroll": 0,             # scroll: kutunun kaydığı ve hizalamanın bulunduğu kare sayısı (4.22)
+                      "color": 0,              # color: renk kipiyle okunan kare sayısı (5.0) · legacy: eski maskeyle
+                      "legacy": 0, "extra": 0,  # extra: oturumda öğrenilen ek yazı rengi sayısı
+                      "mem": 0, "mem_skip": 0,  # mem: bellekten tanınan satır · mem_skip: okunmadan geçilen (işe yaramaz) satır
+                      "regrid": 0}              # regrid: satır aralığı birden değişti, ızgara yeniden kuruldu (bkz. _pitch)
         # Teşhis (4.22): son TRACE_N okumanın (an, kare, durum, kayma, satır sayısı, okunan yeni satır) kaydı. Hizalamadan
         # vazgeçildiğinde çağıran bunu diske yazar (Tracker._save_giveup): vazgeçmeden ÖNCEKİ kareler ve aralarındaki
         # süre görülür. 4.21'e kadar yalnızca son hizalanan kare ile vazgeçilen kare saklanıyordu; aradaki karelerde ne
         # olduğu (kutu kaç satır kaydı, okuma ne kadar gecikti) bilinemiyordu. durum: "ok" | "ilk" | "atla" | "hizasiz" |
-        # "vazgec". Kareler her turda yeniden kesildiği için burada tutulan yalnızca başvurudur (kopya değil).
+        # "vazgec" | "aralik" (5.0: satır aralığı değişiyor görünüyor; bkz. _pitch). Kareler her turda yeniden kesildiği
+        # için burada tutulan yalnızca başvurudur (kopya değil).
         self.trace = collections.deque(maxlen=self.TRACE_N)
         self._hold = None               # altta yarım görünen, bekletilen satır: [imza, kaç karedir]
         self._ok_frame = None           # son hizalanan kare (teşhis için)
@@ -92,6 +130,18 @@ class LineReader(object):
             self.pitches.clear()
             self._p = self._ph = self._phase = None
             self.rows_avg = None
+            self._fold, self._gp = None, [None, 0]
+            self._jump, self._moving = [], False
+
+    def coin_color(self):
+        """Coin / drop satırlarının yazı rengi (BGR), son kare renk kipiyle okunduysa; değilse None. Rakam okuyucu coin
+        tutarını bu renkten ayırır (bkz. digits.ink_color): saydam kutunun arkasındaki sahne rakamlara karışmaz."""
+        if not self._mode:
+            return None
+        try:
+            return tuple(int(v) for v in self.palette[core.PAL_VIOLET])
+        except (IndexError, TypeError, ValueError):
+            return None
 
     def _cached(self, sig):
         for s, t in self.cache:
@@ -110,8 +160,37 @@ class LineReader(object):
         Kutu baştan sona bitişik satırlarla doluysa (blok sayısı az) aralık, yazı yoğunluğunun dikey periyodundan
         bulunur."""
         est = core.pitch_estimate(runs, prof)
+        self._moving = False
         if est is not None:
-            self.pitches.append(est)
+            # 5.0 — aralık BİRDEN değişti mi (oyunda yazı boyutu ya da arayüz ölçeği değiştirildi)? Kutu baştan çizilir;
+            # eski aralığa göre kurulmuş ızgarada hiçbir kare hizalanamaz. Ortanca 60 karelik pencerede ancak yarısı
+            # dolunca döner: o arada okuyucu üst üste vazgeçiyor, yanlış kaymalar aynı satırı iki kez saydırıyordu
+            # (gerçek oturum, 03.12.2026 20:47: yazı boyutu 16 -> 18 piksel; 12 hizasız kare, 3 vazgeçme, okuma uyarısı,
+            # 968 coin'lik satır iki kez). Tek kare tahmini gerçek kayıtlarda çok kararlıdır (3.468 kare, iki ölçek, koyu
+            # ve saydam kutu: hepsi gerçek aralığın ±0,05 pikselinde; 1 piksel uzakta TEK kare yok). Bu yüzden art arda
+            # PITCH_JUMP_N kare aynı YENİ aralığı gösterirse hemen ona geçilir: ızgara ve satır hafızası sıfırlanır, o an
+            # görünen satırlar okunmuş sayılır (vazgeçme yok, çift sayım yok). Karar verilene kadar gelen kareler okunmaz
+            # (eski ızgarayla hizalanamazlar). Ölçümler birbirini tutmuyorsa eski yöntem (ortanca) karar verir.
+            # Yalnızca MAKUL bir değişim aday sayılır (eski aralığın 0,6 - 1,6 katı: yazı boyutu, arayüz ölçeği). Satırları
+            # birbirine değen sık yazıda tek kare tahmini arada bir aralığın KATINI verir (32, 48: yapay sınamada görüldü);
+            # böyle ölçümler eskisi gibi ortancaya katılır ve orada etkisiz kalır.
+            # follow_pitch: yalnızca mesaj kutusunda açıktır. Sohbet kutusunun (satırlar seyrek, sarmalı, karışık renkli)
+            # tek kare tahminleri gerçek karelerle ölçülmedi: orada eski yöntem (ortanca) sürer.
+            if self.follow_pitch and self._p is not None and abs(est - self._p) >= self.PITCH_JUMP and 0.6 <= est / self._p <= 1.6:
+                self._jump.append(est)
+                last = self._jump[-self.PITCH_JUMP_N:]
+                if len(last) >= self.PITCH_JUMP_N and max(last) - min(last) <= 0.5:
+                    self.reset(grid=True)
+                    self.pitches.extend(last)
+                    self.stats["regrid"] += 1
+                elif len(self._jump) <= self.PITCH_JUMP_WAIT:
+                    self._moving = True
+                    return self._p
+                else:
+                    self.pitches.append(est)
+            else:
+                self._jump = []
+                self.pitches.append(est)
         if len(self.pitches) < 5:
             return None
         m = float(np.median(self.pitches))
@@ -128,6 +207,35 @@ class LineReader(object):
             self._p = m
         self.stats["pitch"] = round(self._p, 2)
         return self._p
+
+    PITCH_JUMP = 1.0                # tek kare tahmini kilitli aralıktan bu kadar (piksel) uzaksa: aralık değişiyor olabilir
+    PITCH_JUMP_N = 3                # ... art arda bu kadar kare aynı yeni aralığı gösterirse hemen ona geçilir
+    PITCH_JUMP_WAIT = 8             # karar bu kadar karede verilemezse beklemekten vazgeçilir (ortanca karar verir)
+    GAP_CONFIRM = 4                 # renk kipi: başka bir ızgara konumu bu kadar kare üst üste ölçülürse kutu taşınmıştır
+
+    def _grid_gap(self, prof, p):
+        """Renk kipinde ızgaranın konumu: satırlar arası boşluktan, tam sayı (core.gap_phase). Yoğunluk kareler boyunca
+        yumuşatılır; kilitlenen konum, başka bir konum GAP_CONFIRM kare üst üste ölçülmedikçe değişmez."""
+        P = int(round(p))
+        fold = np.bincount(np.arange(len(prof)) % P, weights=prof.astype(np.float64), minlength=P)
+        self._fold = fold if self._fold is None or len(self._fold) != P else 0.7 * self._fold + fold
+        ph = core.gap_phase(self._fold)
+        if ph is None:
+            return self._phase
+        if self._phase is None or self._phase != int(self._phase):
+            self._phase = ph
+        elif min(abs(ph - self._phase), P - abs(ph - self._phase)) >= 2:
+            # (Bir piksellik fark kutunun taşındığını göstermez: köşeli ayraç gibi olağan harflerden bir piksel yukarı
+            # taşan harfler görünürken boşluk bir satır kısa ölçülür. Izgara yalnızca belirgin bir kaymada yenilenir;
+            # yenilenirse satır hafızası silinir ve o an görünen satırlar okunmuş sayılır.)
+            self._gp = [ph, self._gp[1] + 1] if self._gp[0] == ph else [ph, 1]
+            if self._gp[1] >= self.GAP_CONFIRM:
+                self._phase, self._gp = ph, [None, 0]
+                self.prev = None                              # ızgara kaydı: satır hafızası eski konuma göreydi
+                self.blue_hist.clear()
+        else:
+            self._gp = [None, 0]
+        return self._phase
 
     def _grid(self, runs, p):
         """Izgaranın konumu (satır başlarının satır aralığına göre yeri); bulunamazsa None.
@@ -255,20 +363,129 @@ class LineReader(object):
             return False
         return True
 
+    def _mem_note(self, mk, text, p):
+        """Bir satırın metni belli oldu (Tesseract, rakam şablonu ya da eski önbellek): satır belleği öğrenir; gölge kipte
+        belleğin o satır için vereceği yanıt denetlenir. mk: (renk, anahtar, maske, yok sayılacak mıydı, bellekteki metin)."""
+        if mk is None or not text:
+            return
+        cls, key, m, skip, guess = mk
+        mem = self.memory
+        try:
+            kind = self.judge(text)                           # "coin" | "useful" | "noise"
+        except Exception:
+            return
+        noise = kind == "noise"
+        if skip:                                              # (yalnızca gölgede buraya gelinir: asıl kipte satır okunmaz)
+            mem.count("skip_ok" if noise else "skip_bad")
+            if not noise and self.on_mem_issue:
+                self.on_mem_issue("skip", cls, m, "", text)
+        elif guess is not None:
+            mem.compare(guess, text)
+            if guess.strip() != text.strip() and self.on_mem_issue:
+                self.on_mem_issue("diff", cls, m, guess, text)
+        else:
+            mem.count("miss")
+        # Tam satır olarak ezberlenenler: takipçinin kullandığı satırlar (drop, "Using ...", Genie ...; coin hariç: tutarı
+        # değişir) ve içinde sayı olmayan işe yaramaz satırlar. Coin / drop rengindeki ya da sarı bir satır "işe yaramaz"
+        # çıktıysa Tesseract yanlış okumuş olabilir: ezberlenmez, bir dahaki sefere yeniden okunur.
+        store = kind == "useful" or (noise and cls not in (core.PAL_VIOLET, core.PAL_YELLOW) and not any(ch.isdigit() for ch in text))
+        mem.learn(cls, key, m, p, text, useful=not noise, store=store)
+
     def _mark(self, frame, state, sft=None, new=0):
         """Teşhis kaydına bu okumayı ekler (bkz. trace)."""
         self.trace.append((time.time(), frame, state, sft, int(self.stats["rows"]), int(new)))
 
+    def _color_mode(self, frame):
+        """Bu karede renk kipi kullanılsın mı (bkz. sınıfın başı).
+        Kanıt seyrek ölçülür: yazı tam palet renklerindeyse (core.palette_exact) görüntü kayıpsızdır; renkler dağılmışsa
+        ya da yazıya benzer çok piksel olduğu hâlde hiçbiri palet renginde değilse (EXACT_INK) renk kipi kullanılamaz.
+        Renk kipine TEK olumlu ölçümle girilir (rastlantıyla tutmaz); renk kipinden üç olumsuz ölçüm üst üste gelirse
+        çıkılır. Kutuda yazı yokken karar değişmez. Kip değişince satır hafızası sıfırlanır (imzalar başka maskeden çıkar)."""
+        if not self.color:
+            return False
+        self._exact_n += 1
+        if self._exact is None or self._exact_n % (self.EXACT_EVERY if self._exact else 5) == 0:
+            ex, near, cal = core.palette_exact(frame)
+            if near >= self.EXACT_NEAR:
+                good = ex >= self.EXACT_MIN * near
+            elif int(core.text_mask(frame).sum()) >= self.EXACT_INK:
+                good = False
+            else:
+                good = None
+            if good:
+                self._exact, self.palette = True, cal
+                self._exact_votes.clear()
+            elif good is False:
+                self._exact_votes.append(False)
+                if not self._exact or len(self._exact_votes) >= self._exact_votes.maxlen:
+                    self._exact = False
+        mode = bool(self._exact)
+        if mode != self._mode:
+            self._mode = mode
+            self.reset(grid=True)
+        return mode
+
+    def _layers(self, frame):
+        """Renk kipi: (bütün yazı pikselleri, renk katmanları)."""
+        layers = core.palette_layers(frame, tuple(self.palette) + tuple(self.extra))
+        mask = layers[0].copy()
+        for l in layers[1:]:
+            mask |= l
+        return mask, layers
+
+    def _learn_colors(self, frame, mask, p, phase):
+        """Palette OLMAYAN renkte yazı var mı? Oyun yazıyı düz renkle çizer: bir satır bandında yerel kontrastı olan
+        (eski maske) ama hiçbir palet rengine uymayan pikseller varsa ve bunların çoğu TEK bir kesin renkteyse, o renk
+        bilinmeyen bir yazı rengidir. Üç ayrı karede görülünce oturumun paletine eklenir: satırları artık görülür ve
+        eskisi gibi okunur. (Saydam kutunun arkasındaki sahne de palete uymaz ama düz renkli değildir: eklenmez.)"""
+        if len(self.extra) >= self.EXTRA_MAX:
+            return
+        left = core.text_mask(frame) & ~cv2.dilate(mask.astype(np.uint8), np.ones((3, 3), np.uint8)).astype(bool)
+        lp = left.sum(axis=1)
+        if int(lp.sum()) < 30:
+            return
+        H = frame.shape[0]
+        P = int(round(p))
+        mp = mask.sum(axis=1)
+        for k in range(int((H - phase) / p) + 2):
+            y0 = core.grid_top(phase, p, k)
+            a, b = max(0, y0), min(H, y0 + P)
+            if b - a < 6 or int(lp[a:b].sum()) < 30 or int(mp[a:b].sum()) >= 10:
+                continue
+            px = frame[a:b][left[a:b]].astype(np.int32)
+            keys, cnt = np.unique(px[:, 0] * 65536 + px[:, 1] * 256 + px[:, 2], return_counts=True)
+            i = int(cnt.argmax())
+            c = (int(keys[i]) // 65536, (int(keys[i]) // 256) % 256, int(keys[i]) % 256)
+            if cnt[i] < 15 or cnt[i] < 0.25 * len(px) or max(c) < 170:
+                continue
+            self._extra_seen[c] += 1
+            if self._extra_seen[c] >= 3 and c not in self.extra:
+                self.extra.append(c)
+                self.stats["extra"] = len(self.extra)
+                if len(self.extra) >= self.EXTRA_MAX:
+                    return
+
     def read(self, frame, want):
-        """want(mavi_mi) -> bool : o satır okunsun mu. Dönüş: [(mavi_mi, metin)]"""
+        """want(mavi_mi) -> bool : o satır okunsun mu. Dönüş: [(mavi_mi, metin)]
+        'mavi': coin / drop satırının rengi (renk kipinde tam olarak mor (255,155,155); eski maskede mavimsi her satır)."""
         self.held_now = False
         if self.crop_right:
             frame = frame[:, :max(40, frame.shape[1] - self.crop_right)]
         H = frame.shape[0]
-        mask = core.text_mask(frame)
+        layers = None
+        if self._color_mode(frame):
+            mask, layers = self._layers(frame)
+            self.stats["color"] += 1
+        else:
+            mask = core.text_mask(frame)
+            self.stats["legacy"] += 1
         runs, prof = core.segment_runs(mask)
         p = self._pitch(runs, prof)
-        phase = self._grid(runs, p) if p else None
+        if self._moving:                                      # satır aralığı değişiyor görünüyor: karar verilene kadar bekle
+            self._mark(frame, "aralik")
+            return []
+        whole = bool(p) and abs(p - round(p)) < 1e-6
+        phase = (self._grid_gap(prof, p) if layers is not None and whole else self._grid(runs, p)) if p else None
         if phase is None:                                     # ilk kareler: satır aralığı / ızgara henüz ölçülmedi
             self.stats["rows"] = len(runs)
             return []
@@ -295,6 +512,8 @@ class LineReader(object):
         sigs, blue, has, span, tops = [empty] * N, [False] * N, [False] * N, [None] * N, [0] * N
         P = int(round(p))
         cmpf = [False] * N                                    # hizalamada karşılaştırılabilir: imza penceresi kutunun içinde
+        cls = [-1] * N
+        lprof = [l.sum(axis=1) for l in layers] if layers is not None else None
         for k, a, b, top in rows:
             if not 0 <= k < N:
                 continue
@@ -304,10 +523,21 @@ class LineReader(object):
             w0, w1 = max(0, top), min(H, max(0, top) + S)
             if w1 - w0 < 3:
                 w0, w1 = a, b
-            sigs[k] = core.row_sig(mask[w0:w1])
             cmpf[k] = w1 - w0 >= S
-            blue[k] = bool(core.row_is_blue(frame[a:b], mask[a:b]))
+            if layers is None:
+                sigs[k] = core.row_sig(mask[w0:w1])
+                blue[k] = bool(core.row_is_blue(frame[a:b], mask[a:b]))
+            else:
+                # renk kipi: satırın rengi, bandında en çok pikseli olan palet rengidir; imza yalnızca O rengin
+                # piksellerinden çıkar (arkadaki sahneden başka renkte bir piksel karışmaz)
+                c = int(np.argmax([int(lp[a:b].sum()) for lp in lprof]))
+                cls[k] = c
+                sigs[k] = core.row_sig(layers[c][w0:w1])
+                blue[k] = c == core.PAL_VIOLET
             has[k], span[k] = True, (a, b)
+        self.cls = cls
+        if layers is not None and self.stats["color"] % 5 == 1:
+            self._learn_colors(frame, mask, p, phase)
         self.stats["blue"] = sum(blue)
         cur = [(i, sigs[i]) for i in range(N) if has[i]]
         if self.prev is None or len(self.prev[0]) != N:
@@ -363,7 +593,15 @@ class LineReader(object):
             # Bir sonraki satır gelince yukarı kayıp tam görünür; o zaman okunur. Kutu kaymıyorsa HOLD_MAX kare sonra
             # olduğu gibi okunur; yazısı kesikse (görünen kısım bir satırın yazı yüksekliğinden kısa) hiç 'olduğu gibi'
             # okunmaz: bir sonraki satır gelene kadar bekletilir.
-            if b >= H - 1 and tops[i] - 1 + P > H:
+            beyond = tops[i] - 1 + P > H                      # hücrenin altı bölgenin dışında kalıyor
+            if layers is None:
+                partial = beyond and b >= H - 1               # ... ve yazı alt kenara değiyor
+            else:
+                # Renk kipinde maske harflerin ÇEKİRDEĞİDİR: kesik bir harfin görünen son piksel satırı çekirdek olmayabilir
+                # (kenar yumuşatması), yani 'alt kenara değiyor' ölçüsü kaçırabilir. Önce ölçüye bakılır (görünen kısım
+                # bir satırın yazı yüksekliğinden kısa mı), sonra kenara bir piksel payla.
+                partial = beyond and (H - max(0, tops[i]) < int(round(self.FULL * p)) or b >= H - 2)
+            if partial:
                 cut = H - max(0, tops[i]) < int(round(self.FULL * p))
                 if cut:
                     self.stats["cut"] += 1
@@ -380,9 +618,31 @@ class LineReader(object):
                 if i < idx:
                     self.stats["late"] += 1                   # önceki karede soluk kalmış / yarım görünmüş satır
                 dec["new_blue"].append(i)
+            # 5.0 — satır belleği (yalnızca renk kipinde; bkz. linemem): bu satır daha önce görülmüş bir satırın aynısı mı
+            # (metni bellekten), işe yaramadığı öğrenilmiş bir kalıba mı uyuyor (okunmadan geçilir)? Gölge kipte bellek
+            # yalnızca denetlenir: satır eskisi gibi okunur, belleğin yanıtı onunla karşılaştırılır (bkz. _mem_note).
+            mk = None
+            if layers is not None and self.memory is not None and self.judge is not None:
+                rk = linemem.row_key(layers[cls[i]], tops[i], p)
+                if rk is not None:
+                    skip = self.memory.ignorable(cls[i], rk[1], p)
+                    mk = (cls[i], rk[0], rk[1], skip, None if skip else self.memory.lookup(cls[i], rk[0]))
+            if mk is not None and not self.memory.shadow:
+                if mk[3]:
+                    done[i] = True
+                    self.memory.count("skip")
+                    self.stats["mem_skip"] += 1
+                    continue
+                if mk[4] is not None:
+                    done[i] = True
+                    self.memory.count("hit")
+                    self.stats["mem"] += 1
+                    out.append((blue[i], mk[4]))
+                    continue
             text = None if blue[i] else self._cached(sigs[i])
             if text is not None:
                 self.stats["cached"] += 1
+                self._mem_note(mk, text, p)
             else:
                 raw = frame[max(0, a - 2):b + 2]
                 if self.pre_text is not None:
@@ -392,18 +652,20 @@ class LineReader(object):
                         text = None
                 if text is not None:
                     self.stats["tpl"] += 1
+                    self._mem_note(mk, text, p)
                 else:
-                    todo.append((len(out), i, core.prep_for_ocr(raw, 4), raw))
+                    todo.append((len(out), i, core.prep_for_ocr(raw, 4), raw, mk))
             done[i] = True
             out.append((blue[i], text))
         if todo:
             # bu turun bütün yeni satırları tek Tesseract çağrısında okunur (satır başına süreç başlatılmaz)
-            for (pos, i, _im, raw), text in zip(todo, core.ocr_lines([t[2] for t in todo])):
+            for (pos, i, _im, raw, mk), text in zip(todo, core.ocr_lines([t[2] for t in todo])):
                 text = (text or "").strip()
                 self.stats["ocr"] += 1
                 if not blue[i]:
                     self.cache.append((sigs[i], text))
                 out[pos] = (blue[i], text)
+                self._mem_note(mk, text, p)
                 if self.on_text:
                     try:
                         self.on_text(raw, text, blue[i])
@@ -716,6 +978,16 @@ class PartyHP(object):
         631 -> 652 / 869; hiçbir ad kısalmadı. (Adı yazının bittiği yerde, boşluğa bakarak kesmek de denendi: parlak
         zeminde ve sönük yeşil adlarda adı ortasından kesebiliyor: 'PressNaughtyHun' -> 'PressNau'; kullanılmadı.)
         variant 1: ikili (Otsu) görüntü — aynı yazının farklı bir okuması; oylamaya çeşitlilik katar."""
+        out = []
+        for slot, crop in self._name_crops(fr, slots):
+            img = core.prep_for_ocr(crop, 4)
+            if variant:
+                img = cv2.threshold(img, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)[1]
+            out.append((slot, img))
+        return out
+
+    def _name_crops(self, fr, slots):
+        """Üyelerin ad satırı kesitleri: [(slot, kesit)] (bkz. name_images)."""
         H, W = fr.shape[:2]
         k = self.scale()
         x0 = min(W - 10, (self.tx0 or 0) + int(round(self.NAME_X * k)))
@@ -728,11 +1000,28 @@ class PartyHP(object):
             y1 = min(H, s["y"] + int(round(self.NAME_Y[1] * k)) + (1 if k > 1.02 else 0))
             if y1 - y0 < 8:
                 continue
-            img = core.prep_for_ocr(fr[y0:y1, x0:x1], 4)
-            if variant:
-                img = cv2.threshold(img, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)[1]
-            out.append((s["slot"], img))
+            out.append((s["slot"], fr[y0:y1, x0:x1]))
         return out
+
+    def name_sigs(self, fr, slots, prev=None):
+        """Her üyenin ad satırının yazı imzası (5.0; bkz. core.text_sig): {slot: imza}. Bir üyenin imzası çıkarılamıyorsa
+        (ad görünmüyor, görüntü kayıpsız değil) None: 'aynı mı' sorusu yanıtlanamaz, adlar eskisi gibi okunur.
+        prev (önceki imzalar) verilirse her üye ESKİ imzasının rengiyle sorulur (kendi adın sarı, öbürleri beyazdır).
+        Adlar oyun dünyasının üstüne çizilir (arkası sabit değildir) ama imza yalnızca yazının kesin renkli, gölgeli
+        piksellerinden çıkar: kayıpsız 200 karede üç üyenin imzası da hiç değişmedi."""
+        if fr is None or not slots:
+            return None
+        out = {}
+        try:
+            for slot, crop in self._name_crops(fr, slots):
+                old = (prev or {}).get(slot)
+                sig = core.text_sig(crop, old[0] if old else None)
+                if sig is None:
+                    return None
+                out[slot] = sig
+        except Exception:
+            return None
+        return out if len(out) == len(slots) else None
 
     def read_names(self, fr, slots, force=False, variant=0):
         """Ad satırlarını okur: {slot: ad}. Bütün üyeler tek Tesseract çağrısında okunur. Yazı oyun dünyasının
@@ -923,15 +1212,24 @@ class SelfBars(PartyHP):
             return [{"slot": 0, "y": int(hy0), "pct": 0.0, "bar": False, "mana": True, "mp": 0.0}]
         return []
 
-    def numbers(self, fr):
-        """Can barının üstündeki 'şimdi/en çok' yazısını okur: (1755, 2034) ya da None. (OCR: seyrek çağır.)"""
-        if self.tx0 is None or self.y0 is None or not self.full_len:
+    def number_image(self, fr):
+        """Can barının üstündeki 'şimdi/en çok' yazısının kesiti, EN KÜÇÜK kanal olarak (beyaz yazı: yüksek; renkli bar:
+        düşük) ya da None (bar bulunmadı). Bu görüntü hem Tesseract'a (numbers) hem rakam okuyucuya (5.0;
+        digits.Shadow.read_hp) verilir."""
+        if fr is None or self.tx0 is None or self.y0 is None or not self.full_len:
             return None
         y0, y1 = max(0, self.y0 + 1), min(fr.shape[0], self.y0 + self.bar_h - 1)
         crop = fr[y0:y1, self.tx0:min(fr.shape[1], self.tx0 + self.full_len)]
         if crop.size == 0:
             return None
-        mn = crop.min(axis=2)                           # beyaz yazı: en küçük kanal yüksek; renkli bar: düşük
+        return np.ascontiguousarray(crop.min(axis=2))
+
+    def numbers(self, fr, grey=None):
+        """Can barının üstündeki 'şimdi/en çok' yazısını Tesseract'la okur: (1755, 2034) ya da None. (seyrek çağır.)
+        grey: number_image() sonucu (verilmezse fr'den alınır)."""
+        mn = grey if grey is not None else self.number_image(fr)
+        if mn is None:
+            return None
         big = cv2.resize(mn, None, fx=5, fy=5, interpolation=cv2.INTER_CUBIC)
         big = cv2.copyMakeBorder(255 - big, 14, 14, 14, 14, cv2.BORDER_CONSTANT, value=255)
         txt = core.ocr_text(big, psm=7).replace("O", "0").replace("o", "0").replace(" ", "")
@@ -985,8 +1283,63 @@ class InventoryReader(object):
         v = np.concatenate(vals) if vals else g.ravel()
         return float(np.percentile(v, 40))
 
+    # 5.0 — envanter penceresi AÇIK mı: ızgaranın ayraç çizgileri.
+    # Her hücre sınırında, hücre dolu da olsa boş da olsa, aynı kalıp vardır: ince gri bir çizgi (parlaklık ~41) ve iki
+    # yanında neredeyse siyah birer şerit (ölçek 1.0: '0 1 41 42 1 0'). Oyun dünyasında altı dikey ve üç yatay sınırın
+    # hepsinde, boydan boya böyle bir çizgi bulunmaz.
+    # 4.22'ye kadar ölçü 'slot aralıkları koyu mu' idi (gutter < 45): koyu bir sahnenin (gece, taş duvar, çimen) önünde
+    # KAPALI envanter 'açık ve 26-28/28 dolu' okunuyordu. Sonuç: yanlış ENVANTER DOLU uyarısı ve altın alanında oyun
+    # dünyasının her turda Tesseract'la okunması; yavaş bir bilgisayarda (2.12.2026, 4.22) okuma turu 0,6 sn'den 3 sn'ye
+    # çıktı, 36 dakikada mesaj kutusu satırlarının dörtte biri kaçtı. Envanter AFK farmda kendiliğinden de kapanır (Genie
+    # Transformation Scroll basınca): 'envanteri açık tut' denemez.
+    # Ölçüm (iki bilgisayarın 278 ekran görüntüsü + kayıpsız kareler, ölçek 1.0 ve 1.1): açık envanterde 6/6 dikey ve
+    # 3/3 yatay sınır tutuyor (çizgi boyunca oran 0,92-0,95); kapalıyken ya da başka bir pencere varken 0 (oran <= 0,04).
+    # 268 görüntüde 'karar puanı' (4. en iyi dikey ve 2. en iyi yatay sınırın oranı) iki kümedir: 116 görüntüde 0,1'in
+    # altında, 150 görüntüde 0,9'un üstünde; arada yalnızca ikisi var (0,28 ve 0,37): ızgaranın çoğunu örten büyük bir
+    # eşya ipucu kutusu (slotlar zaten sayılamaz). Eşik bu boşluğun ortasındadır.
+    SEP_LO, SEP_HI = 18, 80          # ayraç çizgisinin parlaklığı (karartılmış pencerede de: onay kutusu açıkken ~20)
+    SEP_DARK = 14                    # çizginin iki yanındaki koyu şerit
+    SEP_MIN = 0.5                    # sınır 'tutuyor': çizgi boyunca piksellerin en az bu oranı kalıba uyuyor
+    SEP_NEED = 0.6                   # sınırların en az bu oranı tutmalı (7 sütun: 6 sınırdan 4'ü · 4 satır: 3 sınırdan 2'si)
+
+    @staticmethod
+    def _sep(g, lo, hi, dark, reach):
+        """Her sütun için 'koyu - gri - koyu' ince çizgi kalıbına uyan piksellerin oranı (g: parlaklık, int)."""
+        grey = (g >= lo) & (g <= hi)
+        dk = g <= dark
+        left, right = np.zeros_like(dk), np.zeros_like(dk)
+        for d in range(1, reach + 1):
+            left[:, d:] |= dk[:, :-d]
+            right[:, :-d] |= dk[:, d:]
+        return (grey & left & right).mean(axis=0)
+
+    def lattice(self, fr):
+        """Izgaranın ayraç çizgileri yerinde mi: (açık mı, tutan dikey sınır sayısı, tutan yatay sınır sayısı).
+        Bölge otomatik bulunduysa sınırlar tam yerindedir (±3 piksel); elle çizilmiş (yaklaşık) bölgede hücrenin
+        %15'i kadar pay bırakılır."""
+        g = fr.max(axis=2).astype(np.int16)
+        H, W = g.shape
+        cw, ch = W / float(self.cols), H / float(self.rows)
+        exact = abs(cw - ch) < 1.0 and cw >= 0.8 * self.PITCH
+        reach = max(3, int(round(3.0 * cw / self.PITCH)))    # (büyük arayüz ölçeğinde çizgi de şeritler de kalınlaşır)
+        sx = self._sep(g, self.SEP_LO, self.SEP_HI, self.SEP_DARK, reach)
+        sy = self._sep(g.T, self.SEP_LO, self.SEP_HI, self.SEP_DARK, reach)
+        tx = 3 if exact else max(3, int(0.15 * cw))
+        ty = 3 if exact else max(3, int(0.15 * ch))
+
+        def hits(sc, n, step, tol):
+            k = 0
+            for i in range(1, n):
+                c = int(round(i * step))
+                k += float(sc[max(0, c - tol):c + tol + 1].max()) >= self.SEP_MIN
+            return k
+        nx, ny = hits(sx, self.cols, cw, tx), hits(sy, self.rows, ch, ty)
+        need = lambda n: 0 if n < 2 else max(1, int(np.ceil(self.SEP_NEED * (n - 1))))     # (tek sınırlı ızgarada o sınır şart)
+        return (nx >= need(self.cols) and ny >= need(self.rows) and nx + ny > 0), nx, ny
+
     def read(self, fr):
-        """Dönüş: {"visible": bool, "used": n, "total": n, "cells": [True/False...]}"""
+        """Dönüş: {"visible": bool, "used": n, "total": n, "cells": [True/False...], "gutter": .., "lattice": [dikey, yatay]}
+        visible: envanter penceresi bu bölgede AÇIK (ızgaranın ayraç çizgileri yerinde; bkz. lattice)."""
         total = self.cols * self.rows
         if fr is None or fr.size == 0 or fr.shape[0] < self.rows * 8 or fr.shape[1] < self.cols * 8:
             return {"visible": False, "used": 0, "total": total, "cells": []}
@@ -995,20 +1348,73 @@ class InventoryReader(object):
             g = cell.max(axis=2)
             bright = (g > 60).mean()
             cells.append(bool(bright > 0.04 or g.std() > 22))
-        gut = self.gutter_level(fr)
-        visible = gut < 45 and (sum(cells) < total or self._framed(fr))
-        return {"visible": visible, "used": sum(cells), "total": total, "cells": cells, "gutter": gut}
+        visible, nx, ny = self.lattice(fr)
+        return {"visible": bool(visible), "used": sum(cells), "total": total, "cells": cells, "gutter": self.gutter_level(fr),
+                "lattice": [int(nx), int(ny)]}
 
-    def _framed(self, fr):
-        """Tamamen doluysa ek kontrol: her slotun kenarında gri çerçeve var mı (oyun dünyasında olmaz)."""
-        ok = 0
-        for cell in self.cells(fr):
-            g = cell.max(axis=2).astype(np.int16)
-            h, w = g.shape
-            if h < 8 or w < 8:
-                continue
-            ring = np.concatenate([g[:3].ravel(), g[-3:].ravel(), g[:, :3].ravel(), g[:, -3:].ravel()])
-            inner_edge = np.abs(np.diff(g, axis=1)).mean()
-            if np.percentile(ring, 50) > 50 or inner_edge > 8:
-                ok += 1
-        return ok >= len(self.cells(fr)) * 0.8
+
+# ------------------------------------------------------ ekran ortasındaki pencere
+# 5.0 — 'Bağlantı koptu' ve 'öldün' yazıları oyunun ONAY PENCERESİNDE çıkar ('Disconnected from server (3) (0)' /
+# 'Press OK to teleport back to the re-spawn point.' + Confirm düğmesi). 4.22'ye kadar ekran ortası, pencere olsa da
+# olmasa da, iki saniyede bir Tesseract'la okunuyordu: dakikada 30-40 süreç başlatma, yavaş bilgisayarda her biri ~0,5 sn
+# ve o sırada mesaj kutusuna bakılamıyor. Artık önce pencerenin ÇERÇEVESİNE bakılır; yazı yalnızca pencere varken okunur
+# (bkz. Tracker.process_alert: çerçeve görülmese de ekran ortası seyrek olarak yine okunur).
+# Çerçeve opaktır ve dört kenarında aynı kalıbı taşır: koyu çizgi - gri sırt (tepe 65-80) - koyu çizgi, ~10 piksel
+# (ölçek 1.0; kenarın dışındaki oyun dünyası kalıbı değiştirmez). Bir kenar = boydan boya sırt pikseli taşıyan satır /
+# sütun. Ölçüm (kendi 269 ekran görüntün, arayüz ölçeği 1.0 ve 1.1): Tesseract'ın 'bağlantı koptu / öldün' okuduğu 21
+# görüntünün 21'inde dört kenar da bulundu (yatay kenarlarda ~297 / ~325, dikeylerde ~209 / ~230 sırt pikseli);
+# kalan 248 görüntünün 232'sinde hiçbir kenar yok, 16'sında aynı çerçeveyi taşıyan başka bir pencere açık.
+DLG_LO, DLG_HI = 45, 125          # sırtın parlaklığı
+DLG_DARK = 26                     # sırtın iki yanındaki koyu çizgi (ölçülen 5-15)
+DLG_REACH = 7                     # koyu çizgi sırt pikselinden en çok bu kadar uzakta aranır (ölçek 1.0)
+DLG_LEN_H, DLG_LEN_V = 150, 110   # bir kenar için gereken sırt pikseli (ölçek 1.0; gerçek kenarın yarısı)
+DLG_APART = 100                   # karşılıklı iki kenarın arası en az bu kadar (ölçek 1.0; pencere 332 x 270)
+
+
+def _long_lines(cnt, need):
+    """Sayısı 'need'i bulan satırlar (sütunlar): [(konum, sayı)]; bitişik olanlar tek çizgidir (en dolusu alınır)."""
+    out, i, n = [], 0, len(cnt)
+    while i < n:
+        if cnt[i] >= need:
+            j = i
+            while j + 1 < n and cnt[j + 1] >= need:
+                j += 1
+            k = i + int(np.argmax(cnt[i:j + 1]))
+            out.append((k, int(cnt[k])))
+            i = j + 1
+        else:
+            i += 1
+    return out
+
+
+def dialog_frame(bgr, k=1.0):
+    """Ekran ortası kesitinde oyunun onay penceresi var mı? Dönüş: (var mı, yatay kenarlar, dikey kenarlar); kenar:
+    (satır ya da sütun, sırt pikseli sayısı).
+    Karar: karşılıklı iki kenar (araları en az DLG_APART) + onlara dik en az bir kenar. Dört kenar şart koşulmaz: büyük
+    arayüz ölçeğinde pencerenin bir kenarı kesitin dışında kalabilir. Aynı çerçeveyi taşıyan başka pencereler de 'var'
+    döndürür (yazı o zaman eskisi gibi okunur: zararı yok)."""
+    if bgr is None or bgr.ndim != 3 or bgr.shape[0] < 40 or bgr.shape[1] < 40:
+        return False, [], []
+    try:
+        k = float(k or 1.0)
+    except (TypeError, ValueError):
+        k = 1.0
+    k = k if 0.5 <= k <= 2.5 else 1.0
+    g = bgr.max(axis=2)
+    mid = (g >= DLG_LO) & (g <= DLG_HI)
+    dk = (g <= DLG_DARK).astype(np.uint8)
+    r = max(4, int(round(DLG_REACH * k)))
+    found = []
+    for axis, need in ((0, DLG_LEN_H), (1, DLG_LEN_V)):
+        # koyu piksel: sırtın bir yanında ve öbür yanında, en çok r uzakta (axis 0: üstünde / altında · 1: solunda / sağında)
+        ker = np.ones((r + 1, 1) if axis == 0 else (1, r + 1), np.uint8)
+        a = cv2.dilate(dk, ker, anchor=(0, r) if axis == 0 else (r, 0))
+        b = cv2.dilate(dk, ker, anchor=(0, 0))
+        ridge = mid & (a > 0) & (b > 0)
+        found.append(_long_lines(ridge.sum(axis=1 - axis), int(round(need * k))))
+    hs, vs = found
+    apart = DLG_APART * k
+    h2 = len(hs) >= 2 and hs[-1][0] - hs[0][0] >= apart
+    v2 = len(vs) >= 2 and vs[-1][0] - vs[0][0] >= apart
+    return bool((h2 and vs) or (v2 and hs)), hs, vs
+

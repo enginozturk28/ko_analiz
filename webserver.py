@@ -229,6 +229,8 @@ class Server(object):
             if not e.tg.ready():
                 raise ValueError("Önce Telegram'ı bağla (Ayarlar → Telegram → Bağlan).")
             e.tg.send_menu()
+        elif a == "ocr_retry":                       # OCR bileşeni (5.0): yeniden ara / yeniden indir
+            e.ocr_ensure(manual=True)
         elif a == "upd_check":
             e.upd_check(manual=True)
         elif a == "upd_install":

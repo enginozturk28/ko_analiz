@@ -1,5 +1,99 @@
-KO TAKIP v4.22 - kullanim
-=========================
+KO TAKIP v5.0 - kullanim
+========================
+
+5.0 OZET
+- Uygulama ayni isi cok daha az yukle yapar: Tesseract (yazi okuma programi) dakikada 85 yerine 6-10 kez calisir,
+  uygulamanin kendi islemci kullanimi ucte bire iner. Zayif bilgisayarda satir kacirmanin ana nedeni buydu.
+- Envanter penceresi kapaliyken de dogru calisir (AFK farmda Genie, Transformation Scroll basinca envanteri kapatir).
+- Mesaj kutusunun arka plani karartilmamis (saydam) olsa da okur; yazi artik zeminden RENGINE gore ayrilir.
+- SENIN YAPMAN GEREKEN: yok. Ayarlarin, gecmisin ve ogrenilmis rakam sekillerin oldugu gibi kalir.
+
+5.0 YENILIK (TESSERACT'A DUSEN IS AZALDI)
+- NEDEN (4.22, 2 Aralik, canli olcum): Tesseract dakikada 85 kez baslatiliyordu (her seferinde yeni bir surec);
+  uygulama her dakikanin yaklasik 12 saniyesini onu bekleyerek geciriyor, o sirada mesaj kutusuna bakamiyordu.
+  Dagilim: ekran ortasindaki 'baglanti koptu / oldun' yazisi icin dakikada ~40, kendi can sayin icin ~15, mesaj
+  kutusu satirlari icin ~25 (neredeyse hepsi okunduktan sonra atilan hasar / SP satirlari), parti adlari icin ~4.
+- NE DEGISTI:
+    * EKRAN ORTASI: yazi yalnizca ekranin ortasinda oyunun PENCERE CERCEVESI gorununce okunur (cerceve piksellerden
+      taninir). Emniyet icin 20 saniyede bir yine okunur; cerceve gorunmedigi halde yazi okunursa o calismada eski
+      yonteme (her bakista oku) donulur. 269 gercek ekran goruntusunde yazinin okundugu 21 karenin 21'inde cerceve
+      taninmistir; 3 Aralik'taki gercek bir baglanti kopmasi bu yolla yakalandi.
+    * ADLAR: sol ustteki karakter adi ve parti panelindeki adlar, yazilarinin pikselleri degismedikce yeniden
+      okunmaz (karakter adi en gec 5 dakikada, parti adlari 2 dakikada bir yine okunur). Slottaki uye degisirse
+      pikseller degisir ve ad hemen okunur.
+    * KENDI CAN SAYIN: altin ve coin gibi rakam sablonlarindan okunur; Tesseract yalnizca ilk dakikalarda ogretir.
+    * MESAJ KUTUSU: bkz. asagidaki 'satir bellegi'.
+    * PAY: mesaj kutusu her turun ilk isidir ve hicbir seyi beklemez. Obur islerin Tesseract okumalari ortak bir
+      paya baglidir (turda en cok bir okuma, zamanin en cok dortte biri); payi dolan is bir sonraki tura kalir.
+    * Goruntu isleme kutuphanesi tek is parcacigiyla calisir: 16 cekirdekli bilgisayarda bosta donen 16 is
+      parcacigi uygulamanin islemci kullaniminin beste dordunu olusturuyordu.
+- OLCUM (3 Aralik, iki gercek oturum, toplam 6 saat): Tesseract dakikada 10-11 kez (satir bellegi o gun yalnizca
+  denetleniyordu; acikken ~6), toplam surenin %3'u. Uygulamanin islemci kullanimi tek cekirdegin %39-49'undan
+  %13'une indi. Yaklasik 30.000 turda 1 saniyeyi asan tek tur, oyunun yazi boyutu degistirildigi andi.
+
+5.0 YENILIK (SATIR BELLEGI: GORULMUS SATIR YENIDEN OKUNMAZ)
+- Oyun ayni yaziyi her seferinde birebir ayni piksellerle cizer. Bir satir ilk goruldugunde Tesseract okur ve
+  uygulama satirin sekliyle metnini eslestirip saklar (satir_bellek.dat; bu bilgisayara ozgu). Ayni satir yeniden
+  gelince ('SilentArcher got Potion of Soul', 'Using Magic Hammer') metni bellekten gelir.
+- Icindeki sayi her seferinde degisen ve hicbir yerde kullanilmayan satirlar ('1727 damage', '100 SP Used',
+  '60 HP Recovered', 'Earned ... Experience Points') degismeyen ucundan taninir ve hic okunmaz. Kalip ancak ayni
+  uc iki kez 'ise yaramaz' okununca ogrenilir; ayni ucla ise yarar bir satir gorulurse silinir. Coin / drop
+  rengindeki satirlar hicbir zaman okunmadan gecilmez.
+- Coin satirlari burada tutulmaz: tutari rakam sablonlari okur (4.20).
+- OLCUM: bellek once 'golge' kipinde sinandi (her satiri yine Tesseract okudu, bellegin yaniti onunla
+  karsilastirildi): iki gercek oturumda yaklasik 5.100 karsilastirmada fark cikmadi, okunmadan gecilecek satirlarin
+  hepsi gercekten ise yaramazdi.
+- BILINEN SINIR: hic gorulmemis ve ise yarar bir satir, ogrenilmis bir 'ise yaramaz' kalipla birebir ayni
+  bitiyorsa okunmadan gecilir. Oyunda boyle bir satir gorulmedi.
+- KAPATMAK ICIN: ko_takip.json'da "line_memory": "kapali" (ya da yalnizca denetlemek icin "golge").
+
+5.0 YENILIK (RENK KIPI: KUTUYU KARARTMAK GEREKMEZ)
+- NEDEN: yazi zeminden parlakliga gore ayriliyordu. Mesaj kutusu karartilmamissa arkadaki sahne de 'yazi'
+  sayiliyor, sahne degistikce ayni satirin gorunumu degisiyordu (ikinci bir bilgisayarda, 2 saniye arayla okunan
+  ayni satirlarin %45'i birbirini tutmuyordu).
+- NE DEGISTI: oyun yaziyi bes kesin renkle cizer (sari, kirmizi, mor, beyaz, mavi). Okuyucu yalnizca TAM bu
+  renklerdeki pikselleri yazi sayar; satirin rengi kesin bilinir (coin / drop: mor). Kutunun arkasindaki sahne ve
+  kaydirma cubugunun dugmeleri okumaya karismaz. Goruntu kayipsiz degilse (renkler oyunun cizdigi gibi degilse)
+  okuyucu kendiliginden eski yonteme doner.
+- COIN TUTARI DA RENKTEN: 3 Aralik'taki saydam kutulu oturumda coin satirlarinin %23'u (parlak bir sahnede %84'u)
+  rakam sablonuyla okunamayip Tesseract'a kaliyordu: parlak zemin 'up' ile tutar arasindaki boslugu kapatiyordu.
+  Rakamlar artik yazinin renginden ayrilir. Iki bilgisayardan toplanan 435 etiketli gercek coin satirinda eski
+  yontem 54'unu, yenisi 435'ini dogru okudu; yanlis okuma yok. Ogrenilmis sablonlar gecerli kalir.
+- BILINEN SINIR: kutunun arkasi yazinin rengine cok yakinsa (mor gok) rakamlar renkle ayrilamaz; o satir eskisi
+  gibi Tesseract'la okunur.
+
+5.0 DUZELTME (ENVANTER KAPALIYKEN YANLIS 'ENVANTER DOLU' VE SATIR KACIRMA)
+- BELIRTI: envanter penceresi kapaliyken, arkasinda koyu bir sahne varsa uygulama pencereyi 'acik ve 28/28 dolu'
+  saniyordu: yanlis 'ENVANTER DOLU' uyarisi veriyor ve altin alani yerine oyun dunyasini okumaya calisiyordu.
+  Zayif bir bilgisayarda bu, her turu 3 saniyeye cikardi; 36 dakikada coin satirlarinin dortte biri kacti.
+- NE DEGISTI:
+    * 'Envanter acik' karari artik olumlu kanita dayanir: slotlarin arasindaki izgara cizgileri. 268 gercek ekran
+      goruntusunde (iki bilgisayar, iki arayuz olcegi) karar 266'sinda kesin; ikisinde buyuk bir ipucu kutusu
+      izgaranin cogunu ortuyordu.
+    * Kapaliyken altin, saglama ve doluluk izlenmez; coin ve drop sayimi mesaj kutusundan surer. Durum kutusunda
+      'pencere kapali - altin izlenemiyor' yazar, 30 saniye sonra Olaylar'a bilgi duser.
+    * Pencere yeniden acilinca o surede cuzdanin ne kadar arttigi ile satirlardan sayilan coin karsilastirilip
+      Olaylar'a yazilir (sayim degismez). 3 Aralik: 12 dakika kapaliyken cuzdan +38.450, sayilan 38.450.
+    * Okunamayan altin icin denemeler seyrekleser (2, 2, 4, 8 ... 60 saniye).
+- Envanter doluluk uyarisi icin envanterin acik olmasi yine gerekir.
+
+5.0 IYILESTIRME (KUCUK DUZELTMELER)
+- TAKIBIN ILK SANIYELERI: mesaj kutusunun yeri oyunda karaktere gore saklanir. Kayitli bolge baska karakterden
+  kalmissa ancak 13. saniyede duzeliyor, o an bolgenin disinda kalmis en yeni 1-2 satir sayilmiyordu. Artik ilk
+  karelerde, okumaya baslamadan once duzelir. Takip surerken kutu tasinirsa bolge en gec ~14 saniyede arkasindan
+  gider (eskiden ~25).
+- OYUNUN YAZI BOYUTU: mesaj kutusunun yazi boyutu oyunun ayarlarindan degistirilebilir; uygulama satir araligini
+  kendisi olcer, rakam sekillerini ve satir bellegini o boyut icin yeniden ogrenir. Boyut TAKIP SURERKEN
+  degistirilirse okuyucu artik vazgecmeden yeni araliga gecer (eskiden: uc vazgecme, okuma uyarisi ve cift sayilan
+  bir satir). Gecis aninda gelen bir iki satir sayilmayabilir; boyutu takip disinda degistirmek daha iyidir.
+- PARTI ADLARI: panelde sonu kesilen uzun bir ad bir harfi de yanlis okununca ('PressNeughtyHu') bilinen uyeye
+  baglanmiyor, ayri bir kisi aciliyor ve o uyenin tahmini coin'i iki ada bolunuyordu. Artik ayni kisiye baglanir.
+- CUZDAN RAKAMLARI HAZIR GELIR (arayuz olcegi 1.0): ilk kurulumda on rakamin ogrenilmesi 13 okuma yerine 5 okuma
+  surer. Hazir sekil korlemesine kullanilmaz; o bilgisayarda Tesseract ayni rakami bir kez dogrulayinca devreye girer.
+- TESHIS ORNEKLERI: Raporlar\rakam_golge klasoru 300 ornekle dolunca yeni ornek saklanmiyordu; artik en eskiler
+  silinir (bir calismada ayni turden en cok 40 ornek).
+- durum.json'a Tesseract'in baslatilma sayisi ve suresi, ekran ortasi / ad / can okumalarinin sayaclari, satir
+  bellegi ozeti ve envanterin kapali kaldigi sureler eklendi.
 
 4.22 DUZELTME (MESAJ KUTUSU KOSEDE DEGILKEN OKUMA BOZULUYORDU)
 - BELIRTI (2 Aralik, 8 saatlik oturum): rakam okuyucu 3.207 coin satirinin yalnizca 52'sini tanidi (gerisi
