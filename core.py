@@ -124,7 +124,7 @@ DEFAULT_CONFIG = {
     "digit_primary": True,  # 4.20: okuyucu hazır olduğunda altını ve coin tutarını O okusun (emin değilse Tesseract);
                             # kapalıysa 4.19'daki gibi yalnızca gölgede çalışır, sayım Tesseract'ındır
     "recon_fix": True,      # 4.21: satırı okunamayan coin, cüzdandaki artıştan eklensin (kapalıysa sağlama yalnızca ölçülür)
-    # güncelleme (depodaki version.json + KO_Takip.exe; 4.17: GitHub)
+    # güncelleme (depodaki surum.json + GitHub Releases'teki KO_Takip.exe)
     "update_check": True, "update_auto": False,
     "update_repo": "https://github.com/enginozturk28/ko_analiz", "update_branch": "main",
     "prices_auto": True, "prices_merged": "",      # depodaki varsayılan fiyat listesi (özet = son alınan)
@@ -134,7 +134,6 @@ DEFAULT_CONFIG = {
     "market_auto": False, "market_minutes": 60, "market_server": "CARNAC",
     "market_url": "https://test.theai.com.tr", "market_api_key": "",
     "gb_coin": 100000000,       # 1 GB kaç coin eder (TL karşılığı: gb_manual ile; bkz. gb_price)
-    "ui": "yeni",               # yeni = tarayıcı tabanlı arayüz | klasik = eski pencere
     # pencereler: 'küçük pencere' = oyunun yanında duran özet (tarayıcı penceresi); 'mini' = oyunun ÜSTÜNDE duran,
     # arka planı saydam gösterge (overlay.py). mini_start 4.9'a kadar bugünkü küçük pencereyi açardı (bkz. load_config).
     "mini_start": False, "kucuk_start": False,
@@ -345,8 +344,6 @@ def normalize_config(cfg):
         cfg["valuable_scope"] = "all"
     if cfg.get("party_source") not in ("panel", "board"):
         cfg["party_source"] = "panel"
-    if cfg.get("ui") not in ("yeni", "klasik"):
-        cfg["ui"] = "yeni"
     if cfg.get("scope") not in ("me", "party"):
         cfg["scope"] = "me"
     if cfg.get("feed_filter") not in ("all", "items", "valuable"):

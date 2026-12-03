@@ -39,11 +39,11 @@ else:
     print("UYARI: %s içinde tesseract bulunamadı; exe Tesseract'sız olacak (kurulu Tesseract aranır)." % T)
 
 a = Analysis(
-    ["ko_baslat.py"],                                # başlatıcı (yeni arayüz; --klasik ile eski arayüz)
+    ["ko_baslat.py"],                                # başlatıcı
     pathex=[],
     binaries=[],
     datas=datas,
-    hiddenimports=["pystray._win32", "windows_capture", "engine", "webserver", "shell", "runtime", "ko_takip", "autodetect", "market", "overlay", "ko_arama", "digits", "safeio", "linemem", "hazir_rakam", "ocrpaket"] + collect_submodules("telethon"),   # ikinci hesapla arama
+    hiddenimports=["pystray._win32", "windows_capture", "engine", "webserver", "shell", "runtime", "autodetect", "market", "overlay", "ko_arama", "digits", "safeio", "linemem", "hazir_rakam", "ocrpaket"] + collect_submodules("telethon"),   # ikinci hesapla arama
     hookspath=[],
     hooksconfig={},
     runtime_hooks=[],

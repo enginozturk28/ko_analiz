@@ -1,12 +1,12 @@
 # -*- coding: utf-8 -*-
 """KO Takip — başlatıcı (exe'nin ve Kur_ve_Baslat.bat'ın açtığı dosya).
 
-Varsayılan: yeni arayüz (motor + yerel sunucu + uygulama penceresi).
-  --klasik            eski (tkinter) arayüzle aç; Ayarlar'da 'Arayüz: klasik' seçiliyse de böyle açılır
+Arayüz: motor + yerel sunucu + uygulama penceresi.
   --tepside           pencere açmadan tepside başla (Windows'la başlatma)
   --baslat            açılınca takibi başlat (güncelleme takip sürerken yapıldıysa)
   --guncellendi / --guncelleme-basarisiz   güncelleme betiği ekler
-Yeni arayüz herhangi bir nedenle başlatılamazsa klasik arayüze düşülür.
+Arayüz başlatılamazsa hata kaydedilir ve bir ileti kutusuyla bildirilir. (5.0'a kadar bu durumda eski tkinter
+arayüzüne düşülüyordu; o arayüz kaldırıldı.)
 
 Sorun kayıtları (uygulamanın yanında):
   hata_kaydi.txt      yakalanan Python hataları
@@ -222,29 +222,32 @@ def run_new(args):
     os._exit(0)                                        # rapor/ayarlar kaydedildi; arka plan iş parçacıkları süreci tutmasın
 
 
+def _fatal(text):
+    """Uygulama hiç açılamadı: kullanıcıya görünür bir ileti (pencere yokken hata sessiz kalmasın).
+    KT_NO_WINDOW ile (sınamalar) ileti kutusu açılmaz."""
+    if os.environ.get("KT_NO_WINDOW"):
+        return
+    try:
+        import ctypes
+        ctypes.windll.user32.MessageBoxW(None, "KO Takip başlatılamadı:\n\n%s\n\nAyrıntı: hata_kaydi.txt" % text, "KO Takip", 0x10)
+    except Exception:
+        pass
+
+
 def main():
     args = sys.argv[1:]
     _crash_guard()
-    klasik = "--klasik" in args
-    if not klasik:
+    try:
+        run_new(args)
+    except Exception:
+        tb = traceback.format_exc()
         try:
-            import core
             import runtime as kt
-            klasik = core.load_config(kt.CFG_PATH).get("ui") == "klasik"
+            kt.log_error("arayüz başlatılamadı", tb)
         except Exception:
             pass
-    if not klasik:
-        try:
-            run_new(args)
-            return
-        except Exception:
-            try:
-                import runtime as kt
-                kt.log_error("yeni arayüz başlatılamadı, klasik arayüze geçiliyor", traceback.format_exc())
-            except Exception:
-                pass
-    import ko_takip
-    ko_takip.main()
+        _fatal(tb.strip().splitlines()[-1])
+        sys.exit(1)
 
 
 if __name__ == "__main__":

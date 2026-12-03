@@ -1,13 +1,13 @@
 # -*- coding: utf-8 -*-
-"""KO Takip — çalışma zamanı: iki arayüzün (yeni: engine.py · klasik: ko_takip.py) ortak kullandığı parçalar.
+"""KO Takip — çalışma zamanı: motorun (engine.py) ve testlerin kullandığı, arayüzden bağımsız parçalar.
 
   * dosya yolları (ayarlar, eşyalar, geçmiş, raporlar: uygulamanın yanında) ve hata kaydı
   * oyundan tek kare alma (kurulum / başlangıç denetimi) ve ayar kaydı
   * bölgeleri ayarlara işleme (taşınan pencere, arayüz ölçeği, oyun görüntüsünün boyutu)
   * İŞÇİ: oyun görüntüsünü alıp bölgeleri takipçiye (tracker.Tracker) işleten arka plan iş parçacığı
 
-4.17'ye kadar bunlar klasik arayüzün modülündeydi (ko_takip.py): yeni arayüz, işçiyi kullanmak için 2.800 satırlık
-tkinter arayüzünü de içe aktarıyordu. Pencere açan hiçbir şey burada değildir."""
+4.17'ye kadar bunlar eski tkinter arayüzünün modülündeydi (ko_takip.py; 5.0'dan sonra kaldırıldı). Pencere açan
+hiçbir şey burada değildir."""
 import os, sys, time, threading, datetime, traceback
 
 import numpy as np

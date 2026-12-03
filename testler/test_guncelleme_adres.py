@@ -1,6 +1,8 @@
 # -*- coding: utf-8 -*-
 """Güncelleme adresleri (4.17: depo GitHub'a taşındı). Ağ kullanmaz (sunucu taklit edilir); --canli verilirse
-GitHub'daki gerçek depoya salt okunur bakar (version.json + exe'nin ilk baytları)."""
+GitHub'daki gerçek depoya salt okunur bakar (surum.json + Releases'teki exe'nin ilk baytları).
+(1 - 3. bölümlerdeki version.json / LFS adresleri güncelleyicinin ESKİ düzen için tuttuğu yoldur: bu depoda o dosyalar
+5.0'dan sonra kaldırıldı, başka depolar öyle kurulmuş olabilir.)"""
 import os, io, sys, json, hashlib
 sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -78,16 +80,17 @@ updater._open = real_open
 if "--canli" in sys.argv:
     print("4) GitHub'daki gerçek depo (salt okunur)")
     r = updater.check({}, "0.1")
-    check("version.json okunuyor", r.get("ok") is True, r if not r.get("ok") else "v%s · %s bayt · sha256 %s…" % (r["version"], r["size"], r["sha256"][:12]))
+    check("sürüm bilgisi okunuyor (surum.json)", r.get("ok") is True and r.get("manifest") == "surum.json",
+          r if not r.get("ok") else "v%s · %s bayt · sha256 %s… · %s" % (r["version"], r["size"], r["sha256"][:12], r.get("manifest")))
     if r.get("ok"):
         ok, why = False, ""
-        for url in updater.file_urls(r["base"], r["branch"], r["exe"], lfs_first=True):
+        for url in updater.exe_urls(r):
             try:
                 with updater._open(url, 30) as resp:
                     head = resp.read(4096)
                     total = int(resp.headers.get("Content-Length") or 0)
                 if head.startswith(b"MZ"):
-                    ok, why = True, "%s · Content-Length %d (version.json: %d)" % (url.split("/")[2], total, r["size"])
+                    ok, why = True, "%s · Content-Length %d (surum.json: %d)" % (url.split("/")[2], total, r["size"])
                     check("exe adresi gerçek dosyayı veriyor (ilk baytlar 'MZ', boyut tutuyor)", total in (0, r["size"]), why)
                     break
                 why = "%s: %r" % (url.split("/")[2], head[:40])

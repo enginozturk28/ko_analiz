@@ -30,6 +30,9 @@ teshis/
 *.yeni.exe
 *.indir
 
+# --- Derlenen exe depoya girmez: GitHub Releases'e yüklenir (4.19'a kadar Git LFS ile depodaydı)
+KO_Takip.exe
+
 # --- Derleme
 build/
 build_tess/

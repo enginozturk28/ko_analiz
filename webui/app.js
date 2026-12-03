@@ -927,8 +927,7 @@ const SET = [
   ['Sistem', 'Tepsi, görüntüler ve okuma ayarları', [
     ['Genel', [
       ['tray_enabled', 'Tepsi simgesi', 'pencere kapanınca uygulama tepside sürer', 'bool'], ['autostart', 'Windows açılınca başlat (tepside)', '', 'bool'],
-      ['shots_enabled', 'Uyarı anında ekran görüntüsü', '', 'bool'], ['shots_valuable', 'Değerli dropta ekran görüntüsü', '', 'bool'], ['status_file', 'Canlı durum dosyası (durum.json)', '', 'bool'],
-      ['ui', 'Arayüz', 'klasik seçilirse bir sonraki açılışta eski pencere gelir', 'sel', [['yeni', 'Yeni arayüz'], ['klasik', 'Klasik arayüz']]]], 'sys'],
+      ['shots_enabled', 'Uyarı anında ekran görüntüsü', '', 'bool'], ['shots_valuable', 'Değerli dropta ekran görüntüsü', '', 'bool'], ['status_file', 'Canlı durum dosyası (durum.json)', '', 'bool']], 'sys'],
     ['Okuma (gelişmiş)', [
       ['auto_follow', 'Taşınan / boyutu değişen kutuları izle', 'parti paneli, envanter ve mesaj kutusu', 'bool'],
       ['capture', 'Görüntü kaynağı', '', 'sel', [['auto', 'Otomatik (önce oyun penceresi)'], ['window', 'Sadece oyun penceresi'], ['screen', 'Sadece ekran']]], ['fps', 'Okuma hızı (kare/sn)', 'yüksek = daha çok işlemci', 'int'],

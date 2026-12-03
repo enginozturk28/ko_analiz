@@ -16,18 +16,17 @@ OCR bileşeni (5.0)
 Tek dosyadır: 4.9'a kadar ayrı duran Yayinla.bat ve Exe_Olustur.bat'ın işini de yapar (genellikle Claude çalıştırır).
 
 Yayın düzeni (4.19'dan itibaren)
-  Exe artık deponun içinde (Git LFS) DEĞİL, GitHub Releases'te durur: LFS'in aylık 10 GiB indirme kotası dolunca ay
-  sonuna kadar kimse güncelleyemiyor, eski exe'ler de depodan silinemiyordu; Releases'te boyut / indirme sınırı yok.
+  Exe deponun içinde DEĞİL, GitHub Releases'te durur (.gitignore ile depo dışındadır): 4.18'e kadar Git LFS ile depodaydı;
+  LFS'in aylık 10 GiB indirme kotası dolunca ay sonuna kadar kimse güncelleyemiyor, eski exe'ler de silinemiyordu.
   Sıra, yarım kalan bir yayının kimseyi bozuk bir güncellemeye götürmeyeceği şekildedir ("önce dosya, en son duyuru"):
     1) kaynak + fiyat listesi commit'lenir ve gönderilir            (uygulamalar henüz hiçbir şey görmez)
     2) exe, v<sürüm> etiketiyle GitHub Releases'e yüklenir, boyutu doğrulanır
     3) surum.json (sürüm, boyut, SHA-256, etiket) yazılır, commit'lenir, gönderilir   (DUYURU: uygulamalar yeni sürümü görür)
   Her adım yeniden çalıştırılabilir: yarıda kalan yayın aynı komutla (--derleme-yok ekleyerek) kaldığı yerden sürer.
 
-  version.json ve depodaki KO_Takip.exe 4.18'e kadarki uygulamaların baktığı yerdir; 4.19'da DONAR (köprü sürüm):
-  eski uygulamalar oradan 4.19'a güncellenir, 4.19 da sonrakileri surum.json'dan görür. Köprü sürüm --kopru ile
-  yayınlanır (version.json + depodaki exe de güncellenir); sonraki sürümlerde bu ikisine dokunulmaz (yalnızca fiyat
-  listesi bilgisi güncellenir).
+  4.19 - 5.0 arasında depoda 4.19'da dondurulmuş bir 'köprü' dururdu (version.json + LFS'teki exe): 4.18 ve öncesinin
+  güncelleyicisi yalnızca onlara bakabiliyordu. O sürümleri kullanan kalmayınca ikisi de depodan çıkarıldı (5.0 sonrası):
+  sürüm bilgisi yalnızca surum.json'dur.
 
 Depoya GİRMEYENLER (.gitignore): ko_takip.json (Telegram token'ı burada!), durum.json, gecmis.json,
 esyalar.json, oturum_devam.dat, rakam_sablon.dat, Raporlar\\ ve hata kayıtları; bunların '.onceki' / '.bozuk' / '.tmp'
@@ -36,7 +35,6 @@ kopyaları da (4.19.1: dayanıklı yazım). Bunlar kişisel veridir.
 Derlemeden ve yayından önce hızlı testler çalışır (testler/calistir.py --hizli, ~1 dk); biri geçmezse durulur.
 
 Seçenekler:  --sadece-derle  --sadece-kod  --derleme-yok  --surum 4.3  --not "metin"  --evet  --depo ADRES  --push-yok
-             --kopru (köprü sürüm: version.json ve depodaki exe de güncellenir)
              --iz "satır" (commit iletilerinin sonuna eklenecek satır, ör. Co-Authored-By)
              --fiyat-yok (fiyat listesini bu yayında güncelleme)  --test-yok (testleri atla)
              --tesseractsiz (exe'ye Tesseract'ı gömme: OCR bileşeni ilk çalıştırmada indirilir)"""
@@ -48,8 +46,7 @@ BRANCH = "main"
 EXE = "KO_Takip.exe"
 TESS_ZIP = "tesseract.zip"            # OCR bileşeni paketi (5.0; bkz. ocrpaket.py)
 TESS_OUT = "paket_cikti"              # --tesseract-paketi çıktısının klasörü (depoya girmez)
-VERSION_FILE = "version.json"         # 4.18'e kadarki uygulamaların sürüm bilgisi (4.19'da donar)
-MANIFEST_FILE = "surum.json"          # 4.19+: asıl sürüm bilgisi (exe GitHub Releases'te: "release" = etiket)
+MANIFEST_FILE = "surum.json"          # sürüm bilgisi (exe GitHub Releases'te: "release" = etiket)
 PERSONAL = ("ko_takip.json", "durum.json", "gecmis.json", "esyalar.json", "oturum_devam.dat", "rakam_sablon.dat", "Raporlar")
 # kişisel dosyaların yan kopyaları (safeio: bir önceki sürüm / bozuk dosya / yazım sırasındaki geçici dosya).
 # 'ko_takip.json.onceki' içinde de Telegram token'ı vardır.
@@ -190,8 +187,8 @@ def write_json(name, data):
 
 
 def published():
-    """DUYURULMUŞ son sürümün bilgisi: surum.json (4.19+), yoksa version.json."""
-    return read_json(MANIFEST_FILE) or read_json(VERSION_FILE)
+    """DUYURULMUŞ son sürümün bilgisi (surum.json)."""
+    return read_json(MANIFEST_FILE)
 
 
 def sha256(path):
@@ -468,16 +465,14 @@ def step_prices():
 
 
 def update_prices_info(prices):
-    """Fiyat listesi bilgisini iki sürüm dosyasında da günceller (sürüm / exe bilgisine dokunmadan): 4.18 ve öncesi
-    version.json'a, 4.19+ surum.json'a bakar. Dönüş: değişen dosya sayısı."""
-    n = 0
-    for name in (MANIFEST_FILE, VERSION_FILE):
-        man = read_json(name)
-        if prices and man.get("version") and man.get("prices") != prices:
-            man["prices"] = prices
-            write_json(name, man)
-            n += 1
-    return n
+    """Fiyat listesi bilgisini sürüm dosyasında günceller (sürüm / exe bilgisine dokunmadan). Dönüş: değişen dosya
+    sayısı (0 ya da 1)."""
+    man = read_json(MANIFEST_FILE)
+    if prices and man.get("version") and man.get("prices") != prices:
+        man["prices"] = prices
+        write_json(MANIFEST_FILE, man)
+        return 1
+    return 0
 
 
 def step_info(version):
@@ -515,14 +510,10 @@ def git_prepare():
         git("config", "user.name", ask("Git için adın", "Engin"), quiet=True)
     if not git_out("config", "user.email"):
         git("config", "user.email", ask("Git için e-posta", "enginozturk28@users.noreply.github.com"), quiet=True)
-    # depodaki (köprü sürümün) exe'si Git LFS ile saklanır (.gitattributes)
-    if subprocess.run(["git", "lfs", "version"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0:
-        git("lfs", "install", "--local", quiet=True)
 
 
 def unstage(path):
-    """Dosyadaki değişikliği commit'e katmaz (depodaki hâli olduğu gibi kalır). 'git rm --cached' DEĞİL: o, dosyayı
-    depodan siler; depodaki exe ise eski uygulamaların indirdiği köprü sürümdür."""
+    """Dosyayı commit'e katmaz: sahneye girmişse geri alınır (depodaki hâli, varsa, olduğu gibi kalır)."""
     git("reset", "-q", "HEAD", "--", path, check=False, quiet=True)
 
 
@@ -553,7 +544,6 @@ def push():
         die("push başarısız.\n"
             " - Depo var mı? GitHub'da 'ko_analiz' adında HERKESE AÇIK bir depo olmalı (github.com/enginozturk28/ko_analiz).\n"
             " - GitHub oturumu açık mı? (gh auth status)\n"
-            " - 'LFS' hatası varsa: GitHub'ın LFS kotası dolmuş olabilir; Claude'a yaz.\n"
             "Sorunu giderince aynı komutu --derleme-yok ekleyerek yeniden çalıştır (kaldığı yerden sürer).")
 
 
@@ -597,28 +587,16 @@ def step_release(info):
     return tag
 
 
-def publish(info, bridge):
+def publish(info):
     """Yeni sürümü yayınlar: 'önce dosya, en son duyuru' (bkz. modülün başı). Her adım yeniden çalıştırılabilir."""
     version = info["version"]
     git_prepare()
     if not gh_cmd():
         die("GitHub CLI (gh) bulunamadı: exe GitHub Releases'e onunla yüklenir. https://cli.github.com")
-    # 1) duyuru DIŞINDAKİ her şey: kaynak, fiyat listesi; köprü sürümde version.json + depodaki exe
-    if bridge:
-        leg = read_json(VERSION_FILE)
-        if (leg.get("version"), leg.get("sha256"), leg.get("prices")) != (version, info["sha256"], info.get("prices")):
-            write_json(VERSION_FILE, {k: v for k, v in info.items() if k != "release"})
-        say("Köprü sürüm: version.json ve depodaki exe de güncelleniyor (4.18 ve öncesi buradan güncellenir).")
-    elif info.get("prices"):
-        leg = read_json(VERSION_FILE)
-        if leg.get("version") and leg.get("prices") != info["prices"]:
-            leg["prices"] = info["prices"]                  # eski uygulamalar da yeni fiyat listesini alsın
-            write_json(VERSION_FILE, leg)
+    # 1) duyuru DIŞINDAKİ her şey: kaynak, fiyat listesi
     git("add", "-A", quiet=True)
     unstage(MANIFEST_FILE)                                  # duyuru en son, ayrı commit'te
-    exe = os.path.join(HERE, EXE)
-    if not (bridge and read_json(VERSION_FILE).get("sha256") == sha256(exe)):
-        unstage(EXE)                                        # exe depoya girmez: GitHub Releases'e yüklenir
+    unstage(EXE)                                            # exe depoya girmez (.gitignore'da; yine de emniyet): Releases'e yüklenir
     commit("v%s" % version + (": " + info["notes"] if info["notes"] else ""))
     if "--push-yok" in ARGS:
         say("")
@@ -643,13 +621,13 @@ def publish(info, bridge):
 
 
 def step_code_only(notes):
-    """Yalnızca kaynak kod: exe ve sürüm değişmez; fiyat listesi değiştiyse bilgisi iki sürüm dosyasında da güncellenir."""
+    """Yalnızca kaynak kod: exe ve sürüm değişmez; fiyat listesi değiştiyse bilgisi surum.json'da güncellenir."""
     prices = step_prices()
     if update_prices_info(prices):
         say("Fiyat listesi bilgisi güncellendi (sürüm aynı, arkadaşlar yalnızca yeni fiyatları alır).")
     git_prepare()
     git("add", "-A", quiet=True)
-    unstage(EXE)                                            # klasördeki exe yeni bir derleme olabilir: depoya girmez
+    unstage(EXE)                                            # exe depoya girmez (.gitignore'da; yine de emniyet)
     n = commit("Kod güncellemesi (v%s)" % read_version() + (": " + notes if notes else ""))
     if not n:
         say("Değişen dosya yok; commit atlanıyor.")
@@ -684,7 +662,7 @@ def main():
     version, changed = step_version()
     step_build(changed)
     info = step_info(version)
-    if publish(info, "--kopru" in ARGS):
+    if publish(info):
         say("")
         say("Yayınlandı: v%s" % version)
         say("Arkadaşların uygulamayı açtığında (ya da Ayarlar → Güncelleme → Şimdi denetle) yeni sürümü görür.")

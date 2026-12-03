@@ -7,6 +7,4 @@
 *.bat  text eol=crlf
 *.cmd  text eol=crlf
 *.ico  binary
-# exe Git LFS ile saklanır: depo geçmişi her sürümde büyümez
-*.exe  filter=lfs diff=lfs merge=lfs -text
 *.woff2 binary

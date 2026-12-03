@@ -14,8 +14,9 @@ Exe nerede durur (4.19)
   4.18'e kadar exe deponun içindeydi (Git LFS). GitHub'ın ücretsiz LFS kotası aylık 10 GiB indirme / 10 GiB depolamadır;
   indirme kotası dolunca ay sonuna kadar kimse güncelleyemez, eski exe'ler de depodan silinemez. 4.19'dan itibaren exe
   GitHub Releases'e yüklenir (boyut ve indirme sınırı yok): surum.json'daki "release" alanı sürümün etiketidir, exe
-  <depo>/releases/download/<etiket>/KO_Takip.exe adresinden iner. version.json ve depodaki exe 4.19'da DONAR (köprü
-  sürüm): 4.18 ve öncesi oradan 4.19'a güncellenir, 4.19 da sonraki sürümleri surum.json'dan görür.
+  <depo>/releases/download/<etiket>/KO_Takip.exe adresinden iner. 4.19 - 5.0 arasında depoda 4.19'da dondurulmuş bir
+  'köprü' dururdu (version.json + LFS'teki exe: 4.18 ve öncesi oradan 4.19'a güncellenirdi); o sürümleri kullanan
+  kalmayınca kaldırıldı. Aşağıdaki version.json / LFS yolu yalnızca eski düzendeki başka depolar için durur.
 Yayınlama tarafı: yayinla.py exe'yi oluşturur, GitHub Releases'e yükler, surum.json'u yazar ve depoya gönderir."""
 import os, re, sys, json, time, hashlib, tempfile, subprocess, urllib.request, urllib.error, urllib.parse
 
@@ -23,7 +24,7 @@ DEFAULT_REPO = "https://github.com/enginozturk28/ko_analiz"
 OLD_REPOS = ("https://git.uxidee.com/engin/ko_analiz",)     # 4.16'ya kadarki depo: ayarda bu yazıyorsa yenisine çevrilir
 DEFAULT_BRANCH = "main"
 EXE_NAME = "KO_Takip.exe"
-VERSION_FILE = "version.json"        # 4.18'e kadarki istemcilerin okuduğu sürüm bilgisi (4.19'da donar)
+VERSION_FILE = "version.json"        # eski düzen (4.18'e kadar): surum.json yoksa bakılır; bu depoda artık yoktur
 MANIFEST_FILE = "surum.json"         # 4.19+: asıl sürüm bilgisi ("release": exe'nin GitHub Releases etiketi)
 TAG_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,39}$")
 UA = "KO-Takip-Guncelleme"
@@ -93,8 +94,8 @@ def release_url(base, tag, exe):
 
 
 def exe_urls(info):
-    """Exe'nin indirileceği adresler. Sürüm GitHub Releases'teyse yalnızca oradan iner (depodaki exe köprü sürümde
-    donmuştur: ondan indirilen dosya yeni sürümün özetini tutmaz); değilse depodan (LFS)."""
+    """Exe'nin indirileceği adresler. Sürüm GitHub Releases'teyse yalnızca oradan iner; değilse (eski düzendeki bir
+    depo) deponun içinden (LFS)."""
     rel = release_url(info.get("base"), info.get("release"), info.get("exe") or EXE_NAME)
     if rel:
         return [rel]

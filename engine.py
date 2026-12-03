@@ -1,9 +1,9 @@
 # -*- coding: utf-8 -*-
 """KO Takip — motor (arayüzden bağımsız uygulama mantığı).
 
-Yeni (tarayıcı tabanlı) arayüz bu sınıfı HTTP üzerinden kullanır (webserver.py); penceresi yoktur.
+Tarayıcı tabanlı arayüz bu sınıfı HTTP üzerinden kullanır (webserver.py); penceresi yoktur.
 Takibi başlatır/durdurur, uyarıları ve sesi yönetir, raporu ve geçmişi kaydeder, zamanlayıcıyı, Telegram'ı,
-güncellemeyi ve fiyat listesini yürütür. Klasik (tkinter) arayüz aynı işleri kendi içinde yapar (ko_takip.App).
+güncellemeyi ve fiyat listesini yürütür.
 
 İş parçacıkları: işçi (oyunu okur) -> self.q -> motor döngüsü (_loop); HTTP istekleri ayrı iş parçacıklarından
 gelir. Paylaşılan durum self.lock altındadır."""

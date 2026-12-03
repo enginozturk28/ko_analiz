@@ -1,69 +1,89 @@
 # KO Takip
 
-Knight Online için farm takip uygulaması (Windows). Sadece oyun görüntüsüne bakar (OCR + piksel ölçümü);
-oyuna dokunmaz, oyun belleğini okumaz.
+Knight Online için farm takip uygulaması (Windows). Farm sırasında topladığın coin'i ve düşen eşyaları kendiliğinden
+sayar, saatlik kazancını ve masrafını hesaplar; karakterin ölünce, bağlantı kopunca ya da envanter dolunca haber verir.
 
-- Drop ve coin sayımı (kişi bazında), tahmini kazanç; saatlik hız "coin + drop" ve "sadece coin" olarak ayrı ayrı
-- Kesilen mob sayacı (saatte kaç mob, mob başına coin); kazancın TL karşılığı (GB fiyatı elle girilir)
-- Değerli eşyaların piyasa fiyatı Pazar Fiyat API'sinden (kendi API anahtarınla; *Ayarlar → Fiyatlar*)
-- Ben / Parti görünümü (parti kazancında diğer üyeler için coin tahmini)
-- Karakterin ve parti üyeleri kendiliğinden tanınır (sol üstteki ad satırı ve parti paneli); ad yazmak gerekmez
-- Ölüm, bağlantı kopması, oyun donması, parti, envanter, Genie ve can uyarıları (ses, şerit, Telegram)
-- Bölgelerin otomatik bulunması; oyunun üstünde saydam mini pencere (kritik sayılar) ve üstte duran küçük pencere
-- Oturum hedefi, kazanç eğilimi çizgisi, değerli dropların zaman çizgisi
-- Masraf ve net kazanç (Genie, Magic Hammer, iksirler); Telegram'da düğmeli menü; isteğe bağlı telefon araması
-  (kritik uyarıda ikinci Telegram hesabın ana hesabını arar; görürsen iptal olur)
-- Eşya türleri: normal, değerli, kazanç dışı (sayılır ama kazanca katılmaz), değersiz
-- + seviyesi: her drop +1 sayılır; farklı düşen drop elle işaretlenir, eşyaya + seviyesine göre fiyat girilebilir
-- Oturum raporları, geçmiş, spot karşılaştırması
-- Coin sağlaması (gözlem): sayılan coin, envanterdeki altının artışıyla karşılaştırılır; kaçan satır görünür olur
-- Uygulama içinden güncelleme; fiyat listesi güncellemeyle birlikte gelir
+Yalnızca oyun penceresinin görüntüsüne bakar: oyuna tuş göndermez, oyunun belleğini okumaz, dosyalarına dokunmaz.
 
-## Kullanım
+**[KO_Takip.exe'yi indir](https://github.com/enginozturk28/ko_analiz/releases/latest/download/KO_Takip.exe)** ·
+[sürüm notları](https://github.com/enginozturk28/ko_analiz/releases/latest)
 
-1. [Releases](https://github.com/enginozturk28/ko_analiz/releases/latest) sayfasından **KO_Takip.exe** dosyasını
-   indir, boş bir klasöre koy ve çalıştır. Python ya da başka kurulum gerekmez.
-2. Oyun açıkken **Kurulum → Otomatik bul → Kaydet**, sonra **Canlı → Takibi başlat**.
-3. Ayrıntılar: [OKU_BENI.txt](OKU_BENI.txt)
+## Neler yapar
 
-Ayarlar, eşya listesi, geçmiş ve raporlar exe'nin yanındaki dosyalarda tutulur; güncelleme bunlara dokunmaz.
+- **Sayım:** drop ve coin (kişi bazında), kesilen mob, saatlik hız, tahmini kazanç ve TL karşılığı
+- **Parti:** karakterini ve parti üyelerini kendiliğinden tanır; "Ben" ve "Parti" görünümü, üyelerin can barları
+- **Uyarılar:** ölüm, bağlantı kopması, oyunun donması, partinin azalması, envanterin dolması, Genie'nin durması ve
+  düşük can; sesle, ekrandaki şeritle ve Telegram'la haber verir, istersen telefonunu da arar
+- **Masraf ve net kazanç:** Genie, Magic Hammer ve iksir giderleri
+- **Eşyalar:** fiyat listesi, değerli eşya işareti, + seviyesine göre fiyat; değerli eşyaların piyasa fiyatı
+  (Pazar Fiyat API, kendi anahtarınla)
+- **Raporlar:** oturum raporu, geçmiş, spot karşılaştırması, oturum hedefi
+- **Pencereler:** oyunun üstünde duran saydam mini pencere ve küçük özet penceresi
+- **Sağlama:** sayılan coin cüzdandaki artışla karşılaştırılır; satırı kaçan coin cüzdandan tamamlanır
+
+## Kurulum
+
+1. [KO_Takip.exe](https://github.com/enginozturk28/ko_analiz/releases/latest/download/KO_Takip.exe) dosyasını indir,
+   boş bir klasöre koy ve çalıştır. Kurulum gerekmez (Windows 10 / 11, 64 bit).
+2. Oyun açıkken **Kurulum → Otomatik bul → Kaydet**.
+3. **Canlı → Takibi başlat**.
+
+### Windows "güvenli değil" diyorsa
+
+Exe imzasız olduğu için Windows, tarayıcıyla indirilen dosyayı ilk açılışta sorar. Bu bir virüs uyarısı değildir.
+
+- Mavi pencerede (**Windows kişisel bilgisayarınızı korudu**) önce **Ek bilgi**'ye, sonra **Yine de çalıştır**'a bas.
+- Ya da dosyaya sağ tıkla → **Özellikler** → **Engellemeyi kaldır** → Tamam.
+- Tarayıcı indirmeyi tutuyorsa indirilenler listesinde **Sakla**'yı seç.
+
+Bu yalnızca ilk indirmede olur; sonraki güncellemeler uygulamanın içinden gelir. Dosyanın SHA-256 özeti
+[surum.json](surum.json) içinde yazar; `Get-FileHash KO_Takip.exe` çıktısıyla karşılaştırabilirsin.
+
+### Kendin derlemek istersen
+
+Kendi bilgisayarında derlenen exe için Windows bu uyarıyı vermez.
+
+1. Depoyu indir: `git clone https://github.com/enginozturk28/ko_analiz.git` (ya da **Code → Download ZIP**).
+2. `Kur_ve_Baslat.bat` dosyasını bir kez çalıştır: Python, Tesseract ve gerekli paketleri kurar, uygulamayı kaynaktan
+   açar. İstersen hep böyle de kullanabilirsin; exe gerekmez.
+3. Exe için aynı klasörde `python yayinla.py --sadece-derle --test-yok` komutunu çalıştır; `KO_Takip.exe` birkaç
+   dakikada oluşur.
+
+## Bilmen gerekenler
+
+- Mesaj kutusu oyunda görünür olmalı; partideysen parti paneli de.
+- Envanter açıkken altın ve envanterin doluluğu da izlenir. Kapanırsa sayım mesaj kutusundan sürer.
+- Oyunu simge durumuna küçültme; önüne başka pencere açabilirsin.
+- Oyunun mesajları İngilizce olmalı (uygulama "Picked up … Coins." gibi satırları okur).
+- İlk dakikalarda rakamları ve sık gelen satırları o bilgisayarda öğrenir; sonrasında çok az işlemci kullanır.
+- Mini pencere için oyun "pencere" ya da "kenarlıksız pencere" kipinde olmalı.
+
+Ayrıntılar ve bütün sürüm notları: [OKU_BENI.txt](OKU_BENI.txt)
 
 ## Güncelleme
 
-Uygulama açılışta ve 6 saatte bir bu depodaki `surum.json` dosyasına bakar. Yeni sürüm varsa üstteki sürüm
-etiketi altın rengine döner; tıklayınca yeni exe GitHub Releases'ten iner, boyutu ve SHA-256 özeti doğrulanır,
-uygulama yeni sürümle yeniden açılır. *Ayarlar → Güncelleme* altından otomatik kurulum açılabilir.
+Uygulama açılışta ve 6 saatte bir yeni sürüm var mı diye bakar. Varsa üstteki sürüm etiketi altın rengine döner;
+tıklayınca yeni exe iner, boyutu ve SHA-256 özeti doğrulanır, uygulama yeni sürümle yeniden açılır. Ayarların, eşya
+listen ve geçmişin yerinde kalır.
 
-4.18 ve öncesi `version.json` dosyasına ve depodaki (Git LFS) exe'ye bakar; bu ikisi 4.19'da dondu (köprü sürüm):
-eski sürümler oradan 4.19'a güncellenir, 4.19 da sonrakileri `surum.json` üzerinden görür.
+## Verilerin
 
-## Geliştirme / yayınlama (yazar)
+Her şey kendi bilgisayarında, exe'nin yanındaki dosyalarda durur: ayarlar, eşya listesi, geçmiş, raporlar ve ekran
+görüntüleri. Uygulama internete yalnızca güncelleme denetimi için ve senin açtığın özellikler (Telegram, piyasa
+fiyatı) için bağlanır.
 
-- `Kur_ve_Baslat.bat` — kaynak koddan çalıştırır (Python + Tesseract'ı kurar); `ko_baslat.py` başlatıcıdır
-  (`--klasik`: eski tkinter arayüzü).
-- Yapı: `engine.py` (arayüzden bağımsız motor) → `webserver.py` (yalnızca 127.0.0.1, anahtarlı yerel sunucu) →
-  `webui/` (arayüz) → `shell.py` (Edge uygulama kipi penceresi) · `overlay.py` (oyun üstü saydam mini pencere).
-  Okuma: `capture.py`, `detectors.py`, `autodetect.py`, `tracker.py`; `runtime.py` iki arayüzün ortak çalışma
-  zamanıdır (dosya yolları, hata kaydı, oyunu okuyan işçi). `ko_takip.py` yalnızca eski tkinter arayüzüdür.
-  `digits.py` rakam okuyucudur: rakamları şeklinden tanır, şekilleri kullanıcının kendi ekranında Tesseract'tan
-  öğrenir. 4.20'den itibaren altını ve coin tutarını önce o okur; emin olmadığında Tesseract okur.
-  5.0: `linemem.py` satır belleğidir (mesaj kutusunda daha önce görülmüş satır Tesseract'a sorulmadan tanınır,
-  işe yaramadığı öğrenilmiş satır okunmaz), `hazir_rakam.py` cüzdan rakamlarının hazır şekilleri, `ocrpaket.py`
-  Tesseract'ın exe'nin dışında bir paket olarak bulunup indirilmesidir (varsayılan derleme Tesseract'ı yine gömer).
-  Bildirim: `ko_telegram.py` (bot, menü, CallMeBot) · `ko_arama.py` (ikinci Telegram hesabıyla çaldırma; Telethon).
-- Testler: `python testler/calistir.py` (hepsi, ~12 dk) · `--hizli` (gerçek görüntü taramaları hariç, ~5 dk) ·
-  `python testler/calistir.py karakter` (adı uyanlar). Testler çalışan uygulamaya ve kişisel dosyalara dokunmaz.
-  Oyundan alınmış gerçek görüntüler depoda yoktur; onları isteyen bölümler `Raporlar/Goruntuler` ve
-  `testler/veri/` klasörlerine bakar, yoksa atlanır. `python testler/duzenek.py` arayüzü oyun olmadan, örnek
-  verilerle açar (adres çıktıya yazılır).
-- `yayinla.py` — derleme ve yayın tek dosyada: `python yayinla.py --surum 4.20 --not "..." --evet` sürüm numarası →
-  `KO_Takip.exe` (PyInstaller + gömülü Tesseract) → kaynak `git push` → exe GitHub Releases'e (`gh`) →
-  `surum.json` + `git push` (duyuru en son: yarıda kalan yayın kimseyi bozuk güncellemeye götürmez; aynı komut
-  kaldığı yerden sürer). Yalnızca exe için `--sadece-derle`. Yazarın eşya listesinden `esyalar.varsayilan.json`
-  (dağıtılan fiyat listesi) üretilir. Derlemeden ve yayından önce hızlı testler çalışır; biri geçmezse durur
-  (`--test-yok` ile atlanır). Yayın düzeni `testler/test_yayin.py` ile GitHub'a dokunmadan sınanır.
+## Geliştirenler için
 
-Kişisel dosyalar (`ko_takip.json`, `gecmis.json`, `esyalar.json`, `durum.json`, `oturum_devam.dat`,
-`rakam_sablon.dat`, `Raporlar\`, ikinci hesabın oturumu `ko_arama.session`) `.gitignore` ile depo dışında tutulur.
-Ayarlar, eşya listesi, geçmiş ve oturum kaydı diske zorlanarak yazılır ve bir önceki sürümleri `<dosya>.onceki`
-adıyla saklanır (`safeio.py`; okunamayan dosya `<dosya>.bozuk` olur). Bu kopyalar da kişiseldir ve depo dışındadır.
+Kaynaktan çalıştırmak için `Kur_ve_Baslat.bat` (Python, Tesseract ve paketleri kurar) ya da `python ko_baslat.py`.
+
+| Bölüm | Dosyalar |
+|---|---|
+| Okuma | `capture.py`, `autodetect.py`, `detectors.py`, `digits.py`, `linemem.py`, `tracker.py`, `core.py` |
+| Uygulama | `engine.py`, `runtime.py`, `webserver.py`, `webui/`, `shell.py`, `overlay.py`, `tray.py` |
+| Bildirim, fiyat, güncelleme | `ko_telegram.py`, `ko_arama.py`, `market.py`, `itemdb.py`, `updater.py` |
+| Testler | `python testler/calistir.py` (~13 dk) · `--hizli` (~6 dk) · `python testler/duzenek.py` arayüzü oyun olmadan açar |
+| Derleme ve yayın | `python yayinla.py --sadece-derle`; ayrıntılar dosyanın başında |
+
+Exe depoda durmaz: her sürümün exe'si [Releases](https://github.com/enginozturk28/ko_analiz/releases) sayfasına
+yüklenir, sürüm bilgisi `surum.json` dosyasındadır. Derlenen exe ve kişisel dosyalar (ayarlar, geçmiş, raporlar)
+`.gitignore` ile depo dışında tutulur.

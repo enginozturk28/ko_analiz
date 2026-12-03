@@ -42,14 +42,15 @@ for p in PY:
 print("2) modül bağımlılıkları")
 code = ("import sys; sys.path.insert(0, %r); sys.dont_write_bytecode = True\n"
         "import runtime, engine, webserver, shell\n"
-        "print('TK' if 'tkinter' in sys.modules else 'tk-yok', 'KLASIK' if 'ko_takip' in sys.modules else 'klasik-yok')\n"
-        "import ko_takip\n"
-        "print('AYNI' if ko_takip.Worker is runtime.Worker and ko_takip.APP_DIR == runtime.APP_DIR else 'FARKLI')\n" % KOK)
+        "print('TK' if 'tkinter' in sys.modules else 'tk-yok')\n" % KOK)
 r = subprocess.run([sys.executable, "-c", code], stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=120)
 out = r.stdout.decode("utf-8", "replace")
 s_("yeni arayüzün modülleri (runtime, engine, webserver, shell) içe aktarılır", r.returncode == 0, r.stderr.decode("utf-8", "replace")[-400:])
-s_("yeni arayüz klasik arayüzü (ko_takip) ve tkinter'ı yüklemez", "tk-yok klasik-yok" in out, out)
-s_("klasik arayüz ortak çalışma zamanını kullanır (aynı işçi, aynı klasör)", "AYNI" in out, out)
+s_("arayüzün modülleri tkinter'ı yüklemez (pencere açan kod yalnızca overlay.py'dedir)", "tk-yok" in out, out)
+s_("eski tkinter arayüzü kaldırıldı: dosyaları yok, hiçbir modül onu içe aktarmıyor, 'ui' ayarı yok",
+   not os.path.exists(os.path.join(KOK, "ko_takip.py")) and not os.path.exists(os.path.join(KOK, "ui.py"))
+   and not any(re.search(r"^\s*(import|from)\s+(ko_takip|ui)\b", oku(os.path.join(KOK, f)), re.M) for f in os.listdir(KOK) if f.endswith(".py"))
+   and "ui" not in __import__("core").DEFAULT_CONFIG)
 
 print("3) arayüz <-> sunucu <-> ayarlar")
 import core
