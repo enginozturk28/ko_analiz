@@ -1,13 +1,13 @@
 {
-  "version": "4.22",
-  "date": "2026-12-02 18:52",
+  "version": "5.0",
+  "date": "2026-12-03 23:14",
   "exe": "KO_Takip.exe",
-  "size": 126310646,
-  "sha256": "24a0f3538bb41fafc9e6ae66ec28ad95c7171ad24765ab677f1b9cff112dbddd",
-  "notes": "Mesaj kutusu köşede olmasa da (ya da karakter değişince başka yerde açılsa da) bölge kutunun gerçek yerine kendiliğinden oturur: önceden kaydırma çubuğu okunan alana giriyor, coin satırları yedek okuyucuya kalıyor ve satır kaçabiliyordu. 'Mesaj kutusu izlenemiyor' uyarısı okuma düzelince 45 saniyede kalkar; seyrek kayıp da gösterilir. Satır kaçtığında nedenini gösteren teşhis kaydı eklendi",
+  "size": 126370044,
+  "sha256": "abbaceb43b620d4cd979e71a2561b06e954631443f004a6f8182acb3c33cbe51",
+  "notes": "Okuma çok hafifledi: yazı okuma programı (Tesseract) dakikada 85 yerine 6 kez çalışır, uygulamanın işlemci kullanımı üçte bire iner; zayıf bilgisayarda satır kaçırmanın ana nedeni buydu. Envanter penceresi kapalıyken de doğru çalışır (yanlış 'envanter dolu' uyarısı ve yavaşlama giderildi). Mesaj kutusunu karartmak gerekmez: yazı zeminden rengine göre ayrılır, coin tutarı da renkten okunur. Daha önce görülen satırlar yeniden okunmaz. Takibin ilk saniyelerinde ve oyunda yazı boyutu değişince satır kaçmaz; panelde kesilen parti adları aynı kişiye bağlanır",
   "prices": {
     "file": "esyalar.varsayilan.json",
-    "sha256": "ba59fc02d2890d9c8d619bf98e89e328e8c3342e2dc2a498d994d87f3bb270d7"
+    "sha256": "38d8e00ae08fb9eb00d68593f85f42c1e84e5a307bfbd0c876cdf0b31ec5fc0f"
   },
-  "release": "v4.22"
+  "release": "v5.0"
 }
