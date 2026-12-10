@@ -30,6 +30,22 @@
   {
    "aliases": [],
    "junk": false,
+   "name": "Animal Blood",
+   "price": 500,
+   "track": false,
+   "valuable": false
+  },
+  {
+   "aliases": [],
+   "junk": false,
+   "name": "Apples of Moradon",
+   "price": 2,
+   "track": true,
+   "valuable": false
+  },
+  {
+   "aliases": [],
+   "junk": false,
    "lv": {
     "3": 53070
    },
@@ -150,6 +166,22 @@
   {
    "aliases": [],
    "junk": false,
+   "name": "Blessing Potion",
+   "price": 120,
+   "track": false,
+   "valuable": false
+  },
+  {
+   "aliases": [],
+   "junk": false,
+   "name": "Blood of Glyptodont",
+   "price": 37500,
+   "track": false,
+   "valuable": false
+  },
+  {
+   "aliases": [],
+   "junk": false,
    "name": "Bone of Dragon tooth",
    "price": 15000,
    "track": false,
@@ -162,6 +194,14 @@
     "4": 32917
    },
    "name": "Bone Staff",
+   "price": 16458,
+   "track": false,
+   "valuable": false
+  },
+  {
+   "aliases": [],
+   "junk": false,
+   "name": "Bones of Troll",
    "price": 0,
    "track": false,
    "valuable": false
@@ -201,6 +241,22 @@
   {
    "aliases": [],
    "junk": false,
+   "name": "Chitin Armor Pants",
+   "price": 0,
+   "track": false,
+   "valuable": false
+  },
+  {
+   "aliases": [],
+   "junk": false,
+   "name": "Chitin Armor Pauldron",
+   "price": 0,
+   "track": false,
+   "valuable": false
+  },
+  {
+   "aliases": [],
+   "junk": false,
    "name": "Chitin Boots",
    "price": 0,
    "track": false,
@@ -209,7 +265,39 @@
   {
    "aliases": [],
    "junk": false,
+   "name": "Chitin Gauntlets",
+   "price": 0,
+   "track": false,
+   "valuable": false
+  },
+  {
+   "aliases": [],
+   "junk": false,
    "name": "Chitin Shell Boots",
+   "price": 0,
+   "track": false,
+   "valuable": false
+  },
+  {
+   "aliases": [],
+   "junk": false,
+   "name": "Chitin Shell Helmet",
+   "price": 0,
+   "track": false,
+   "valuable": false
+  },
+  {
+   "aliases": [],
+   "junk": false,
+   "name": "Chitin Shell Pants",
+   "price": 0,
+   "track": false,
+   "valuable": false
+  },
+  {
+   "aliases": [],
+   "junk": false,
+   "name": "Chitin Shell Pauldron",
    "price": 0,
    "track": false,
    "valuable": false
@@ -285,10 +373,27 @@
    "aliases": [],
    "junk": false,
    "lv": {
+    "3": 24808,
     "5": 24808
    },
    "name": "Cross Spear",
    "price": 0,
+   "track": false,
+   "valuable": false
+  },
+  {
+   "aliases": [],
+   "junk": false,
+   "name": "Cure Potion",
+   "price": 120,
+   "track": false,
+   "valuable": false
+  },
+  {
+   "aliases": [],
+   "junk": false,
+   "name": "Dirk",
+   "price": 1594,
    "track": false,
    "valuable": false
   },
@@ -314,6 +419,14 @@
    "name": "Dungeon Key",
    "price": 0,
    "track": true,
+   "valuable": false
+  },
+  {
+   "aliases": [],
+   "junk": false,
+   "name": "Elemental Scroll (Middle Class item)",
+   "price": 37500,
+   "track": false,
    "valuable": false
   },
   {
@@ -368,6 +481,25 @@
    "aliases": [],
    "junk": true,
    "name": "Gargoyle Skin",
+   "price": 0,
+   "track": false,
+   "valuable": false
+  },
+  {
+   "aliases": [],
+   "junk": false,
+   "name": "Giant Maul",
+   "price": 0,
+   "track": false,
+   "valuable": false
+  },
+  {
+   "aliases": [],
+   "junk": false,
+   "lv": {
+    "5": 4325
+   },
+   "name": "Giant Maul(+5)",
    "price": 0,
    "track": false,
    "valuable": false
@@ -566,6 +698,9 @@
   {
    "aliases": [],
    "junk": false,
+   "lv": {
+    "5": 10650
+   },
    "name": "Kite Shield",
    "price": 5325,
    "track": false,
@@ -584,6 +719,14 @@
    "junk": false,
    "name": "Large Breaker",
    "price": 96000,
+   "track": false,
+   "valuable": false
+  },
+  {
+   "aliases": [],
+   "junk": false,
+   "name": "Large Kite Shield",
+   "price": 0,
    "track": false,
    "valuable": false
   },
@@ -615,7 +758,7 @@
    "aliases": [],
    "junk": false,
    "name": "Lumber Axe",
-   "price": 0,
+   "price": 6818,
    "track": false,
    "valuable": false
   },
@@ -689,6 +832,22 @@
   {
    "aliases": [],
    "junk": false,
+   "name": "Maul",
+   "price": 0,
+   "track": false,
+   "valuable": false
+  },
+  {
+   "aliases": [],
+   "junk": false,
+   "name": "Meat of the Blood Don",
+   "price": 250,
+   "track": false,
+   "valuable": false
+  },
+  {
+   "aliases": [],
+   "junk": false,
    "name": "Military Pick",
    "price": 45000,
    "track": false,
@@ -713,6 +872,14 @@
   {
    "aliases": [],
    "junk": false,
+   "name": "Morning Star",
+   "price": 2106,
+   "track": false,
+   "valuable": false
+  },
+  {
+   "aliases": [],
+   "junk": false,
    "lv": {
     "3": 32917,
     "4": 32917
@@ -725,6 +892,9 @@
   {
    "aliases": [],
    "junk": false,
+   "lv": {
+    "3": 10650
+   },
    "name": "Octagon Shield",
    "price": 5000,
    "track": false,
@@ -743,14 +913,6 @@
    "junk": false,
    "name": "Philum",
    "price": 0,
-   "track": false,
-   "valuable": false
-  },
-  {
-   "aliases": [],
-   "junk": false,
-   "name": "Pike",
-   "price": 113230,
    "track": false,
    "valuable": false
   },
@@ -778,6 +940,14 @@
    "junk": false,
    "name": "Plate Armor Pauldron",
    "price": 0,
+   "track": false,
+   "valuable": false
+  },
+  {
+   "aliases": [],
+   "junk": false,
+   "name": "Pole Axe",
+   "price": 3361,
    "track": false,
    "valuable": false
   },
@@ -813,8 +983,32 @@
   {
    "aliases": [],
    "junk": false,
+   "name": "Prayer of god's power",
+   "price": 600,
+   "track": false,
+   "valuable": false
+  },
+  {
+   "aliases": [],
+   "junk": false,
    "name": "Prayer of grace",
    "price": 0,
+   "track": false,
+   "valuable": false
+  },
+  {
+   "aliases": [],
+   "junk": false,
+   "name": "Prayer of life",
+   "price": 7,
+   "track": false,
+   "valuable": false
+  },
+  {
+   "aliases": [],
+   "junk": false,
+   "name": "Prayer of love",
+   "price": 75,
    "track": false,
    "valuable": false
   },
@@ -840,7 +1034,31 @@
   {
    "aliases": [],
    "junk": false,
+   "name": "Priest Chitin Armor Pauldron",
+   "price": 0,
+   "track": false,
+   "valuable": false
+  },
+  {
+   "aliases": [],
+   "junk": false,
    "name": "Priest Chitin Gauntlets",
+   "price": 0,
+   "track": false,
+   "valuable": false
+  },
+  {
+   "aliases": [],
+   "junk": false,
+   "name": "Priest Chitin Shell Boots",
+   "price": 0,
+   "track": false,
+   "valuable": false
+  },
+  {
+   "aliases": [],
+   "junk": false,
+   "name": "Priest Chitin Shell Gauntlets",
    "price": 0,
    "track": false,
    "valuable": false
@@ -892,7 +1110,7 @@
    "aliases": [],
    "junk": false,
    "name": "Priest Iron Star",
-   "price": 1700,
+   "price": 1783,
    "track": false,
    "valuable": false
   },
@@ -970,7 +1188,7 @@
     "5": 32975
    },
    "name": "Priest War Hammer",
-   "price": 0,
+   "price": 32975,
    "track": false,
    "valuable": false
   },
@@ -1009,8 +1227,27 @@
   {
    "aliases": [],
    "junk": false,
+   "lv": {
+    "6": 3534
+   },
    "name": "Red Eye Staff",
    "price": 3534,
+   "track": false,
+   "valuable": false
+  },
+  {
+   "aliases": [],
+   "junk": false,
+   "name": "Rogue Chitin Armor Pants",
+   "price": 0,
+   "track": false,
+   "valuable": false
+  },
+  {
+   "aliases": [],
+   "junk": false,
+   "name": "Rogue Chitin Boots",
+   "price": 0,
    "track": false,
    "valuable": false
   },
@@ -1026,6 +1263,14 @@
    "aliases": [],
    "junk": false,
    "name": "Rogue Chitin Shell Helmet",
+   "price": 11520,
+   "track": false,
+   "valuable": false
+  },
+  {
+   "aliases": [],
+   "junk": false,
+   "name": "Rogue Chitin Shell Pants",
    "price": 0,
    "track": false,
    "valuable": false
@@ -1076,8 +1321,11 @@
   {
    "aliases": [],
    "junk": false,
+   "lv": {
+    "4": 34230
+   },
    "name": "Round Kite Shield",
-   "price": 0,
+   "price": 17115,
    "track": false,
    "valuable": false
   },
@@ -1123,6 +1371,14 @@
   },
   {
    "aliases": [],
+   "junk": true,
+   "name": "Shebiji Meat",
+   "price": 0,
+   "track": false,
+   "valuable": false
+  },
+  {
+   "aliases": [],
    "junk": false,
    "name": "Short Blade",
    "price": 0,
@@ -1140,8 +1396,40 @@
   {
    "aliases": [],
    "junk": false,
+   "name": "Silver Feather",
+   "price": 500,
+   "track": false,
+   "valuable": false
+  },
+  {
+   "aliases": [],
+   "junk": false,
+   "name": "Sling",
+   "price": 0,
+   "track": false,
+   "valuable": false
+  },
+  {
+   "aliases": [],
+   "junk": false,
+   "name": "Spear",
+   "price": 0,
+   "track": false,
+   "valuable": false
+  },
+  {
+   "aliases": [],
+   "junk": false,
+   "name": "Spear Axe",
+   "price": 3361,
+   "track": false,
+   "valuable": false
+  },
+  {
+   "aliases": [],
+   "junk": false,
    "name": "Spell of life",
-   "price": 5000,
+   "price": 900,
    "track": false,
    "valuable": false
   },
@@ -1150,6 +1438,14 @@
    "junk": false,
    "name": "Spetum",
    "price": 33000,
+   "track": false,
+   "valuable": false
+  },
+  {
+   "aliases": [],
+   "junk": false,
+   "name": "Spike",
+   "price": 113230,
    "track": false,
    "valuable": false
   },
@@ -1223,8 +1519,32 @@
   {
    "aliases": [],
    "junk": false,
+   "name": "Transformation Scroll",
+   "price": 385000,
+   "track": false,
+   "valuable": false
+  },
+  {
+   "aliases": [],
+   "junk": false,
    "name": "Trident",
    "price": 309000,
+   "track": false,
+   "valuable": false
+  },
+  {
+   "aliases": [],
+   "junk": false,
+   "name": "Troll Blood",
+   "price": 250,
+   "track": false,
+   "valuable": false
+  },
+  {
+   "aliases": [],
+   "junk": false,
+   "name": "Twei Hander",
+   "price": 0,
    "track": false,
    "valuable": false
   },
@@ -1239,6 +1559,9 @@
   {
    "aliases": [],
    "junk": false,
+   "lv": {
+    "4": 1197
+   },
    "name": "Two-Handed Sword",
    "price": 1197,
    "track": false,
@@ -1271,6 +1594,14 @@
   {
    "aliases": [],
    "junk": false,
+   "name": "Vortex Bow",
+   "price": 0,
+   "track": false,
+   "valuable": false
+  },
+  {
+   "aliases": [],
+   "junk": false,
    "name": "War Axe",
    "price": 2768,
    "track": false,
@@ -1295,8 +1626,11 @@
   {
    "aliases": [],
    "junk": false,
+   "lv": {
+    "3": 25172
+   },
    "name": "War Scythe",
-   "price": 25172,
+   "price": 12586,
    "track": false,
    "valuable": false
   },
@@ -1352,8 +1686,27 @@
   {
    "aliases": [],
    "junk": false,
+   "lv": {
+    "3": 3534
+   },
    "name": "Wizard Staff",
-   "price": 3534,
+   "price": 1767,
+   "track": false,
+   "valuable": false
+  },
+  {
+   "aliases": [],
+   "junk": true,
+   "name": "WolfDog's leather",
+   "price": 0,
+   "track": false,
+   "valuable": false
+  },
+  {
+   "aliases": [],
+   "junk": false,
+   "name": "Wood Cutter",
+   "price": 0,
    "track": false,
    "valuable": false
   },
