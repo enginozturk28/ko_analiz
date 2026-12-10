@@ -333,16 +333,28 @@ class ItemDB(object):
             else:
                 v.pop("use", None)
 
+    # Oyundaki standart iksirler (5.1): Eşyalar'da 'Kullanım' işaretlenmemiş olsa da 'Using <ad>' satırından tanınır.
+    # Fiyat yine Eşyalar'daki birim fiyattır: listede yoksa / fiyatsızsa adet sayılır, masrafa 0 yazılır ve Masraf
+    # penceresi 'fiyatı yok' diye gösterir. Listedeki aynı adlı eşya (büyük / küçük harf fark etmez) ve oradaki
+    # 'Kullanım' işareti önceliklidir.
+    POTIONS = (("Water of life", "hp"), ("Water of love", "hp"), ("Water of grace", "hp"), ("Water of favors", "hp"),
+               ("Potion of spirit", "mp"), ("Potion of intelligence", "mp"), ("Potion of sagacity", "mp"),
+               ("Potion of wisdom", "mp"), ("Potion of soul", "mp"))
+
     def use_kinds(self):
-        return {n: v["use"] for n, v in self.items.items() if v.get("use") in self.USES}
+        """{asıl_ad: "hp" | "mp"} — Eşyalar'da 'Kullanım' işaretli eşyalar + yerleşik iksirler (bkz. POTIONS)."""
+        out = {n: v["use"] for n, v in self.items.items() if v.get("use") in self.USES}
+        low = {n.lower(): n for n in self.items}
+        for name, kind in self.POTIONS:
+            out.setdefault(low.get(name.lower(), name), kind)
+        return out
 
     def use_vocab(self):
-        """[(eşleşecek_yazım, asıl_ad)] — yalnızca 'kullanım' işaretli eşyalar ('Using <ad>' satırları bunlarla eşlenir)"""
+        """[(eşleşecek_yazım, asıl_ad)] — 'Using <ad>' satırları yalnızca bunlarla eşlenir (bkz. use_kinds)"""
         out = []
-        for n, v in self.items.items():
-            if v.get("use") in self.USES:
-                out.append((n, n))
-                out += [(a, n) for a in v.get("aliases", [])]
+        for n in self.use_kinds():
+            out.append((n, n))
+            out += [(a, n) for a in (self.items.get(n) or {}).get("aliases", [])]
         return out
 
     def vocab(self):
@@ -451,12 +463,16 @@ class History(object):
         agg = collections.OrderedDict()
         for s in self.sessions:
             k = s.get("spot") or "(adsız)"
-            a = agg.setdefault(k, {"n": 0, "sec": 0, "coins": 0, "value": 0, "dead": 0, "mobs": 0, "mob_sec": 0})
+            a = agg.setdefault(k, {"n": 0, "sec": 0, "coins": 0, "value": 0, "dead": 0, "mobs": 0, "mob_sec": 0,
+                                   "drops": collections.Counter()})
             a["n"] += 1
             a["sec"] += s.get("duration", 0)
             if s.get("mobs"):                       # 4.9 öncesi oturumlarda mob sayısı yok: hız yalnızca olanlardan
                 a["mobs"] += s["mobs"]
                 a["mob_sec"] += s.get("duration", 0)
+                for c in (s.get("items") or {}).values():      # 5.1: düşme oranı (mob sayısı bilinen oturumların dropları)
+                    for label, n in (c or {}).items():
+                        a["drops"][label] += int(n or 0)
             a["coins"] += s.get("coins", 0)
             a["value"] += s.get("value_main", s.get("value_total", 0))
             a["dead"] += s.get("counts", {}).get("dead", 0)

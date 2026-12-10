@@ -3,6 +3,8 @@
 import os, sys, time
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import core, tracker, itemdb
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import ortak
 
 db = itemdb.ItemDB()
 for n, p in (("Potion of Sagacity", 2000), ("Priest Cracker", 30000), ("Bill", 70000), ("Blessed Elemental Scroll", 1000000)):
@@ -11,9 +13,9 @@ for n, p in (("Potion of Sagacity", 2000), ("Priest Cracker", 30000), ("Bill", 7
 
 def T(party=4, main="SilentArcher", **cfg):
     c = dict(core.DEFAULT_CONFIG)
-    c.update(main_name=main, scope="party", party_coin_est=True, valuable_enabled=False)
+    c.update(scope="party", party_coin_est=True, valuable_enabled=False)
     c.update(cfg)
-    tr = tracker.Tracker(c, lambda k, t, l="info": None, db.copy())
+    tr = ortak.bilinen(tracker.Tracker(c, lambda k, t, l="info": None, db.copy()), main)
     tr.party_now, tr.ref = party, party
     return tr
 

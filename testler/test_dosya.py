@@ -196,7 +196,7 @@ print("2) ayarlar, eşya listesi, geçmiş")
 cfg = dict(core.DEFAULT_CONFIG)
 cfg.update(tg_enabled=False, tg_token="", tg_chat="", tray_enabled=False, update_check=False, status_file=False, market_auto=False,
            autostart=False, shots_enabled=False, shots_valuable=False, market_api_key="", mini_start=False, kucuk_start=False,
-           call_enabled=False, main_name="Deneme", spot="Birinci Spot", alarm_sound=False)
+           call_enabled=False, game_title="Deneme", spot="Birinci Spot", alarm_sound=False)
 n = zorlandi(lambda: core.save_config(kt.CFG_PATH, cfg))
 s("ayar kaydı diske zorlanır", n >= 1, n)
 core.save_config(kt.CFG_PATH, dict(cfg, spot="İkinci Spot"))
@@ -204,7 +204,7 @@ yeni_surec()
 yirt(kt.CFG_PATH)
 c2 = core.load_config(kt.CFG_PATH)
 s("ayar dosyası yarım kalınca varsayılanlara DÖNÜLMEZ: bir önceki ayarlar yüklenir",
-  c2["spot"] == "Birinci Spot" and c2["main_name"] == "Deneme", (c2["spot"], c2["main_name"]))
+  c2["spot"] == "Birinci Spot" and c2["game_title"] == "Deneme", (c2["spot"], c2["game_title"]))
 s("ayar dosyası onarıldı, bozuğu saklandı, not düştü", J(oku(kt.CFG_PATH, "r"))["spot"] == "Birinci Spot" and os.path.exists(kt.CFG_PATH + ".bozuk")
   and safeio.take_notes() == [("ko_takip.json", "onceki", True)])
 elle = os.path.join(D, "elle.json")

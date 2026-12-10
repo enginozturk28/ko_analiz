@@ -79,7 +79,6 @@ class LineReader(object):
         self.on_mem_issue = None
         self.prev = None                # (imzalar, mavi, okundu, satır_var)
         self.blue_hist = collections.deque(maxlen=self.HIST)   # son karelerin satırları [(satır_no, imza)]
-        self.recorder = None            # teşhis: fn(kare, karar_sözlüğü)
         self.pitches = collections.deque(maxlen=60)
         self._ph = None                 # [sin, cos] toplamı (faz için)
         self._phase = None              # ızgaranın sabitlenmiş konumu (bkz. _grid)
@@ -579,7 +578,6 @@ class LineReader(object):
         cand = [i for i in range(N) if has[i] and not done[i]]
         seen = self._seen_before(cur, cand)
         out, todo, held = [], [], set()
-        dec = {"idx": idx, "N": N, "new_blue": [], "veto": []}
         for i in cand:
             if not want(blue[i]):
                 done[i] = True                                # istenmeyen satır: sonradan 'yeni' sanılmasın
@@ -612,12 +610,10 @@ class LineReader(object):
             if i in seen:                                     # hizalama yanılsa bile: bu satır zaten görülmüştü
                 done[i] = True
                 self.stats["veto"] += 1
-                dec["veto"].append(i)
                 continue
             if blue[i]:
                 if i < idx:
                     self.stats["late"] += 1                   # önceki karede soluk kalmış / yarım görünmüş satır
-                dec["new_blue"].append(i)
             # 5.0 — satır belleği (yalnızca renk kipinde; bkz. linemem): bu satır daha önce görülmüş bir satırın aynısı mı
             # (metni bellekten), işe yaramadığı öğrenilmiş bir kalıba mı uyuyor (okunmadan geçilir)? Gölge kipte bellek
             # yalnızca denetlenir: satır eskisi gibi okunur, belleğin yanıtı onunla karşılaştırılır (bkz. _mem_note).
@@ -680,9 +676,6 @@ class LineReader(object):
         if held:                                              # bekletilen satır henüz okunmadı: 'görüldü' geçmişine girmez
             cur = [(i, sg) for i, sg in cur if i not in held]
         self.blue_hist.appendleft(cur)
-        if self.recorder:
-            dec["out"] = [t for b, t in out if b]
-            self.recorder(frame, dec)
         return out
 
 

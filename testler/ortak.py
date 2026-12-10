@@ -63,12 +63,42 @@ def gecici_klasor(onek="kt_test_"):
 
 
 # ------------------------------------------------------------------ takipçi (oyun olmadan)
+def bilinen(tr, main="", members=""):
+    """Sınama kısayolu: karakter (sol üstten okunmuş gibi) ve parti üyeleri (yazımı kesinleşmiş gibi) önceden tanınır.
+    5.0'a kadar bunu Ayarlar'daki 'Karakter adı' ve 'Bilinen adlar' yapardı; o ayarlar 5.1'de kaldırıldı. Uygulamada
+    karakter sol üstten okunur, üyeler panelden tanınır; yazım, drop satırında görülünce ya da 'Bu kişi aslında X'
+    birleştirmesiyle kesinleşir."""
+    with tr.lock:
+        kesin_adlar(tr.names, (members or "").split(","))
+        if (main or "").strip():
+            tr._set_main(tr.names.add_main(main.strip(), fixed=True), "ekran", quiet=True)
+    return tr
+
+
+def tahmin(tr, ad):
+    """Ekrandan doğrulanmamış karakter adı (drop satırlarından çıkarılmış gibi): yanlış olabilir, ekrandaki ad düzeltir."""
+    with tr.lock:
+        tr._set_main(tr.names.add_main(ad, fixed=True), "drop", quiet=True)
+    return tr
+
+
+def kesin_adlar(nb, names):
+    """İsim defterine yazımı KESİN parti üyeleri ekler (okunan her ad önce bunlara bağlanır)."""
+    import core
+    for nm in [n for n in (core._clean_name(x) for x in names) if len(n) >= 3]:
+        key = nb._near(nm, 0.85) or nm
+        nb.party.add(nm, key)
+        nb.party.fixed[key] = nm
+        nb.soft.discard(key)
+    return nb
+
+
 def takipci(main="", members="", items=None, **cfg_over):
     """Dosyaya dokunmayan bir Tracker: (tr). tr.olaylar = yayınlanan (tür, metin, seviye) listesi."""
     import core, itemdb, tracker
     cfg = dict(core.DEFAULT_CONFIG)
     cfg["regions"] = dict(core.DEFAULT_CONFIG["regions"])
-    cfg.update(main_name=main, party_members=members, shots_enabled=False, cost_enabled=False)
+    cfg.update(shots_enabled=False, cost_enabled=False)
     cfg.update(cfg_over)
     db = itemdb.ItemDB()
     for name, price, kw in items or (("Mirage Dagger", 400000, {"valuable": True}), ("Wings of Harpy", 100, {}),
@@ -77,6 +107,7 @@ def takipci(main="", members="", items=None, **cfg_over):
     olaylar = []
     tr = tracker.Tracker(cfg, lambda k, t, l="info": olaylar.append((k, t, l)), db)
     tr.olaylar = olaylar
+    bilinen(tr, main, members)
     # Takipçi, mesaj kutusu hizalanamayınca teşhis görüntüsünü uygulamanın KENDİ klasörüne (Raporlar/teshis_hizalama)
     # yazar ve yalnızca son 20 olayı saklar. Test takipçisi oraya yazmamalı: kullanıcının gerçek olaylarını döndürüp
     # siler (1.12.2026'da gerçek karelerle yapılan denemeler dört gerçek olayı böyle sildi).

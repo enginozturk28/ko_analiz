@@ -5,6 +5,8 @@ adla 'içeren' eşleşmedir, ilan adları derece ekiyle gelir ('Raptor (+1)'), e
 import os, sys, json, time as _time, urllib.parse
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import core, market, itemdb, tracker
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import ortak
 
 
 class Clock(object):                                    # sanal saat: sleep() beklemez, zamanı ilerletir
@@ -202,7 +204,7 @@ print("6) eşya listesi: seviye fiyatları, piyasa sonucu (+1 / +7 / eki olmayan
 
 # ---- 7) takipçi: bir dropu + seviyesiyle işaretleme
 ev = []
-tr = tracker.Tracker(dict(core.DEFAULT_CONFIG, main_name="Ben", party_members="Ben, Dost"), lambda *a: ev.append(a), db.copy())
+tr = ortak.bilinen(tracker.Tracker(dict(core.DEFAULT_CONFIG), lambda *a: ev.append(a), db.copy()), "Ben", "Ben, Dost")
 for line in ("Ben got Bill", "Ben got Bill", "Dost got Raptor", "Ben got Raptor", "Ben got Bill"):
     tr.handle_line(line)
     _time.sleep(0.01)
@@ -278,7 +280,7 @@ res = market.fetch_many(cfg, db.market_names("Kekuri Ring"), base_grades=db.base
 assert db.set_market("Kekuri Ring (+1)", res["Kekuri Ring (+1)"], 1795900000) == (0, 49999999) and db.set_market("Kekuri Ring", res["Kekuri Ring"], 1795900000) is None
 assert db.items["Kekuri Ring"]["lv"] == {"1": 49999999} and db.price("Kekuri Ring (+1)") == 49999999 and db.price("Kekuri Ring") == 13999999
 # takipçi: +0 varsayılan eşyada +1 işaretleme ayrı etiket olur; +0 seçmek geri alır
-tr = tracker.Tracker(dict(core.DEFAULT_CONFIG, main_name="Ben", party_members="Ben, Dost"), lambda *a: None, db.copy())
+tr = ortak.bilinen(tracker.Tracker(dict(core.DEFAULT_CONFIG), lambda *a: None, db.copy()), "Ben", "Ben, Dost")
 tr.handle_line("Ben got Kekuri Ring"); _time.sleep(0.01); tr.handle_line("Ben got Kekuri Ring")
 d0, d1 = tr.snapshot()["drops"]
 assert tr.set_grade(d0[0], "Ben", "Kekuri Ring", 0) == "Kekuri Ring"            # varsayılanı seçmek: değişiklik yok

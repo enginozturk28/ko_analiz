@@ -1,5 +1,47 @@
-KO TAKIP v5.0 - kullanim
+KO TAKIP v5.1 - kullanim
 ========================
+
+5.1 OZET
+- Iki karakterle farm: partindeki ikinci karakterini 'benim' diye isaretleyebilirsin; droplari ve coin payi senin
+  kazancina yazilir. Masraf yapmayan uyeyi de isaretleyebilirsin; parti masrafi ona gore hesaplanir.
+- Dusme orani: her esyanin kac mobda bir dustugu (Drop'lar sayfasi, rapor, Gecmis'te spot bazinda).
+- Ayarlar sadelesti: artik kullanilmayan 17 alan ve eski yontemler kaldirildi (asagida).
+- SENIN YAPMAN GEREKEN: yok. Ayarlarin, gecmisin ve esya listen oldugu gibi kalir. Ayarlar'da elle yazdigin
+  'Karakter adi', 'Bilinen adlar', zamanlayici ya da CallMeBot ayarin varsa artik kullanilmaz.
+
+5.1 YENILIK (IKINCI KARAKTERIM)
+- Drop'lar sayfasinda kisiye tikla -> 'Bu benim ikinci karakterim'. O uyenin droplari ve tahmini coin payi 'Ben'
+  gorunumundeki kazancina, saatlik hizina ve egilim cizgisine girer. Sayim degismez; yalnizca kime yazildigi.
+- Ad hatirlanir: sonraki oturumlarda o karakter partide gorulunce kendiliginden taninir (Olaylar'a not duser).
+- Ikinci karakterin de Genie / Magic Hammer kullaniyorsa masrafi senin masrafina eklenir ('x 2 karakter').
+  Kullanmiyorsa Canli -> Masraf penceresinde isaretini kaldir.
+- 'Degerli drop kimin icin: yalnizca benim' seciliyse ikinci karakterinin degerli dropu da uyarir.
+
+5.1 YENILIK (MASRAF YAPMAYAN UYE)
+- Parti masrafi tahmini her uyenin senin kadar masraf yaptigini varsayar. Canli -> Masraf karosu -> 'Masraf yapan
+  uyeler' listesinde isaretini kaldirdigin uye carpana katilmaz (or. yalnizca drop'a ortak olan karakter).
+- Isaret o oturum icindir: oturuma devam edilince korunur, yeni oturumda herkes yeniden masrafli baslar.
+
+5.1 YENILIK (DUSME ORANI)
+- Drop'lar sayfasinda 'Dusme orani' karti: her esya icin 'her N mobda 1' (kesilen mob = coin satiri sayisi).
+- Raporda en cok dusen 15 esya icin ayni oran. Gecmis'te bir spota tiklayinca o spotun butun oturumlarindan
+  hesaplanan oranlar acilir (mob sayisi kayitli oturumlar).
+
+5.1 IYILESTIRME (IKSIRLER)
+- Bilinen iksirler (Water of life / love / grace / favors, Potion of spirit / intelligence / sagacity / wisdom /
+  soul) Esyalar'da 'Kullanim' isaretlenmeden de 'Using ...' satirindan sayilir. Masrafa girmesi icin Esyalar'da
+  birim fiyat olmali; fiyati olmayan iksir Masraf penceresinde 'fiyati yok' diye gosterilir.
+
+5.1 DEGISIKLIK (SADELESTIRME: KALDIRILAN AYARLAR VE ESKI YONTEMLER)
+- Karakter adi ve Bilinen adlar: karakter sol ustten okunur (olmazsa drop satirlarindan anlasilir), uyeler parti
+  panelinden taninir. 'Bu kisi aslinda X' birlestirmesi artik yalnizca o oturum icin gecerlidir.
+- Party War Board (eski yontem), 'Normal parti sayisi' (hep otomatik), parti can uyarisinda 'Sadece su uyeler'.
+- Zamanlayici (otomatik baslat / durdur / X saat sonra durdur).
+- Telefon aramasinda CallMeBot yontemi: yalnizca ikinci Telegram hesabiyla arama kaldi.
+- '1 GB kac coin' (oyunda sabit: 100M), guncelleme 'Depo adresi', piyasa 'Servis adresi', 'Canli durum dosyasi'
+  anahtari (dosya yazilmaya devam eder), 'Okunan satirlari dosyaya yaz' ve 'Teshis kaydi'.
+- Eski pencereli (tkinter) arayuz ve '--klasik' secenegi kaldirildi; arayuz acilamazsa bir ileti kutusu gosterilir.
+- 4.17 ve oncesinden kalma yarim oturum kaydi ile v2.0 donemi ekran koordinatli bolgeler artik cevrilmez.
 
 5.0 OZET
 - Uygulama ayni isi cok daha az yukle yapar: Tesseract (yazi okuma programi) dakikada 85 yerine 6-10 kez calisir,
@@ -1020,52 +1062,15 @@ KO TAKIP v5.0 - kullanim
 - Bolgeleri Ayarla'ya 7. adim eklendi: envanter izgarasi (7x4 slotun dis kenarindan ciz).
 
 
-KURULUM
-- Python ile: Kur_ve_Baslat.bat'a cift tikla (eksik paketleri kurar, uygulamayi acar).
-- Tek exe: depodaki KO_Takip.exe'yi indir ve ac; Python/Tesseract gerekmez, baska PC'ye de kopyalanabilir.
-  (Kaynak koddan kendin olusturmak icin: python yayinla.py --sadece-derle)
-  (Windows Defender bazen yeni exe'leri ilk acilista sorabilir: "Ek bilgi > Yine de calistir".)
-
-ILK AYAR
-1) Oyun acikken "Bolgeleri Ayarla": 8 kutuyu sirayla ciz
-   (mesaj kutusu, Party War Board, ekran ortasi, karakter adi, sohbet kutusu, sagdaki parti paneli,
-   envanter izgarasi, envanterdeki altin).
-   Enter / sag tik: o kutuyu degistirmeden gec. Esc: iptal.
-2) "Test Et": her kutunun ne okudugunu resimli gosterir (parti canlari, Genie satirlari dahil).
-3) Spot adini yaz (or. Military Camp 2) ve Baslat.
-
-SEKMELER
-- Drop'lar : karakter bazinda drop, adet ve tahmini deger.
-- Parti    : uyelerin can barlari (kesik cizgi = uyari esigi) ve Genie durumu.
-- Olaylar  : tum olaylar; gorunrulu olaya cift tikla -> o anin ekran goruntusu.
-- Esyalar  : esya listesi, fiyat (50k, 1.5m ...), "Degerli" isareti; taninmayan OCR adlarini
-             dogru esyaya bagla ya da yeni esya yap. (items.txt yerine esyalar.json kullanilir.)
-- Gecmis   : her oturum (spot, sure, coin, kazanc, kazanc/saat) ve spot ortalamalari; raporu ac,
-             spot adini degistir, sil.
-- Ayarlar  : her uyariyi ac/kapa; Genie suresi, can esigi/suresi/izlenen uyeler, envanter mesaji,
-             degerli drop kapsami, ekran goruntusu, zamanlayici, tepsi, Windows'la baslat,
-             durum dosyasi, goruntu kaynagi.
-
-UYARILAR (hepsi Ayarlar'dan acilip kapatilabilir)
-- Olum, Disconnect, parti azalmasi, oyun penceresi kapanmasi.
-- Genie: "X has stopped using Genie" goruldukten sonra ayarlanan surede (varsayilan 5 dk)
-  "X used Genie" gelmezse. Varsayilan sadece kendi karakterin; istersen parti uyeleri de.
-- Parti cani: bir uyenin cani esigin altinda ayarlanan sure kalirsa (bar bossa "olmus olabilir").
-- Envanter dolu: envanter penceresindeki dolu slot sayisi (istege bagli: oyundaki mesaj metni).
-- Degerli drop: Esyalar'da "Degerli" isaretli esya dusunce ayri ses + altin serit.
-- Uyari aninda ve degerli dropta oyun goruntusu Raporlar\Goruntuler'e kaydedilir.
-- Uygulama telefon aramasi YAPMAZ.
-
-SISTEM
-- Kucultunce saatin yanindaki tepsiye gizlenir; simgeye cift tik = goster. Tepsideyken uyarilar
-  bildirim olarak da gelir.
-- Zamanlayici: belirli saatte baslat / durdur, ya da X saat sonra durdur.
-- durum.json: takip surerken 5 sn'de bir guncellenen canli durum. Claude'dan gece takibi
-  istedigin zaman bu dosyayi okuyarak takip edebilir (C:\ko_analiz klasorune erisim gerekir).
-- Oyunun onune pencere acabilirsin; oyunu sadece KUCULTME.
-- Oyun bulunamazsa Ayarlar > Sistem > Oyun penceresi > Listele ile oyunun penceresini sec.
+KURULUM VE KULLANIM
+- Guncel kurulum ve kullanim anlatimi README.md dosyasindadir. Kisaca: KO_Takip.exe'yi indir ve ac -> oyun acikken
+  Kurulum > Otomatik bul > Kaydet -> Canli > Takibi baslat. Python / Tesseract gerekmez.
+- Kaynak koddan calistirmak icin Kur_ve_Baslat.bat (Python, Tesseract ve paketleri kurar); exe olusturmak icin:
+  python yayinla.py --sadece-derle --test-yok
+- Oyunun onune pencere acabilirsin; oyunu sadece simge durumuna KUCULTME. Oyunun mesajlari Ingilizce olmali.
+- (Bu dosyanin sonunda 3.x donemine ait 'ilk ayar / sekmeler' anlatimi vardi; arayuz degistigi icin 5.1'de kaldirildi.)
 
 DOSYALAR
-- ko_takip.json (ayarlar), esyalar.json, gecmis.json, durum.json, yakalama_teshis.txt
-- Raporlar\ (txt/html/csv raporlar, _otomatik_kayit.txt, Goruntuler\)
-- hata_kaydi.txt : bir sorun olursa bunu Claude'a gonder.
+- ko_takip.json (ayarlar), esyalar.json, gecmis.json, durum.json, oturum_devam.dat, rakam_sablon.dat, satir_bellek.dat
+- Raporlar\ (txt/html/csv raporlar, _otomatik_kayit.txt, Goruntuler\, saglama\, teshis_hizalama\)
+- hata_kaydi.txt, arayuz_teshis.txt : bir sorun olursa bunlari Claude'a gonder.

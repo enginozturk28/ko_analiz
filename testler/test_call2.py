@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
-"""Telefon araması kuyruğu sınamaları (4.12): ikinci Telegram hesabıyla çaldırma + CallMeBot.
-Gerçek arama YAPILMAZ: ikinci hesap (Ringer) ve voice_call taklit edilir."""
+"""Telefon araması kuyruğu sınamaları (4.12): ikinci Telegram hesabıyla çaldırma.
+(5.1: CallMeBot yöntemi kaldırıldı.) Gerçek arama YAPILMAZ: ikinci hesap (Ringer) taklit edilir."""
 import os, sys, time, threading
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import core, engine, ko_telegram as tg
@@ -25,8 +25,7 @@ class E(engine.Engine):                                 # motorun yalnızca aram
     def __init__(self, **cfg):
         self.lock = threading.RLock()
         self.cfg = dict(call_enabled=True, call_user="@x", call_events="dead,dc", call_delay=45, call_gap=60, call_per_hour=6,
-                        call_per_day=30, call_retries=4, call_lang="tr-TR-Standard-A", call_repeat=2, _calls=[],
-                        call_method="userbot", call_ring_sec=35)
+                        call_per_day=30, call_retries=4, _calls=[], call_ring_sec=35)
         self.cfg.update(cfg)
         self.call = {"t": 0.0, "label": "", "tone": "muted", "detail": "", "pending": None}
         self._call_log, self.ui_touch, self.alarm, self.active, self.events_ = [], 0.0, None, True, []
@@ -51,17 +50,6 @@ class Now(object):                                      # iş parçacığı yeri
 
 
 engine.threading.Thread = Now
-cmb, cmb_calls = [], []
-
-
-def fake_voice(user, text, lang, rpt):
-    cmb_calls.append(user)
-    return cmb.pop(0) if cmb else ("ok", "arama yapıldı.", "Call answered.")
-
-
-tg.voice_call = fake_voice
-
-
 def alarm(e, kind="dead", text="KARAKTER ÖLDÜ"):
     e.alarm = {"text": text, "kind": "alarm", "acked": False, "t": time.time(), "time": "00:00:00"}
     return e._maybe_call(kind, text)
@@ -79,7 +67,7 @@ print("İKİNCİ HESAP")
 e = E()
 assert alarm(e) == 45
 due(e)
-assert e.call["pending"] is None and e.ringer.calls == [("@x", 35)] and not cmb_calls, e.call
+assert e.call["pending"] is None and e.ringer.calls == [("@x", 35)], e.call
 assert e.alarm["acked"] is True and e.call["tone"] == "good" and e.call["label"].startswith("Arandın"), e.call
 print("  açıldı:", e.call["label"])
 
@@ -88,7 +76,7 @@ e = E()
 e.ringer.replies = [("missed", "telefon 35 sn çaldı, yanıt verilmedi.", "d")] * 2
 alarm(e); due(e)
 p = e.call["pending"]
-assert p and p["tries"] == 1 and not p["sending"] and p["own"] and 55 <= p["due"] - time.time() <= 61, e.call
+assert p and p["tries"] == 1 and not p["sending"] and 55 <= p["due"] - time.time() <= 61, e.call
 assert "Açılmadı" in e.call["label"] and "yeniden aranacaksın" in e.call["label"] and e.call["tone"] == "amber" and not e.alarm["acked"]
 print("  açılmadı:", e.call["label"])
 e._call_tick(time.time())
@@ -126,12 +114,12 @@ e.ringer.replies = [("cancel", "uyarıyı gördüğün için zil 6 sn sonra sust
 alarm(e); due(e)
 assert e.call["pending"] is None and len(e.ringer.calls) == 1 and "Arama durduruldu" in e.call["label"] and e.call["tone"] == "muted", e.call
 print("  susturuldu:", e.call["label"])
-for how, want in (("ack", 1), ("bakti", 1), ("kalkti", 1), ("gorulmedi", 0), ("callmebot", 0)):
+for how, want in (("ack", 1), ("bakti", 1), ("kalkti", 1), ("gorulmedi", 0)):
     e = E()
     alarm(e)
     p = e.call["pending"]
-    p.update(sending=True, own=how != "callmebot")
-    if how in ("ack", "callmebot"):
+    p.update(sending=True)
+    if how == "ack":
         e.alarm["acked"] = True
     elif how == "bakti":
         e.ui_touch = time.time() + 1
@@ -180,13 +168,14 @@ for how in ("ack", "bakti", "bitti", "kalkti"):
 
 # ---- 9) ayar doğrulama + ub() yönlendirmesi
 c = dict(core.DEFAULT_CONFIG)
-assert c["call_method"] == "userbot" and c["call_ring_sec"] == 35 and c["ub_api_id"] == "" and c["ub_api_hash"] == ""
-c.update(call_method="baska", call_ring_sec=999)
+assert c["call_ring_sec"] == 35 and c["ub_api_id"] == "" and c["ub_api_hash"] == ""
+assert not any(k in c for k in ("call_method", "call_lang", "call_repeat")), "CallMeBot ayarları kaldırıldı (5.1)"
+c.update(call_ring_sec=999)
 core.normalize_config(c)
-assert c["call_method"] == "userbot" and c["call_ring_sec"] == 80, (c["call_method"], c["call_ring_sec"])
-c.update(call_method="callmebot", call_ring_sec=3)
+assert c["call_ring_sec"] == 80, c["call_ring_sec"]
+c.update(call_ring_sec=3)
 core.normalize_config(c)
-assert c["call_method"] == "callmebot" and c["call_ring_sec"] == 10
+assert c["call_ring_sec"] == 10
 e = E()
 assert e.ub("check")["state"] == "bagli"
 try:
@@ -195,22 +184,4 @@ try:
 except ValueError:
     pass
 
-print("CALLMEBOT")
-e = E(call_method="callmebot")
-alarm(e); due(e)
-assert e.call["pending"] is None and cmb_calls == ["@x"] and not e.ringer.calls and e.call["tone"] == "good", e.call
-assert not e.alarm["acked"] and e.call["label"].startswith("Arama yapıldı")
-e = E(call_method="callmebot")
-cmb[:] = [("busy", "hat dolu;", "Error: FLOOD"), ("busy", "hat dolu;", "Error: FLOOD")]
-alarm(e); due(e)
-p = e.call["pending"]
-assert p and p["tries"] == 1 and not p["own"] and 55 <= p["due"] - time.time() <= 61 and "Aranamadı" in e.call["label"], e.call
-due(e, 100); due(e, 200)
-assert e.call["pending"] is None and len(e._call_log) == 3 and e.call["tone"] == "good"
-e = E(call_method="callmebot", call_retries=1)
-cmb[:] = [("busy", "hat dolu;", "x")] * 3
-alarm(e); due(e); due(e, 100)
-assert e.call["pending"] is None and len(e._call_log) == 2 and e.call["tone"] == "warn" and "Aranamadı" in e.call["label"], e.call
-cmb[:] = []
-print("  hat doluyken yeniden deneme ve vazgeçme: tamam")
 print("telefon araması sınamaları: TAMAM")

@@ -670,19 +670,3 @@ class Capturer(object):
         except Exception as e:
             lines.append("Pencere listesi alınamadı: %r" % (e,))
         return "\n".join(lines)
-
-
-def to_client_space(cfg, cap):
-    """Eski sürümün ekran koordinatlı bölgelerini oyun penceresine göre koordinata çevirir.
-    Böylece oyun penceresi taşınsa da bölgeler doğru kalır. Çevrildiyse True."""
-    if cfg.get("regions_space") == "client":
-        return False
-    if not cap.locate(force=True):
-        return False
-    rc = cap.client_rect()
-    if not rc:
-        return False
-    ox, oy = rc[0], rc[1]
-    cfg["regions"] = {k: [b[0] - ox, b[1] - oy, b[2] - ox, b[3] - oy] for k, b in cfg["regions"].items()}
-    cfg["regions_space"] = "client"
-    return True

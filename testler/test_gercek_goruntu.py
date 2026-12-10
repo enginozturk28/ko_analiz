@@ -67,8 +67,10 @@ for p in files:
             if x and y and core._nk(x) == core._nk(y):
                 panel_same += 1
 
-top = mains.most_common(3)
-named = sum(v for _k, v in top[:2])                          # (bu kayıtlarda iki karakter var; başka ad = yanlış okuma)
+top = mains.most_common(4)
+# Kayıtlarda birkaç karakter var (5.12.2026'dan beri üçüncüsü de); her biri birçok karede görünür. Yalnızca tek tük
+# okunan ad yanlış okumadır.
+named = sum(v for _k, v in mains.items() if v >= 5)
 print("%d oyun karesi (+%d oyun dışı kare) · ölçekler %s · okunan adlar %s" % (n, fake, dict(scales), top))
 s_("kendi can/mana barı karelerin en az %%97'sinde yerinde bulunur (%d / %d)" % (bars, n), n > 0 and bars >= 0.97 * n, (bars, n))
 s_("arayüz ölçeği kareler arasında tutarlı ölçülür (en çok 3 farklı değer, hepsi 0,75-1,8)", 1 <= len(scales) <= 3 and all(0.75 <= v <= 1.8 for v in scales), dict(scales))

@@ -8,7 +8,6 @@ yalnızca okunur. Pazar Fiyat API'si TAKLİT edilir (gerçek istek atılmaz).
 
 Kullanım:  python testler/duzenek.py [--bos] [--elle 2200] [--anahtarsiz] [--satirlar] [--durgun]   (adres stdout'a yazılır)
 Ortam:     KT_PORT / KT_TOKEN  sabit kapı ve anahtar (tarayıcıda aynı adresi yeniden açabilmek için)
-           KT_KARAKTER=ayar    Ayarlar'da eski karakter adı yazılı, oyunda başka karakter: ad 12 sn sonra ekrandan okunur
            KT_OKUMA=sorun|duzeliyor|seyrek|bitti   'mesaj kutusu izlenemiyor' uyarısı (duzeliyor / seyrek: 4.22)
            KT_DEVAM=yarim|bitmis|durdu   'oturuma devam' kartı
            KT_OCR=indiriliyor|hata|yok   'yazı okuma bileşeni' kartı (5.0; takip çalışmıyorken görünür: KT_DEVAM=durdu ile)
@@ -32,10 +31,8 @@ cfg.update(tg_enabled=False, tg_token="", tg_chat="", tray_enabled=False, update
            market_api_key="" if "--anahtarsiz" in sys.argv else "SINAMA-ANAHTARI", market_url="https://test.theai.com.tr")
 cfg.update(cost_enabled=True, mini_start=False, kucuk_start=False, call_enabled=False,
            gb_manual=sys.argv[sys.argv.index("--elle") + 1] if "--elle" in sys.argv else "")
-cfg.update(ub_api_id="", ub_api_hash="", ub_phone="", call_user="@ornek", call_method="userbot", _calls=[])
+cfg.update(ub_api_id="", ub_api_hash="", ub_phone="", call_user="@ornek", _calls=[])
 cfg.update(alarm_sound=False)                    # düzenek sessiz çalışır (kullanıcı o sırada oyunda olabilir)
-KARAKTER = os.environ.get("KT_KARAKTER", "ekran")
-cfg.update(main_name="PressNova" if KARAKTER == "ayar" else "", party_members="")
 for name in ("CFG_PATH", "ITEMS_PATH", "HISTORY_PATH", "STATUS_PATH", "ERR_LOG", "CAPTURE_DIAG_PATH"):
     setattr(kt, name, os.path.join(TMP, os.path.basename(getattr(kt, name))))
 kt.APP_DIR = TMP
@@ -122,8 +119,7 @@ class FakeWorker(object):
         with tr.lock:
             tr.party_now, tr.ref = 5, 5
             keys = {n: tr.names.add_panel(n) for n in names}       # üyeler panelden tanınmış gibi
-            if KARAKTER != "ayar":
-                tr._set_main(keys[names[0]], "ekran", quiet=True)  # karakter ekrandan doğrulanmış
+            tr._set_main(keys[names[0]], "ekran", quiet=True)      # karakter ekrandan doğrulanmış
             tr.party_hp = [{"name": n, "pct": rnd.randint(55, 100), "watched": False, "low": False, "known": True,
                             "key": keys[n], "me": keys[n] == tr.main_key, "hint": None} for n in names]
             tr.me.update(seen=True, hp=86, mp=64, cur=8420, max=9790, t=time.time(), num_t=time.time() + 1e9)
@@ -167,23 +163,6 @@ class FakeWorker(object):
             tr._dirty()
         if "--bos" in sys.argv:
             return
-        if KARAKTER == "ayar":                       # 12 sn sonra sol üstteki ad okunur: karakter kendiliğinden düzelir
-            def _ekran():
-                time.sleep(12.0)
-                asil = core.read_hud_all
-                core.read_hud_all = lambda fr, which=None: ["Silentarcher", "SilentArcher"]
-                try:
-                    for _ in range(2):
-                        with tr.lock:
-                            tr._hud["t"] = 0.0
-                        tr.read_main_name(None)
-                    with tr.lock:
-                        for m in tr.party_hp:
-                            m["me"] = m["key"] == tr.main_key
-                        tr._dirty()
-                finally:
-                    core.read_hud_all = asil
-            threading.Thread(target=_ekran, daemon=True).start()
         n = 0
         while not self.stop_ev.is_set():
             n += 1

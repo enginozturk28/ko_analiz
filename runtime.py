@@ -50,8 +50,6 @@ except Exception:
 def grab_game(cfg, diag=False):
     """Tek kare: (kare, uyarı, kaynak, pencere_bulundu_mu[, teşhis]). Ana iş parçacığında kullanılır."""
     with capture.Capturer(cfg.get("capture"), cfg.get("game_process"), cfg.get("game_title")) as cap:
-        if capture.to_client_space(cfg, cap):
-            save_cfg_file(cfg)
         fr, warn = cap.grab(wait=2.0)
         res = ((None if fr is None else fr.copy()), warn, cap.source, cap.hwnd is not None)
         if diag:
@@ -152,13 +150,9 @@ def fit_frame_size(cfg, frame, window=True):
 
 def required_regions(cfg):
     """Takibin başlayabilmesi için oyun görüntüsünün içinde olması gereken bölgeler."""
-    panel = cfg.get("party_source", "panel") == "panel"
-    req = ["log", "alert"]              # ('karakter adı' zorunlu değil: okunamazsa ad drop satırlarından / ayardan bulunur)
-    req.append("party_hp" if panel else "board")
+    req = ["log", "alert", "party_hp"]              # ('karakter adı' zorunlu değil: okunamazsa ad drop satırlarından bulunur)
     if cfg.get("genie_enabled"):
         req.append("chat")
-    if cfg.get("hp_enabled") and "party_hp" not in req:
-        req.append("party_hp")
     if cfg.get("inv_enabled"):
         req.append("inventory")
     return req
@@ -319,7 +313,6 @@ class Worker(threading.Thread):
                             x0, y0, x1, y1 = box
                             return np.ascontiguousarray(frame[y0:y1, x0:x1])
 
-                        panel = self.cfg.get("party_source", "panel") == "panel"
                         # 5.0: takibin ilk turlarında mesaj kutusunun yeri okumadan ÖNCE denetlenir (kayıtlı bölge başka
                         # karakterden kalmış olabilir; bkz. autodetect.Follower.step, eager). Okuyucu satır aralığını
                         # ölçmek için zaten ilk beş kareyi bekler: bölge o sürede düzelir, okumaya doğru yerden başlanır.
@@ -334,9 +327,9 @@ class Worker(threading.Thread):
                         jobs = [("log", tr.process_log)]
                         if self.cfg.get("self_enabled", True):
                             jobs.append(("self", tr.process_self))          # kendi can/mana: her tur, sadece piksel
-                        if (tick % 2 == 0 or "chat" in retry) and (self.cfg.get("genie_enabled") or self.cfg.get("save_lines")):
+                        if (tick % 2 == 0 or "chat" in retry) and self.cfg.get("genie_enabled"):
                             jobs.append(("chat", tr.process_chat))
-                        if tick % 2 == 1 and (panel or (self.cfg.get("hp_enabled") and tr.party_known())):
+                        if tick % 2 == 1:
                             jobs.append(("party_hp", tr.process_party_hp))
                         # envanter: 'pencere açık mı' kararı altın okumasının da ölçüsüdür; envanter takibi kapalıyken de
                         # (altın okunuyorsa ve bölge varsa) bakılır. İlk turlarda hemen: altın, karar verilmeden okunmasın.
@@ -350,8 +343,6 @@ class Worker(threading.Thread):
                             jobs.append(("gold", tr.process_gold))
                         if tick % 6 == 0 or "alert" in retry:
                             jobs.append(("alert", tr.process_alert))
-                        if (tick % 4 == 0 or "board" in retry) and not panel:      # War Board yalnızca eski yöntemde okunur
-                            jobs.append(("board", tr.process_board))
                         if tr.hud_due():                     # sol üstteki ad: oturana kadar sık, sonra seyrek
                             jobs.append(("hud", tr.read_main_name))
                         for name, fn in jobs:
@@ -399,9 +390,8 @@ class Worker(threading.Thread):
         """Parti paneli / envanter oyunda taşındıysa ya da mesaj kutusunun genişliği değiştiyse bölgeyi yeniden bulur
         ve ayara yazar. eager: takibin ilk turları (mesaj kutusunun köşesi beklemeden ölçülür)."""
         tr = self.tracker
-        panel = self.cfg.get("party_source", "panel") == "panel"
         try:
-            ch = self.follower.step(frame, self.cfg, tr.dbg.get("board") if panel else None,
+            ch = self.follower.step(frame, self.cfg, tr.dbg.get("party"),
                                     tr.inv.get("visible") if self.cfg.get("inv_enabled") else None,
                                     window=bool(self.cap and self.cap.hwnd), eager=eager)
         except Exception:

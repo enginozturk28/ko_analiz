@@ -143,7 +143,7 @@ def oynat(tr, frames, adim=0.35):
 
 
 adlar = lambda tr: [m["name"] for m in tr.party_hp]
-tr = takipci(party_source="panel")
+tr = takipci()
 n1 = oynat(tr, kareler)                                     # 70 saniye
 s("adlar okunur ve oturur", adlar(tr) == ["SilentArcher", "NaughtyThief", "SilentBoss"], adlar(tr))
 s("imzalar saklandı", tr._pn["sig"] is not None and len(tr._pn["sig"]) == 3, tr._pn["sig"] and len(tr._pn["sig"]))
@@ -152,7 +152,7 @@ n2 = oynat(tr, kareler[:140])                               # +49 saniye: adlar 
 s("oturmuş adlar yeniden okunmaz: imzaları aynı (4.22: 15 saniyede bir)", n2 == 0 and tr._pn["same"] >= 2 and tr._pn["read_t"] == t_son, (n2, tr._pn["same"]))
 n3 = oynat(tr, kareler * 2)                                 # +140 saniye
 s("yazı değişmese de %d saniyede bir yeniden okunur (140 saniyede bir ya da iki kez)" % T.NAMES_FORCE, 1 <= n3 <= 2, n3)
-eski = takipci(party_source="panel")
+eski = takipci()
 eski.NAMES_FORCE = 0.0                                      # imza kapısı yok: 4.22 davranışı
 e1 = oynat(eski, kareler)
 e2 = oynat(eski, kareler[:140] + kareler * 2)

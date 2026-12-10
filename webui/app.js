@@ -159,6 +159,27 @@ function render() {
 // ------------------------------------------------------------------ ortak hesaplar
 const mine = () => scope !== 'party';
 function people() { return ITEMS.filter(p => !mine() || p.me); }
+// Düşme oranı (5.1): bir eşya kaç mobda bir düşüyor ('Ben' görünümünde yalnızca senin aldıkların). Değerliler önce.
+function dropRates(n) {
+  const m = {};
+  for (const p of people()) for (const r of p.rows) {
+    if (r.kind === 'coin') continue;
+    const o = m[r.label] || (m[r.label] = { n: 0, val: r.kind === 'valuable' });
+    o.n += +r.n || 0;
+  }
+  return Object.entries(m).filter(e => e[1].n > 0).sort((a, b) => (b[1].val - a[1].val) || (b[1].n - a[1].n)).slice(0, n || 12);
+}
+const dec1 = v => String(Math.round(v * 10) / 10).replace('.', ',');
+const perMob = (mobs, c) => !mobs || !c ? '—' : mobs / c >= 10 ? 'her ' + fInt(Math.round(mobs / c)) + ' mobda 1' : mobs / c >= 1 ? 'her ' + dec1(mobs / c) + ' mobda 1' : 'mob başına ' + dec1(c / mobs);
+function spotRateDialog(name) {
+  const s = ((H && H.spots) || []).find(x => x.spot === name);
+  if (!s) return;
+  let h = '<h2>' + esc(name) + ' <span class="mut" style="font-weight:400;font-size:14px">· düşme oranı</span></h2>';
+  if (!s.mobs || !(s.drops || []).length) h += '<p class="mut">Bu spotta mob sayısı kaydedilmiş oturum yok ya da hiç drop düşmemiş.</p>';
+  else h += '<p class="mut" style="font-size:13px">' + fInt(s.mobs) + ' mob · bütün partinin dropları · en çok düşen ' + s.drops.length + ' eşya</p><table class="t"><thead><tr><th>Eşya</th><th class="r">Adet</th><th class="r">Kaç mobda bir</th></tr></thead><tbody>' +
+    s.drops.map(([n, c]) => '<tr><td>' + esc(n) + '</td><td class="r num">' + fInt(c) + '</td><td class="r num">' + perMob(s.mobs, c) + '</td></tr>').join('') + '</tbody></table>';
+  modal(h + '<div style="margin-top:16px"><button class="btn gold" data-act="close">Tamam</button></div>', true);
+}
 function topItems(n) {
   const m = {};
   for (const p of people()) for (const r of p.rows) {
@@ -402,7 +423,7 @@ PAGES.canli = {
       // Parti görünümünde masraf tahminidir: her üyenin senin kadar masraf yaptığı varsayılır (co.party = masrafın × üye sayısı)
       const pc = !mine() && co.party ? co.party : null, cc = pc || co;
       const net = cc.coin != null ? r.total - cc.coin : null;
-      put(k6, '<button type="button" class="tile" data-act="costdlg" title="Masraf dökümü ve net kazanç' + (pc ? ' · parti masrafı tahminidir: senin masrafın × ' + fK(pc.k) + ' üye' : '') + '"><div class="k">' + (pc ? 'Parti masrafı' : 'Masraf') + '</div><div class="v">≈ ' + fTL(cc.tl) + ' ₺' + (co.partial ? '<small> + iksir</small>' : '') + '</div><div class="s">' +
+      put(k6, '<button type="button" class="tile" data-act="costdlg" title="Masraf dökümü ve net kazanç' + (pc ? ' · parti masrafı tahminidir: senin masrafın × ' + fK(pc.k) + ' üye' + (pc.free && pc.free.length ? ' (' + pc.free.length + ' üye masraf yapmıyor sayılıyor)' : '') : '') + '"><div class="k">' + (pc ? 'Parti masrafı' : 'Masraf') + '</div><div class="v">≈ ' + fTL(cc.tl) + ' ₺' + (co.partial ? '<small> + iksir</small>' : '') + '</div><div class="s">' +
         (net != null && tlOn ? 'net ≈ <b class="' + (net >= 0 ? 'good' : 'bad') + '" style="font-weight:600">' + (net < 0 ? '−' : '') + fTL(Math.abs(tlOf(net))) + ' ₺</b>' : co.rows.map(q => q.label).join(' · ')) + (pc ? ' · ×' + fK(pc.k) : '') + ' ▾</div></button>');
     }
     // ---- ek bilgiler
@@ -475,7 +496,7 @@ PAGES.canli = {
     // ---- durum şeridi
     const dead = st.dead, con = st.game ? ['Oyun kapalı', 'bad'] : st.frozen ? ['Oyun dondu', 'bad'] : st.dc ? ['Bağlantı koptu', 'bad'] : ['Bağlı', 'good'];
     // karakter adı: kendiliğinden bulunur (sol üstteki ad satırı); kaynağı ipucunda yazar, doğrulanmadıysa '?' görünür
-    const srcT = { ekran: 'ekranın sol üstünden okundu', drop: 'sol üstteki ad okunamadı; drop satırlarından anlaşıldı', ayar: 'sol üstteki ad henüz okunamadı; Ayarlar’daki ad kullanılıyor', '': 'henüz okunamadı' }[x.main_src || ''];
+    const srcT = { ekran: 'ekranın sol üstünden okundu', drop: 'sol üstteki ad okunamadı; drop satırlarından anlaşıldı', '': 'henüz okunamadı' }[x.main_src || ''] || 'henüz doğrulanmadı';
     h = '<span class="si" title="Karakterin: ' + esc(x.main) + ' · ' + srcT + '"><span class="' + (dead || st.selfhp ? 'bad' : 'mut') + '" style="display:inline-flex">' + ic('heart') + '</span><b>' + esc(x.main) + '</b>' + (x.main_src === 'ekran' || !s.running ? '' : '<span class="mut" style="margin-left:-4px">?</span>') + (dead ? '<b class="bad">Karakter öldü</b>' : me.seen ? 'Can <b class="' + (st.selfhp ? 'bad' : '') + '">%' + (me.hp || 0) + '</b><span class="mb"><i style="width:' + (me.hp || 0) + '%;background:var(--red)"></i></span> Mana <b>%' + (me.mp || 0) + '</b><span class="mb"><i style="width:' + (me.mp || 0) + '%;background:var(--cyan)"></i></span>' : '<span class="mut">Can/mana okunmuyor</span>') + '</span>';
     h += '<span class="si"><span class="mut" style="display:inline-flex">' + ic('users') + '</span>Parti <b>' + (x.solo ? 'solo' : (x.party_now == null ? '…' : x.party_now + (x.ref ? ' / ' + x.ref : ''))) + '</b>' +
       (x.party_hp.length ? '<span class="pm">' + x.party_hp.map(m => '<i class="' + (m.low ? 'low' : '') + '" title="' + esc(m.name) + ' %' + m.pct + '"><b style="height:' + m.pct + '%"></b></i>').join('') + '</span>' : '') +
@@ -519,27 +540,41 @@ PAGES.canli = {
 };
 
 const fK = k => String(Math.round(k * 10) / 10).replace('.', ',');      // üye sayısı çarpanı: 5,8
+const cfLock = {};      // Masraf penceresi: tıklanan 'masraf yapıyor' kutusu, yeni durum gelene kadar (kısa süre) tıklandığı gibi gösterilir
 // Masraf dökümü ve net kazanç (Canlı sayfasındaki Masraf karosu)
 function costDialog() {
-  modal('<h2>Masraf ve net kazanç</h2><div id="co-body"></div><div style="display:flex;flex-wrap:wrap;gap:8px;margin-top:16px"><button class="btn gold" data-act="close">Tamam</button><div class="grow"></div><button class="btn ghost" data-act="goto" data-v="ayarlar">Masraf ayarları</button></div>', true);
+  modal('<h2>Masraf ve net kazanç</h2><div id="co-body"></div><div id="co-mem"></div><div id="co-note"></div><div style="display:flex;flex-wrap:wrap;gap:8px;margin-top:16px"><button class="btn gold" data-act="close">Tamam</button><div class="grow"></div><button class="btn ghost" data-act="goto" data-v="ayarlar">Masraf ayarları</button></div>', true);
   MODAL_UPD = () => {
     const el = $('#co-body'), x = S.s, co = x && x.cost;
     if (!el) return;
-    if (!co || !co.on) return put(el, '<p class="mut">Masraf hesabı kapalı (Ayarlar → Masraf).</p>');
+    if (!co || !co.on) { put($('#co-mem'), ''); put($('#co-note'), ''); return put(el, '<p class="mut">Masraf hesabı kapalı (Ayarlar → Masraf).</p>'); }
     const r = x.rates[mine() ? 'me' : 'party'], tlOn = tlOf(1) != null;
     const pc = !mine() && co.party ? co.party : null, cc = pc || co;      // parti görünümü: tahmini parti masrafı
     let h = '<table class="t"><thead><tr><th>Kalem</th><th class="r">Miktar</th><th class="r">Birim</th><th class="r">Coin</th><th class="r">TL</th></tr></thead><tbody>';
-    for (const q of co.rows) h += '<tr><td>' + q.label + (q.items ? '<div class="mut" style="font-size:12px">' + Object.entries(q.items).map(([n, c]) => esc(n) + ' ×' + c).join(', ') + '</div>' : '') + '</td><td class="r num">' + (q.k === 'genie' ? hms(q.n) : fInt(q.n) + ' adet') +
+    for (const q of co.rows) h += '<tr><td>' + q.label + (q.items ? '<div class="mut" style="font-size:12px">' + Object.entries(q.items).map(([n, c]) => esc(n) + ' ×' + c).join(', ') + '</div>' : '') + (q.noprice && q.noprice.length ? '<div class="warn" style="font-size:12px">fiyatı yok: ' + q.noprice.map(esc).join(', ') + ' (Eşyalar’da birim fiyat ver)</div>' : '') + '</td><td class="r num">' + (q.k === 'genie' ? hms(q.n) : fInt(q.n) + ' adet') +
       '</td><td class="r num mut">' + (q.unit != null ? fTL(q.unit) + ' ₺' + (q.k === 'genie' ? '/sa' : '') : '') + '</td><td class="r num mut">' + (q.coin != null ? fCoin(q.coin) : '') + '</td><td class="r num">' + (q.tl != null ? fTL(q.tl) + ' ₺' : '—') + '</td></tr>';
-    h += '<tr class="who"><td>' + (pc ? 'Senin masrafın' : 'Toplam masraf') + '</td><td></td><td></td><td class="r num">' + (co.coin != null ? fCoin(co.coin) : '') + '</td><td class="r num">≈ ' + fTL(co.tl) + ' ₺' + (co.partial ? ' + iksir' : '') + '</td></tr>';
+    h += '<tr class="who"><td>' + (pc ? 'Senin masrafın' : 'Toplam masraf') + (co.chars ? ' <span class="mut" style="font-weight:400">(sen + ' + co.chars.names.map(esc).join(', ') + ')</span>' : '') + '</td><td class="r num mut">' + (co.chars ? '× ' + fK(co.chars.k) + ' karakter' : '') + '</td><td></td><td class="r num">' + (co.coin != null ? fCoin(co.coin) : '') + '</td><td class="r num">≈ ' + fTL(co.tl) + ' ₺' + (co.partial ? ' + iksir' : '') + '</td></tr>';
     if (pc) h += '<tr class="who"><td>Parti masrafı <span class="mut" style="font-weight:400">(tahmini)</span></td><td class="r num mut">× ' + fK(pc.k) + ' üye</td><td></td><td class="r num">' + (pc.coin != null ? fCoin(pc.coin) : '') + '</td><td class="r num">≈ ' + fTL(pc.tl) + ' ₺' + (co.partial ? ' + iksir' : '') + '</td></tr>';
     h += '<tr><td>' + (mine() ? 'Tahmini kazancın' : 'Partinin kazancı') + '</td><td></td><td></td><td class="r num">' + fCoin(r.total) + '</td><td class="r num">' + (tlOn ? '≈ ' + fTL(tlOf(r.total)) + ' ₺' : '—') + '</td></tr>';
     if (cc.coin != null) { const net = r.total - cc.coin; h += '<tr class="who"><td>Net kazanç</td><td></td><td></td><td class="r num ' + (net >= 0 ? 'good' : 'bad') + '">' + (net < 0 ? '−' : '') + fCoin(Math.abs(net)) + '</td><td class="r num ' + (net >= 0 ? 'good' : 'bad') + '">' + (tlOn ? (net < 0 ? '−' : '') + '≈ ' + fTL(Math.abs(tlOf(net))) + ' ₺' : '—') + '</td></tr>'; }
-    h += '</tbody></table><p class="mut" style="font-size:12.5px;margin:12px 0 0">Genie masrafı takip süresinden hesaplanır. Magic Hammer ve iksirler mesaj kutusundaki “Using …” satırlarından sayılır. Bir iksirin sayılması için Eşyalar’da o eşyaya fiyat ver ve <b>Kullanım</b>: “Can potu / Mana potu” seç.' +
-      (mine() ? '' : pc ? ' <b>Parti masrafı tahminidir:</b> oyun diğer üyelerin harcamasını göstermez; coin tahminindeki gibi her üyenin senin kadar masraf yaptığı varsayılır (senin masrafın × üye sayısı). Ayarlar → Masraf’tan kapatılabilir.' : ' Parti görünümünde yalnızca senin masrafın düşülür.') + (tlOn ? '' : ' <span class="warn">GB fiyatı olmadığı için coin ↔ TL çevrilemiyor; TL karosundan elle fiyat girebilirsin.</span>') + '</p>';
+    h += '</tbody></table>';
     put(el, h);
+    // 5.1: üye üye 'masraf yapıyor' işareti (kaldırılan üye parti masrafına katılmaz). Tablo her turda yeniden yazılır
+    // (süre ilerler); kutular AYRI bir kapta durur ve yalnızca liste değişince yazılır: yoksa tıklama, tam o anda
+    // yenilenen kutuya denk gelip kaybolabilirdi.
+    let mh = '';
+    const mem = co.members || [];
+    if (mem.length && (pc || mem.some(m => m.alt))) {      // ('Ben' görünümünde yalnızca ikinci karakterin varsa: masrafı sana yazılır)
+      mh = '<div style="margin-top:14px"><div style="font-weight:600;font-size:13px">Masraf yapan üyeler</div><div style="display:flex;flex-wrap:wrap;gap:6px 18px;margin-top:8px">' +
+        mem.filter(m => pc || m.alt).map(m => { const lk = cfLock[m.name], fr = lk && lk.t > Date.now() ? lk.v : m.free; return '<label style="display:flex;align-items:center;gap:7px;font-size:13px"><input type="checkbox" data-act="costfree" data-v="' + esc(m.name) + '"' + (fr ? '' : ' checked') + '> ' + esc(m.name) + (m.alt ? ' <span class="mut">(senin karakterin)</span>' : '') + (m.here ? '' : ' <span class="mut">(ayrıldı)</span>') + '</label>'; }).join('') +
+        '</div><div class="mut" style="font-size:12.5px;margin-top:8px">İşaretini kaldırdığın üye masraf yapmıyor sayılır (örneğin yalnızca drop’a ortak olan ikinci karakterin) ve parti masrafına katılmaz. Yalnızca bu oturum için geçerlidir.' + (mem.some(m => m.alt) ? ' “Senin karakterin” olan üyenin masrafı senin masrafına eklenir; masraf yapmıyorsa işaretini kaldır.' : '') + (pc && pc.unnamed ? ' Adı henüz okunamayan üyeler masraflı sayılır.' : '') + '</div></div>';
+    }
+    put($('#co-mem'), mh);
+    h = '<p class="mut" style="font-size:12.5px;margin:12px 0 0">Genie masrafı takip süresinden hesaplanır. Magic Hammer ve iksirler mesaj kutusundaki “Using …” satırlarından sayılır. Bilinen iksirler (Water of …, Potion of …) kendiliğinden sayılır; masrafa girmesi için Eşyalar’da birim fiyat ver. Başka bir iksir için Eşyalar’da <b>Kullanım</b>: “Can potu / Mana potu” seç.' +
+      (mine() ? '' : pc ? ' <b>Parti masrafı tahminidir:</b> oyun diğer üyelerin harcamasını göstermez; coin tahminindeki gibi her üyenin senin kadar masraf yaptığı varsayılır (senin masrafın × masraf yapan üye sayısı). Ayarlar → Masraf’tan kapatılabilir.' : ' Parti görünümünde yalnızca senin masrafın düşülür.') + (tlOn ? '' : ' <span class="warn">GB fiyatı olmadığı için coin ↔ TL çevrilemiyor; TL karosundan elle fiyat girebilirsin.</span>') + '</p>';
+    put($('#co-note'), h);
   };
-  delete html['co-body'];
+  delete html['co-body']; delete html['co-mem']; delete html['co-note'];
   MODAL_UPD();
 }
 
@@ -592,7 +627,7 @@ PAGES.droplar = {
   enter(el) {
     el.innerHTML = '<div class="tiles" id="dp-tiles"></div><div class="g2"><div class="card flush"><div class="ch"><div id="dchips" style="display:flex;flex-wrap:wrap;gap:6px"></div><div class="grow"></div>' +
       '<input class="in" id="dsearch" placeholder="Eşya veya kişi ara" style="width:150px" aria-label="Ara"><span id="dscope"></span></div><div id="dtable"></div></div>' +
-      '<div class="col"><div class="card" id="dp-top"></div><div class="card" id="dp-who"></div></div></div>' +
+      '<div class="col"><div class="card" id="dp-top"></div><div class="card" id="dp-rate"></div><div class="card" id="dp-who"></div></div></div>' +
       '<p class="hint">Bir eşyaya tıkla: fiyat ver, türünü seç (Değerli · Kazanç dışı · Değersiz) ya da yanlış okunmuş adı doğru eşyaya bağla. Kişi adına tıkla: başka bir kişiyle birleştir.</p>';
     $('#dsearch').value = dSearch;
     $('#dsearch').oninput = e => { dSearch = e.target.value; this.update(); };
@@ -638,6 +673,11 @@ PAGES.droplar = {
     if (!top.length) h += '<div class="mut" style="font-size:13px">Fiyatı olan drop düşünce burada sıralanır.</div>';
     for (const [n, o] of top) h += barRow(esc(n), o.n + ' adet · <b style="color:var(--fg);font-weight:600">' + fCoin(o.v) + '</b>' + (tlOn ? ' · ' + fTL(tlOf(o.v)) + ' ₺' : ''), o.v / tmx * 100);
     put($('#dp-top'), h);
+    const mobs = x && x.mobs ? x.mobs.n : 0, dr = dropRates(12), dmx = dr.reduce((a, e) => Math.max(a, e[1].n), 1);
+    h = '<div class="ct">Düşme oranı' + (mobs ? ' <span class="mut" style="font-weight:400">· ' + fInt(mobs) + ' mob</span>' : '') + '</div>';
+    if (!mobs || !dr.length) h += '<div class="mut" style="font-size:13px">Mob kesilip drop düştükçe her eşyanın kaç mobda bir düştüğü burada görünür.</div>';
+    else for (const [n, o] of dr) h += barRow(esc(n) + (o.val ? ' <span class="tag valuable">' + KIND.valuable + '</span>' : ''), o.n + ' adet · <b style="color:var(--fg);font-weight:600">' + perMob(mobs, o.n) + '</b>', o.n / dmx * 100, 'var(--line2)');
+    put($('#dp-rate'), h);
     const ppl = ITEMS.filter(p => p.value > 0).sort((a, b) => b.value - a.value), pmx = ppl.length ? ppl[0].value : 1, ptot = ppl.reduce((a, p) => a + p.value, 0) || 1;
     h = '<div class="ct">Kişilere göre</div>';
     if (!ppl.length) h += '<div class="mut" style="font-size:13px">Henüz kazanç yok.</div>';
@@ -711,11 +751,17 @@ function itemDialog(label, fromUnknown) {
 function personDialog(who) {
   const UNREAD = 'Okunamayan ad';                      // adı kimseye bağlanamayan dropların toplandığı satır (tracker.UNREAD_NAME)
   const others = ITEMS.map(p => p.who).filter(n => n !== who && n !== UNREAD);
+  // 5.1: 'ikinci karakterim' (kendi karakterin ve okunamayan ad için gösterilmez)
+  const sx = S && S.s, alts = (sx && sx.alts) || [], isAlt = alts.includes(who);
+  const canAlt = !!sx && who !== UNREAD && (isAlt || !isMe(who));
   modal('<h2>' + esc(who) + '</h2><p class="mut">' + (who === UNREAD
     ? 'Drop satırındaki adı okunamayan (hiçbir parti üyesine bağlanamayan) droplar burada toplanır. Kime ait olduklarını biliyorsan o kişiye taşıyabilirsin.'
     : 'Bu ad yanlış okunmuş bir kişiyse dropları doğru kişiye taşınır ve bu yazım bir daha o kişiye bağlanır.') + '</p>' +
     (others.length ? '<label class="lbl" for="p-dst">Bu kişi aslında</label><select class="in" id="p-dst" style="width:100%;margin-top:4px">' + others.map(n => '<option>' + esc(n) + '</option>').join('') + '</select>' : '<p>Birleştirilecek başka kişi yok.</p>') +
-    '<div style="display:flex;gap:8px;margin-top:16px">' + (others.length ? '<button class="btn gold" id="p-ok">Birleştir</button>' : '') + '<button class="btn ghost" data-act="close">Vazgeç</button></div>');
+    '<div style="display:flex;gap:8px;margin-top:16px">' + (others.length ? '<button class="btn gold" id="p-ok">Birleştir</button>' : '') + '<button class="btn ghost" data-act="close">Vazgeç</button></div>' +
+    (canAlt ? '<div style="margin-top:16px;border-top:1px solid var(--line);padding-top:12px"><label style="display:flex;align-items:center;gap:8px;font-size:13.5px"><input type="checkbox" id="p-alt"' + (isAlt ? ' checked' : '') + '> Bu benim ikinci karakterim</label>' +
+      '<div class="mut" style="font-size:12.5px;margin-top:6px">Dropları ve coin payı “Ben” kazancına yazılır. Ad hatırlanır: sonraki oturumlarda partide görülünce kendiliğinden tanınır. Masraf yapmıyorsa Canlı → Masraf penceresinden işaretini kaldır.</div></div>' : ''));
+  if ($('#p-alt')) $('#p-alt').onchange = async e => { const on = e.target.checked, r = await act('alt', { name: who, on }); if (r) { iv = null; toast(r.ok ? (on ? who + ' ikinci karakterin olarak işaretlendi' : 'İşaret kaldırıldı') : 'İşaretlenemedi (takip sürerken ve adı okunmuş parti üyesi için yapılır)', !r.ok); } };
   if ($('#p-ok')) $('#p-ok').onclick = async () => { const r = await act('merge', { src: who, dst: $('#p-dst').value }); if (r) { closeModal(); iv = null; toast(r.ok ? 'Birleştirildi' : 'Birleştirilemedi'); } };
 }
 
@@ -820,7 +866,7 @@ PAGES.gecmis = {
     h += '</div><div class="card flush" style="margin-top:12px"><div class="ch"><div class="ct">Spot karşılaştırması</div></div>';
     const mx = Math.max(1, ...H.spots.map(s => s.rate));
     h += H.spots.length ? '<table class="t"><thead><tr><th>Spot</th><th class="r">Oturum</th><th class="r">Toplam süre</th><th class="r">Saatte · coin + drop</th><th style="width:26%"></th><th class="r">Saatte · coin</th><th class="r">Mob / sa</th><th class="r">Ölüm</th></tr></thead><tbody>' +
-      H.spots.map(s => '<tr><td>' + esc(s.spot) + '</td><td class="r num">' + s.n + '</td><td class="r num">' + dur(s.sec) + '</td><td class="r num gold" style="font-weight:600">' + fCoin(s.rate) + '</td><td><div class="bar xs"><i style="width:' + Math.round(s.rate / mx * 100) + '%;background:var(--gold)"></i></div></td><td class="r num mut">' + fCoin(s.coin_rate) + '</td><td class="r num mut">' + (s.mob_rate ? fInt(s.mob_rate) : '—') + '</td><td class="r num">' + s.dead + '</td></tr>').join('') + '</tbody></table>' : '<div class="empty">Veri yok.</div>';
+      H.spots.map(s => '<tr class="clk" data-act="spotrate" data-v="' + esc(s.spot) + '" title="Bu spottaki düşme oranlarını göster"><td>' + esc(s.spot) + '</td><td class="r num">' + s.n + '</td><td class="r num">' + dur(s.sec) + '</td><td class="r num gold" style="font-weight:600">' + fCoin(s.rate) + '</td><td><div class="bar xs"><i style="width:' + Math.round(s.rate / mx * 100) + '%;background:var(--gold)"></i></div></td><td class="r num mut">' + fCoin(s.coin_rate) + '</td><td class="r num mut">' + (s.mob_rate ? fInt(s.mob_rate) : '—') + '</td><td class="r num">' + s.dead + '</td></tr>').join('') + '</tbody></table>' : '<div class="empty">Veri yok.</div>';
     put($('#hist'), h + '</div>');
   },
   update() {}
@@ -834,13 +880,9 @@ const MINI_FIELDS = [['sure', 'Süre'], ['kazanc', 'Kazanç'], ['tl', 'TL karş�
   ['masraf', 'Masraf'], ['net', 'Net kazanç'], ['hedef', 'Hedef'], ['envanter', 'Envanter'], ['parti', 'Parti'], ['can', 'Can'], ['son', 'Son drop']];
 const CALL_EVENTS = [['dead', 'Karakter öldü'], ['dc', 'Bağlantı koptu'], ['oyun', 'Oyun kapandı'], ['donma', 'Oyun dondu'], ['envanter', 'Envanter dolu'], ['parti', 'Parti azaldı'], ['can', 'Can düşük'], ['genie', 'Genie kapalı']];
 const SET = [
-  ['Karakter ve parti', 'Kim olduğun ve partin', [
-    ['Karakter ve parti', [
-      ['main_name', 'Karakter adı (isteğe bağlı)', 'kendiliğinden bulunur: ekranın sol üstündeki ad okunur; yalnızca okunamazsa bu ad kullanılır', 'text'],
-      ['party_members', 'Bilinen adlar (isteğe bağlı)', 'parti üyeleri panelden kendiliğinden tanınır; bir ad hep yanlış okunuyorsa doğrusunu buraya yaz (virgülle)', 'text'],
+  ['Parti ve spotlar', 'Parti kazancı tahmini ve spot adları', [
+    ['Parti ve spotlar', [
       ['party_coin_est', 'Diğer üyelere tahmini coin yaz', 'parti kazancı = herkesin dropu + kişi başı senin kadar coin', 'bool'],
-      ['ref_party', 'Normal parti sayısı', '0 = otomatik', 'int'],
-      ['party_source', 'Parti kişi sayısı nereden okunsun', 'Parti paneli önerilir; War Board gerekmez', 'sel', [['panel', 'Parti paneli'], ['board', 'Party War Board (eski)']]],
       ['spots', 'Spot listesi', 'virgülle ayır', 'text']]]]],
   ['Uyarılar', 'Ne olunca ses, şerit ve bildirim gelsin', [
     ['Karakter ve oyun', [
@@ -850,7 +892,7 @@ const SET = [
       ['alarm_read', 'Mesaj kutusu izlenemeyince', 'kutu küçük ya da üstü örtülüyken drop ve coin satırları kaçar', 'bool']]],
     ['Parti', [
       ['alarm_party', 'Parti kişi sayısı azalınca', '', 'bool'], ['hp_enabled', 'Parti üyesinin canı düşünce', '', 'bool'], ['hp_threshold', 'Parti can eşiği (%)', '', 'int'],
-      ['hp_seconds', 'En az süre (sn)', 'can bu kadar süre düşük kalırsa', 'int'], ['hp_members', 'Sadece şu üyeler', 'virgülle, boş = herkes', 'text']]],
+      ['hp_seconds', 'En az süre (sn)', 'can bu kadar süre düşük kalırsa', 'int']]],
     ['Değerli drop ve Genie', [
       ['valuable_enabled', 'Değerli drop düşünce', '', 'bool'], ['valuable_scope', 'Değerli drop kimin için', '', 'sel', [['all', 'Partide herkes'], ['me', 'Sadece ben']]],
       ['genie_enabled', 'Genie durunca uyar', '', 'bool'], ['genie_minutes', 'Bekleme süresi (dk)', '', 'int'], ['genie_party', 'Parti üyelerinin Genie\'sini de izle', '', 'bool']]]]],
@@ -863,7 +905,7 @@ const SET = [
     ['Masraf hesabı', [
       ['cost_enabled', 'Masrafı hesapla', 'Canlı sayfasında masraf ve net kazanç görünür', 'bool'],
       ['cash_tl', '1 Cash kaç TL', 'örn. 0,5875', 'text'],
-      ['cost_party', 'Parti görünümünde masrafı üye sayısıyla çarp', 'tahmini: her üyenin senin kadar masraf yaptığı varsayılır', 'bool']], 'cost'],
+      ['cost_party', 'Parti görünümünde masrafı üye sayısıyla çarp', 'tahmini: her üyenin senin kadar masraf yaptığı varsayılır; masraf yapmayan üyeyi Canlı → Masraf penceresinden işaretle', 'bool']], 'cost'],
     ['Genie', [
       ['cost_genie', 'Genie masrafını say', 'süreden: takip süresi boyunca çalıştığı varsayılır', 'bool'],
       ['genie_cash', '1 paket Genie kaç Cash', '', 'int'], ['genie_hours', '1 paket kaç saat çalışır', '', 'int']]],
@@ -877,11 +919,9 @@ const SET = [
       ['market_api_key', 'API anahtarı', 'Pazar Fiyat API; yalnızca bu bilgisayardaki ayar dosyasında durur', 'pass'],
       ['market_server', 'Sunucu', 'CARNAC (tüm kanallar) ya da CARNAC3 / CARNAC4 / CARNAC5', 'text'],
       ['market_auto', 'Takip sürerken kendiliğinden de güncelle', 'servis fiyatları saatte bir tazeler; sorgu sınırı yok', 'bool'],
-      ['market_minutes', 'Kendiliğinden güncelleme aralığı (dk)', 'en az 15', 'int'],
-      ['market_url', 'Servis adresi', 'https:// ile başlamalı', 'text']], 'market'],
+      ['market_minutes', 'Kendiliğinden güncelleme aralığı (dk)', 'en az 15', 'int']], 'market'],
     ['GB fiyatı (TL karşılığı)', [
-      ['gb_manual', '1 GB kaç TL', 'coin tutarlarının TL karşılığı bununla hesaplanır; boş = TL gösterme', 'text'],
-      ['gb_coin', '1 GB kaç coin', '', 'int']], 'gb']]],
+      ['gb_manual', '1 GB kaç TL', 'coin tutarlarının TL karşılığı bununla hesaplanır; boş = TL gösterme', 'text']], 'gb']]],
   ['Telegram', 'Bildirimler, menü ve komutlar', [
     ['Bağlantı', [
       ['tg_enabled', 'Telegram bildirimi', '@BotFather → /newbot → token\'ı yapıştır → Bağlan', 'bool'], ['tg_token', 'Bot token', '', 'text'], ['tg_chat', 'Sohbet no', 'Bağlan kendisi doldurur', 'text']], 'tg'],
@@ -893,19 +933,15 @@ const SET = [
   ['Telefon araması', 'Kritik uyarıda telefonu çaldır', [
     ['Kritik uyarıda ara', [
       ['call_enabled', 'Kritik uyarıda ara', 'telefon, gelen Telegram araması gibi çalar', 'bool'],
-      ['call_method', 'Arama yöntemi', 'ikinci hesap: arada servis yok · CallMeBot: ücretsiz ortak hat, yoğunken aramaz', 'sel', [['userbot', 'İkinci Telegram hesabım (önerilen)'], ['callmebot', 'CallMeBot']]],
       ['call_user', 'Aranacak hesap (ana hesabın)', '@ad ya da +90… biçiminde numara', 'text'],
       ['call_events', 'Hangi uyarılarda arasın', '', 'multi', CALL_EVENTS],
       ['call_delay', 'Uyarıdan kaç sn sonra arasın', 'bu sürede uyarıyı görürsen arama iptal olur', 'int'],
-      ['call_ring_sec', 'Telefon kaç sn çalsın', 'ikinci hesap yönteminde; 10–80', 'int'],
+      ['call_ring_sec', 'Telefon kaç sn çalsın', '10–80', 'int'],
       ['call_retries', 'Açmazsan kaç kez yeniden arasın', 'aralığı açarak: 60, 120, 180, 300 sn', 'int']], 'call'],
     ['İkinci Telegram hesabı (arayan hesap)', [
       ['ub_api_id', 'api_id', 'my.telegram.org → API development tools', 'text'],
       ['ub_api_hash', 'api_hash', 'yalnızca bu bilgisayardaki ayar dosyasında durur', 'pass'],
       ['ub_phone', 'İkinci hattın numarası', 'arayan hesap; +90 5xx … biçiminde', 'text']], 'ub'],
-    ['CallMeBot ayarları', [
-      ['call_repeat', 'Mesaj kaç kez okunsun', '1–5', 'int'],
-      ['call_lang', 'Ses', 'tr-TR-Standard-A … E', 'text']], 'cmb'],
     ['İstek sınırları', [
       ['call_gap', 'İki arama arası en az (sn)', 'en az 30', 'int'],
       ['call_per_hour', 'Saatte en çok arama', '', 'int'],
@@ -919,27 +955,25 @@ const SET = [
       ['overlay_alpha', 'Opaklık (%)', '30–100', 'int'],
       ['overlay_game_only', 'Yalnızca oyun öndeyken göster', 'başka pencereye geçince gizlenir', 'bool']], 'mini'],
     ['Küçük pencere (üstte duran özet)', [
-      ['kucuk_start', 'Açılışta küçük pencereyi aç', 'eski adı: mini', 'bool']], 'kucuk']]],
-  ['Zamanlayıcı', 'Belirli saatte başlat / durdur', [
-    ['Zamanlayıcı', [['sched_start', 'Otomatik başlat', 'SS:DD, boş = kapalı', 'text'], ['sched_stop', 'Otomatik durdur', 'SS:DD, boş = kapalı', 'text'], ['stop_after_h', 'Şu kadar saat sonra durdur', '0 = kapalı', 'int']]]]],
+      ['kucuk_start', 'Açılışta küçük pencereyi aç', '', 'bool']], 'kucuk']]],
   ['Güncelleme', 'Yeni sürüm ve fiyat listesi', [
-    ['Güncelleme', [['update_check', 'Yeni sürümü denetle', 'açılışta ve 6 saatte bir', 'bool'], ['update_auto', 'Otomatik indir ve kur', 'takip çalışmıyorken', 'bool'], ['prices_auto', 'Fiyat listesini güncelle', 'kendi düzenlediklerin korunur', 'bool'], ['update_repo', 'Depo adresi', '', 'text']], 'upd']]],
+    ['Güncelleme', [['update_check', 'Yeni sürümü denetle', 'açılışta ve 6 saatte bir', 'bool'], ['update_auto', 'Otomatik indir ve kur', 'takip çalışmıyorken', 'bool'], ['prices_auto', 'Fiyat listesini güncelle', 'kendi düzenlediklerin korunur', 'bool']], 'upd']]],
   ['Sistem', 'Tepsi, görüntüler ve okuma ayarları', [
     ['Genel', [
       ['tray_enabled', 'Tepsi simgesi', 'pencere kapanınca uygulama tepside sürer', 'bool'], ['autostart', 'Windows açılınca başlat (tepside)', '', 'bool'],
-      ['shots_enabled', 'Uyarı anında ekran görüntüsü', '', 'bool'], ['shots_valuable', 'Değerli dropta ekran görüntüsü', '', 'bool'], ['status_file', 'Canlı durum dosyası (durum.json)', '', 'bool']], 'sys'],
+      ['shots_enabled', 'Uyarı anında ekran görüntüsü', '', 'bool'], ['shots_valuable', 'Değerli dropta ekran görüntüsü', '', 'bool']], 'sys'],
     ['Okuma (gelişmiş)', [
       ['auto_follow', 'Taşınan / boyutu değişen kutuları izle', 'parti paneli, envanter ve mesaj kutusu', 'bool'],
       ['capture', 'Görüntü kaynağı', '', 'sel', [['auto', 'Otomatik (önce oyun penceresi)'], ['window', 'Sadece oyun penceresi'], ['screen', 'Sadece ekran']]], ['fps', 'Okuma hızı (kare/sn)', 'yüksek = daha çok işlemci', 'int'],
-      ['game_title', 'Oyun penceresi başlığı', 'boş = otomatik (KnightOnline.exe)', 'text'], ['save_lines', 'Okunan satırları dosyaya yaz', 'teşhis', 'bool'], ['debug_record', 'Teşhis kaydı', 'ilk 5 dk mesaj kutusu kareleri (~80 MB)', 'bool']]]]]
+      ['game_title', 'Oyun penceresi başlığı', 'boş = otomatik (KnightOnline.exe)', 'text']]]]]
 ];
 // Kartların altındaki düğmeler ve açıklamalar
 const note = t => '<p class="mut" style="font-size:12.5px;margin:10px 0 0">' + t + '</p>';
 const btns = h => '<div style="display:flex;flex-wrap:wrap;gap:8px;margin-top:10px">' + h + '</div>';
 const SET_EXTRA = {
   cost: () => note('Genie ve Magic Hammer Cash ile alınır (TL’ye bu kurdan çevrilir); iksirler coin iledir. GB fiyatı biliniyorsa hepsi tek toplamda birleşir ve <b>net kazanç</b> hesaplanır.'),
-  pots: () => note('Bir iksirin sayılması için Eşyalar’da o eşyayı aç (yoksa “Yeni eşya” ile adını oyundaki gibi ekle), birim fiyatını yaz ve <b>Kullanım</b>: “Can potu” ya da “Mana potu” seç.'),
-  gb: () => note('GB fiyatı elle girilir (GB’yi satsan eline geçecek TL). Canlı sayfasındaki TL karosundan da değiştirilebilir. 4.15’e kadar kullanılan EnUcuzGB bağlantısı kaldırıldı.'),
+  pots: () => note('Bilinen iksirler (Water of life / love / grace / favors, Potion of spirit / intelligence / sagacity / wisdom / soul) kendiliğinden sayılır; masrafa girmesi için Eşyalar’da birim fiyatını yaz. Başka bir iksir için Eşyalar’da o eşyayı aç (yoksa “Yeni eşya” ile adını oyundaki gibi ekle), birim fiyatını yaz ve <b>Kullanım</b>: “Can potu” ya da “Mana potu” seç.'),
+  gb: () => note('GB fiyatı elle girilir (GB’yi satsan eline geçecek TL). Canlı sayfasındaki TL karosundan da değiştirilebilir.'),
   market: () => btns('<button class="btn sm gold" data-act="mktnow">Şimdi güncelle</button>') + '<div id="mktlbl" class="mut" style="font-size:13px;margin-top:8px"></div>' +
     note('“Değerli” işaretli eşyaların fiyatı <b>Pazar Fiyat API</b>’sinden gelir (test.theai.com.tr). Fiyat: eşyanın varsayılan seviyesinin ilanlarından (silah / zırhta <b>+1</b>, takılarda <b>+0</b>; pazarda + seviyesi olmayan eşyada düz adından), en ucuz 5 satıcının ortancası. Bir dropu başka bir + seviyesiyle işaretlersen o seviyenin fiyatı da sorulur.') +
     note('<b>Sıra:</b> servis fiyatları saatte bir tazeler; tazelenmesi gereken eşya sorulunca istek serviste sıraya girer. Uygulama beklemez: servisin bildirdiği süre kadar sonra yeniden sorar ve ilerlemeyi yukarıdaki satırda gösterir (“12/27 hazır · 15 fiyat sırada”). Servis tazeleyemezse eldeki eski fiyat kullanılır ve Eşyalar’da “eski fiyat” diye işaretlenir.'),
@@ -948,14 +982,13 @@ const SET_EXTRA = {
     note('Komutları ezberlemen gerekmez: Telegram’da yazı kutusunun yanındaki <b>Menü (/)</b> düğmesi bütün komutları listeler; <b>/menu</b> ise Durum, Görüntü, Değerli droplar, Rapor, Başlat / Duraklat / Durdur düğmelerini gönderir. “Durdur” önce onay ister.'),
   call: () => btns('<button class="btn sm" data-act="calltest">Deneme araması yap</button>') + '<div id="calllbl" class="mut" style="font-size:13px;margin-top:8px"></div>' +
     '<div id="calldet" class="mut" style="font-size:12px;margin-top:6px;white-space:pre-wrap"></div>' +
-    note('<b>Arama şu durumlarda iptal olur:</b> uyarı şeridinde “Tamam, gördüm”e basarsan, Telegram bildirimindeki “Gördüm” düğmesine basarsan, uygulama penceresine geçip bir yere tıklarsan ya da uyarı kendiliğinden sona ererse. İkinci hesap yönteminde aramayı açman ya da reddetmen de “gördüm” sayılır.'),
+    note('<b>Arama şu durumlarda iptal olur:</b> uyarı şeridinde “Tamam, gördüm”e basarsan, Telegram bildirimindeki “Gördüm” düğmesine basarsan, uygulama penceresine geçip bir yere tıklarsan ya da uyarı kendiliğinden sona ererse. Aramayı açman ya da reddetmen de “gördüm” sayılır.'),
   ub: () => btns('<button class="btn sm gold" data-act="ublogin">Giriş yap</button><button class="btn sm" data-act="ubcheck">Durumu denetle</button><button class="btn sm ghost" data-act="ublogout">Oturumu kapat</button>') +
     '<div id="ublbl" class="mut" style="font-size:13px;margin-top:8px"></div>' +
     note('<b>Kurulum:</b> 1) İkinci hesabınla <b>my.telegram.org</b>’a gir → “API development tools” → uygulama oluştur; <b>api_id</b> ve <b>api_hash</b> değerlerini buraya yaz. 2) İkinci hattın numarasını yaz ve “Giriş yap”a bas. 3) Telegram’ın ikinci hesaba gönderdiği kodu (varsa iki adımlı şifreyi) açılan pencereye yaz. 4) Üstteki “Aranacak hesap” alanına <b>ana</b> hesabını yaz ve “Deneme araması yap”.') +
     note('İki hesabı birbirinin kişilerine ekle; ana hesapta Telegram → Gizlilik ve Güvenlik → Aramalar ikinci hesaba izin vermeli. Telefon yalnızca çalar, ses iletilmez; uyarının nedeni bot mesajında yazar.') +
     note('<b>Güvenlik:</b> giriş yapınca uygulama klasöründe oluşan <b>ko_arama.session</b> dosyası ikinci hesabın tam anahtarıdır; kimseyle paylaşma. Kullanıcı hesabını otomatikleştirmek Telegram kurallarında gri alandır: bu yüzden ana hesap değil ikinci hat kullanılır ve arama sayısı sınırlı tutulur.'),
-  cmb: () => note('Yalnızca “Arama yöntemi: CallMeBot” seçiliyken kullanılır. Ücretsiz üçüncü taraf servis; telefon çalar ve uyarı okunur, ama hat bütün kullanıcılarla ortaktır ve yoğunken aramayı atlar (FLOOD). <b>Önce bir kez izin vermen gerekir:</b> tarayıcıda <b>api2.callmebot.com/txt/auth.php</b> sayfasını açıp Telegram hesabınla izin ver. Telegram → Gizlilik → Aramalar’da “Beni kimler arayabilir” <b>Herkes</b> olmalı. Servise yalnızca kullanıcı adın ve okunacak uyarı metni gider.'),
-  calllim: () => note('Sınır dolduğunda uygulama arama isteği <b>göndermez</b>; arama sırada bekler ve sıra gelince (uyarı hâlâ sürüyorsa ve görmediysen) yapılır. Sınırlar iki yöntemde de geçerlidir: ikinci hesabın çok sık arama yapıp Telegram’ın dikkatini çekmesini de önler.'),
+  calllim: () => note('Sınır dolduğunda uygulama arama isteği <b>göndermez</b>; arama sırada bekler ve sıra gelince (uyarı hâlâ sürüyorsa ve görmediysen) yapılır. Sınırlar, ikinci hesabın çok sık arama yapıp Telegram’ın dikkatini çekmesini de önler.'),
   mini: () => btns('<button class="btn sm" data-act="minitoggle">Mini pencereyi aç / kapat</button>') +
     note('Kapatmak için bu düğmeyi, üstteki mini düğmesini ya da tepsi menüsünü kullan. Oyun “pencere” ya da “kenarlıksız pencere” kipinde olmalı. Değişiklikler “Ayarları kaydet”ten sonra geçerli olur.'),
   kucuk: () => btns('<button class="btn sm" data-act="kucuktoggle">Küçük pencereyi aç / kapat</button>'),
@@ -1043,7 +1076,7 @@ PAGES.ayarlar = {
 };
 
 // ------------------------------------------------------------------ Kurulum (bölgeler)
-const RCOL = { log: '#C792EA', chat: '#F2A93B', alert: '#B8C0CC', hud: '#3DD68C', self: '#7BE3A8', party_hp: '#F0555A', inventory: '#5CC8FF', gold: '#E8B84A', board: '#8E9AAE' };
+const RCOL = { log: '#C792EA', chat: '#F2A93B', alert: '#B8C0CC', hud: '#3DD68C', self: '#7BE3A8', party_hp: '#F0555A', inventory: '#5CC8FF', gold: '#E8B84A' };
 const LPOS = { hud: 'side', gold: 'lside', self: 'low', inventory: 'low' };   // kutu etiketi: yanda / altta (varsayılan üstte)
 let SU = null, REG = null, drag = null, frameN = 0;
 PAGES.kurulum = {
@@ -1078,7 +1111,6 @@ PAGES.kurulum = {
       h += '<div class="r"><span class="sw2" style="border-color:' + RCOL[k] + '"></span><div style="flex:1;min-width:0"><b>' + esc(name.charAt(0).toUpperCase() + name.slice(1)) + '</b><div class="mut" style="font-size:12px">' + esc(i ? i.detail : (REG[k] || []).join(', ')) + '</div></div>' +
         '<span style="font-size:12px;font-weight:600;color:' + (how === 'bulundu' ? 'var(--green)' : how === 'bulunamadı' ? 'var(--amber)' : 'var(--mut)') + '">' + esc(how) + '</span></div>';
     }
-    if (!SU.names.board) h += '<div class="r" style="border-style:dashed"><span class="sw2" style="border-color:#3A4558"></span><div style="flex:1" class="mut"><b style="text-decoration:line-through">Party War Board</b><div style="font-size:12px">Gerekmiyor: kişi sayısı ve canlar parti panelinden okunuyor. Pencereyi oyunda kapatabilirsin.</div></div></div>';
     put($('#rlist'), h);
     put($('#sumsg'), SU.error ? '<span class="warn">' + esc(SU.error) + '</span>' : SU.busy ? 'Oyun görüntüsü inceleniyor…' : (SU.found ? 'Bölgeler bulundu. Yanlış olan kutuyu sürükleyerek taşı, köşesinden boyutlandır; sonra “Kaydet”. Bulunamayan bölgede eski kutu durur.' : 'Kayıtlı bölgeler gösteriliyor. Kutuları sürükleyerek düzeltebilir ya da “Otomatik bul” ile yeniden buldurabilirsin.'));
     let t = '';
@@ -1178,7 +1210,9 @@ const ACT = {
   goal: () => goalDialog(), efilter(v) { eFilter = v; PAGES.olaylar.update(); },
   detail() { detail = !detail; dLock = Date.now() + 2500; act('pref', { k: 'live_detail', v: detail }); render(); },   // Canlı: durum şeridinin ayrıntı kartları
   setgo(v) { setTab = +v; const q = $('#setq'); if (q) q.value = ''; PAGES.ayarlar.show(); $('#page').scrollTop = 0; },      // Ayarlar: bölüm seç
-  costdlg: () => costDialog(), tgmenu: async () => { if (await act('tg_menu')) toast('Menü Telegram’a gönderildi'); },
+  costdlg: () => costDialog(), spotrate: v => spotRateDialog(v),
+  costfree(v, el) { cfLock[v] = { v: !el.checked, t: Date.now() + 2500 }; act('cost_member', { name: v, free: !el.checked }); },      // Masraf penceresi: üye masraf yapıyor / yapmıyor
+  tgmenu: async () => { if (await act('tg_menu')) toast('Menü Telegram’a gönderildi'); },
   async calltest() { const c = await act('cfg_save', { cfg: PAGES.ayarlar.collect() }); if (!c) return; CFG = c.cfg; if (await act('call_test')) toast('Deneme araması başlatıldı… sonuç aşağıdaki satırda.'); },
   // İkinci Telegram hesabı: önce ayarlar kaydedilir, sonra giriş kodu istenir; kod / şifre açılan pencereye yazılır
   async ublogin() { const c = await act('cfg_save', { cfg: PAGES.ayarlar.collect() }); if (!c) return; CFG = c.cfg; toast('Telegram’a bağlanılıyor…'); const r = await act('ub_login'); if (r) ubStep(r.ub); },

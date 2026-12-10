@@ -207,6 +207,10 @@ class Server(object):
             e.item_kind(b.get("label"), b.get("kind"))
         elif a == "merge":
             return {"ok": e.merge_names(b.get("src"), b.get("dst"))}
+        elif a == "alt":                             # 'bu benim ikinci karakterim' (ad ayarlarda hatırlanır)
+            return {"ok": e.set_alt(b.get("name"), b.get("on"))}
+        elif a == "cost_member":                     # parti masrafı: üye masraf yapmıyor / yapıyor (bu oturum)
+            return {"ok": e.cost_member(b.get("name"), b.get("free"))}
         elif a == "hist_delete":
             e.history_delete(list(b.get("ids") or []))
         elif a == "hist_rename":

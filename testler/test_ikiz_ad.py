@@ -7,6 +7,8 @@ sys.dont_write_bytecode = True
 SRC = sys.argv[sys.argv.index("--kaynak") + 1] if "--kaynak" in sys.argv else os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, SRC)
 import core, itemdb, tracker
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import ortak
 
 fails = []
 
@@ -19,12 +21,12 @@ def check(name, ok, extra=""):
 
 def make(members="", main="PressNova", panel=None):
     cfg = dict(core.DEFAULT_CONFIG)
-    cfg.update(main_name=main, party_members=members, shots_enabled=False, cost_enabled=False)
+    cfg.update(shots_enabled=False, cost_enabled=False)
     db = itemdb.ItemDB()
     db.set("Mirage Dagger", 400000, valuable=True)
     db.set("Potion of Soul", 5000, track=True)
     db.set("Wings of Harpy", 100)
-    tr = tracker.Tracker(cfg, lambda *a, **k: None, db)
+    tr = ortak.bilinen(tracker.Tracker(cfg, lambda *a, **k: None, db), main, members)
     with tr.lock:
         tr.party_now, tr.ref = 7, 7
         if panel:                           # (bilinen üyenin anahtarı defterden; bilinmeyenin yalnızca okunuşu var)
@@ -116,7 +118,7 @@ check("PressBoss ve PressNaughtyThief ayrı kişiler; PressNova'da yalnızca ken
 
 print("7) panelde kısaltılmış görünen ad (PressNaughtyThi) bilinen üyeye eşlenmeye devam eder")
 nb = core.NameBook()
-nb.set_manual(["PressNaughtyThief", "PressNaughtyHunter", "PressDreas", "PressDreasen"])
+ortak.kesin_adlar(nb, ["PressNaughtyThief", "PressNaughtyHunter", "PressDreas", "PressDreasen"])
 check("PressNaughtyThi -> PressNaughtyThief", nb.match("PressNaughtyThi")[0] == ("p", "PressNaughtyThief"), nb.match("PressNaughtyThi"))
 check("PressNaughtyHun -> PressNaughtyHunter", nb.match("PressNaughtyHun")[0] == ("p", "PressNaughtyHunter"), nb.match("PressNaughtyHun"))
 check("PressDreasen -> PressDreasen, PressDreas -> PressDreas", nb.match("PressDreasen")[0] == ("p", "PressDreasen") and nb.match("PressDreas")[0] == ("p", "PressDreas"))
@@ -128,7 +130,7 @@ for okunan, kim in (("PressNeughtyHu", "PressNaughtyHunter"), ("PressNeughtyHun"
 check("ikiz adlar yine ayrı kişilerdir (kısa adlara bu kural uygulanmaz)", nb.match("PressDreasen")[0] == ("p", "PressDreasen")
       and nb.match("PressDreas")[0] == ("p", "PressDreas") and nb.match("PressDrees")[0] != ("p", "PressDreasen"), nb.match("PressDrees"))
 nb2 = core.NameBook()
-nb2.set_manual(["PressNova", "PressBoss"])
+ortak.kesin_adlar(nb2, ["PressNova", "PressBoss"])
 check("bilinen uzun ad yoksa kesik okuma kimseye bağlanmaz (yeni üye olabilir)", nb2.match("PressNeughtyHu")[0] is None, nb2.match("PressNeughtyHu"))
 
 print("\nSONUÇ:", "TAMAM" if not fails else "HATA (%d): %s" % (len(fails), "; ".join(fails)))

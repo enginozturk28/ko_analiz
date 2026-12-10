@@ -86,7 +86,6 @@ class Engine(object):
         self.muted = not self.cfg.get("alarm_sound", True)
         self.last_beep = 0.0
         self.last_autosave = 0.0
-        self._sched = {}
         self._hour_sent = 0
         self.mkt = {"t": 0.0, "busy": False, "label": "Henüz sorulmadı.", "tone": "muted"}     # piyasa fiyatları
         self.upd = {"info": None, "busy": False, "label": "Henüz denetlenmedi.", "tone": "muted",
@@ -107,8 +106,8 @@ class Engine(object):
                                  log_fn=lambda t: self._tg_error(t), action_fn=self._tg_action,
                                  state_fn=lambda: (self.worker is not None, bool(self.worker and self.worker.tracker.paused)))
         self._goal_hit = False
-        # telefon araması (ikinci Telegram hesabı ya da CallMeBot): son arama zamanı / durumu; "detail" = sonucun ayrıntısı;
-        # "pending" = sırada bekleyen arama {"text", "kind", "at", "due", "tries", "sending", "own"}
+        # telefon araması (ikinci Telegram hesabı ana hesabı arar): son arama zamanı / durumu; "detail" = sonucun ayrıntısı;
+        # "pending" = sırada bekleyen arama {"text", "kind", "at", "due", "tries", "sending"}
         self.call = {"t": 0.0, "label": "", "tone": "muted", "detail": "", "pending": None}
         self._call_log = [float(t) for t in (self.cfg.get("_calls") or []) if isinstance(t, (int, float))]
         self.ringer = ko_arama.Ringer(self.cfg, kt.APP_DIR, core.VERSION, log_fn=diag)     # ikinci Telegram hesabı (çaldırma)
@@ -664,7 +663,6 @@ class Engine(object):
                     self.tray.set_title("KO Takip — %s · %s" % (core._hms(tr.active_seconds()), "duraklatıldı" if tr.paused
                                                                  else (", ".join(tr.active_alarms()) or "sorun yok")))
             self._call_tick(now)
-            self._scheduler()
             if self.cfg.get("update_check", True) and now - self.upd["last_check"] >= UPDATE_EVERY:
                 self.upd_check()
 
@@ -688,27 +686,6 @@ class Engine(object):
                 if e[2] == text and len(e) > 4 and e[4]:
                     return e[4]
         return None
-
-    def _scheduler(self):
-        now = datetime.datetime.now()
-        today = now.date().isoformat()
-        minute = now.hour * 60 + now.minute
-        at = lambda hhmm: int(hhmm.split(":")[0]) * 60 + int(hhmm.split(":")[1])
-        st, sp = self.cfg.get("sched_start"), self.cfg.get("sched_stop")
-        if st and not self.worker and self._sched.get("start") != today:
-            if (minute - at(st)) % 1440 < 10 and time.time() - self._sched.get("try", 0) >= 30:
-                self._sched["try"] = time.time()
-                self.event("Zamanlayıcı: takip başlatılıyor")
-                if self.start()[0]:
-                    self._sched["start"] = today
-        if sp and self.worker and self._sched.get("stop") != today and (minute - at(sp)) % 1440 < 2:
-            self._sched["stop"] = today
-            self.event("Zamanlayıcı: takip durduruluyor")
-            self.stop()
-        h = int(self.cfg.get("stop_after_h", 0) or 0)
-        if h and self.worker and self.started_at and time.time() - self.started_at >= h * 3600:
-            self.event("Zamanlayıcı: %d saat doldu, takip durduruluyor" % h)
-            self.stop()
 
     # ================================================================== arayüze durum
     def ui_alive(self, name, within=4.0):
@@ -788,6 +765,7 @@ class Engine(object):
                     # mine: 'sen' sayılan adlar (şimdiki karakterin + oturumda ekrandan doğrulanmış önceki karakterlerin);
                     # main_src: karakter adı nereden ("ekran" doğrulandı | "drop" | "ayar" | "" henüz bilinmiyor)
                     "mine": s.get("mine") or [s["main"]], "main_src": s.get("main_src", ""),
+                    "alts": s.get("alts") or [],             # 'ikinci karakterim' işaretli parti üyeleri (5.1)
                     "coins_party": s.get("coins_party", s["coins"]), "value_me": s["value_me"], "value_total": s["value_total"],
                     "gold_net": s.get("gold_net"), "gold_now": s.get("gold_now"), "rates": core.rates(s),
                     "recon": s.get("recon"),                 # coin sağlaması (4.19, gözlem): bkz. Tracker.recon_summary
@@ -1098,7 +1076,7 @@ class Engine(object):
             self.event("GB fiyatı (elle): %s" % (self.cfg["gb_manual"] + " TL" if p else "kaldırıldı"))
             return self.cfg["gb_manual"]
 
-    # ================================================================== telefon araması (ikinci Telegram hesabı / CallMeBot)
+    # ================================================================== telefon araması (ikinci Telegram hesabı)
     def _call_cfg(self, key, default):
         try:
             return int(self.cfg.get(key, default))
@@ -1146,8 +1124,8 @@ class Engine(object):
         if not p:
             return
         if p["sending"]:
-            # telefon çalarken uyarı görüldüyse zil hemen susturulur (yalnızca ikinci hesap yönteminde mümkün)
-            if p.get("own") and (self.alarm is None or self.alarm.get("acked") or self.ui_touch > p["at"]):
+            # telefon çalarken uyarı görüldüyse zil hemen susturulur
+            if self.alarm is None or self.alarm.get("acked") or self.ui_touch > p["at"]:
                 self.ringer.hangup()
             return
         a, why = self.alarm, ""
@@ -1182,21 +1160,13 @@ class Engine(object):
         if p:
             p["sending"] = True
             p["tries"] += 1
-        text = ("KO Takip uyarısı. " + p["text"]) if p else "KO Takip deneme araması. Bu bir denemedir."
         retries = max(0, self._call_cfg("call_retries", 4))
         self.call.update(t=now, tone="amber", detail="", label="Aranıyor… (%s%s)" % (
             datetime.datetime.now().strftime("%H:%M:%S"), " · deneme %d/%d" % (p["tries"], retries + 1) if p and p["tries"] > 1 else ""))
-        lang, rpt = str(self.cfg.get("call_lang") or "tr-TR-Standard-A"), int(self.cfg.get("call_repeat") or 2)
-        own = self.cfg.get("call_method") != "callmebot"       # kendi ikinci hesabıyla (yalnızca zil) / CallMeBot ile
         ring_sec = self._call_cfg("call_ring_sec", 35)
-        if p:
-            p["own"] = own
 
         def job():
-            if own:
-                state, msg, full = self.ringer.ring(user, ring_sec)
-            else:
-                state, msg, full = tgmod.voice_call(user, text, lang, rpt)
+            state, msg, full = self.ringer.ring(user, ring_sec)      # ikinci Telegram hesabı ana hesabı arar (yalnızca zil)
             hhmm = datetime.datetime.now().strftime("%H:%M:%S")
             with self.lock:
                 # 'missed' = çaldı ama yanıt yok; 'busy' = geçici sorun (hat dolu, çevrimdışı): ikisi de yeniden denenir
@@ -1213,14 +1183,11 @@ class Engine(object):
                     self.call.update(tone="muted", detail=full, label="Arama durduruldu (%s): %s" % (hhmm, msg))
                     self.event("Telefon araması durduruldu: %s" % msg)
                     return
-                if own and state in ("ok", "missed"):
+                if state in ("ok", "missed"):
                     self.call.update(tone="good" if state == "ok" or not p else "amber", detail=full,
                                      label="Arandın (%s): %s" % (hhmm, msg))
                     if state == "ok" and p:
                         self.ack()                       # aramayı açtın ya da reddettin: uyarıyı gördün
-                elif state == "ok":
-                    self.call.update(tone="good", detail=full, label="Arama yapıldı (%s). Telefon yine de çalmadıysa: Telegram → Ayarlar → "
-                                     "Gizlilik ve Güvenlik → Aramalar → “Beni kimler arayabilir: Herkes” olmalı." % hhmm)
                 else:
                     self.call.update(tone="warn", detail=full, label="Aranamadı (%s): %s%s" % (
                         hhmm, msg, " Biraz sonra yeniden dene." if state == "busy" else ""))
@@ -1347,13 +1314,39 @@ class Engine(object):
             tr = self._tr()
             if not tr:
                 raise ValueError("Birleştirme takip sürerken yapılabilir.")
-            if tr.merge_names(src, dst):
-                cur = [x.strip() for x in (self.cfg.get("party_members") or "").split(",") if x.strip()]
-                if dst not in cur:
-                    self.cfg["party_members"] = ", ".join(cur + [dst])
-                    self.save_cfg()
-                return True
-            return False
+            return bool(tr.merge_names(src, dst))        # (oturum için geçerlidir; üyeler her oturumda panelden tanınır)
+
+    def set_alt(self, name, on):
+        """Bir parti üyesini 'ikinci karakterim' sayar / işareti kaldırır (Drop'lar → kişi; bkz. Tracker.set_alt). Ad
+        ayarlara ('my_chars') da yazılır: sonraki oturumlarda partide görülünce kendiliğinden tanınır.
+        Dönüş: işaret değişti mi."""
+        with self.lock:
+            tr = self._tr()
+            if not tr:
+                raise ValueError("İkinci karakter takip sürerken işaretlenir.")
+            name = str(name or "").strip()
+            ok = tr.set_alt(name, bool(on))
+            if ok:
+                key = core._nk(name)
+                cur = [x.strip() for x in str(self.cfg.get("my_chars") or "").split(",") if x.strip() and core._nk(x) != key]
+                self.cfg["my_chars"] = ", ".join(cur + [name] if on else cur)
+                self.save_cfg()
+                self.event("%s ikinci karakterin olarak işaretlendi: dropları ve coin payı senin kazancına yazılıyor" % name if on
+                           else "%s artık ikinci karakterin sayılmıyor" % name)
+            return ok
+
+    def cost_member(self, name, free):
+        """Parti masrafı tahmininde bir üyeyi bu oturum için 'masraf yapmıyor' sayar / yeniden masraflı sayar
+        (Canlı → Masraf penceresi; bkz. Tracker.set_cost_free). Dönüş: işaret değişti mi."""
+        with self.lock:
+            tr = self._tr()
+            if not tr:
+                raise ValueError("Üyenin masrafı takip sürerken işaretlenir.")
+            name = str(name or "").strip()
+            ok = tr.set_cost_free(name, bool(free))
+            if ok:
+                self.event("Parti masrafı: %s %s" % (name, "masraf yapmıyor sayılıyor" if free else "yeniden masraflı sayılıyor"))
+            return ok
 
     # ================================================================== geçmiş
     def history_list(self):
@@ -1373,7 +1366,9 @@ class Engine(object):
                             "has_report": bool(s.get("report") and os.path.exists(s["report"] + ".html"))})
             spots = [{"spot": k, "n": a["n"], "sec": a["sec"], "rate": int(a["value"] * 3600.0 / max(1, a["sec"])),
                       "coin_rate": int(a["coins"] * 3600.0 / max(1, a["sec"])), "dead": a["dead"],
-                      "mob_rate": int(a.get("mobs", 0) * 3600.0 / a["mob_sec"]) if a.get("mob_sec") else 0}
+                      "mob_rate": int(a.get("mobs", 0) * 3600.0 / a["mob_sec"]) if a.get("mob_sec") else 0,
+                      # 5.1: düşme oranı (Geçmiş'te spota tıklayınca): toplam mob ve en çok düşen 20 eşya [ad, adet]
+                      "mobs": int(a.get("mobs", 0)), "drops": [[l, n] for l, n, _p in core.drop_rates(a.get("drops"), 0, 20)]}
                      for k, a in self.history.by_spot().items()]
             spots.sort(key=lambda x: -x["rate"])
             return {"sessions": ses, "spots": spots}
@@ -1396,7 +1391,7 @@ class Engine(object):
         return p if base and os.path.exists(p) else None
 
     # ================================================================== ayarlar
-    INT_KEYS = ("ref_party", "genie_minutes", "hp_threshold", "hp_seconds", "stop_after_h", "fps", "inv_free", "inv_cols",
+    INT_KEYS = ("genie_minutes", "hp_threshold", "hp_seconds", "fps", "inv_free", "inv_cols",
                 "inv_rows", "self_hp_threshold", "freeze_sec", "inv_warn_min", "autosave_min", "market_minutes",
                 "gb_coin")
 
@@ -1424,11 +1419,6 @@ class Engine(object):
                         raise ValueError("'%s' alanına sadece rakam yaz." % k)
                 else:
                     c[k] = str(v).strip()
-            for k in ("sched_start", "sched_stop"):
-                v = c.get(k) or ""
-                if v and not __import__("re").match(r"^([01]?\d|2[0-3]):[0-5]\d$", v):
-                    raise ValueError("Saat SS:DD biçiminde olmalı (ör. 01:30): %s" % v)
-                c[k] = v.zfill(5) if v else ""
             core.normalize_config(c)
             old_auto = self.cfg.get("autostart")
             if any(self.cfg.get(k) != c.get(k) for k in ("market_api_key", "market_url", "market_server")):
@@ -1490,9 +1480,7 @@ class Engine(object):
     def setup_info(self):
         with self.lock:
             st = self.setup
-            names = collections.OrderedDict((k, v) for k, v in core.REGION_NAMES.items() if k != "board")
-            if self.cfg.get("party_source") == "board":
-                names["board"] = core.REGION_NAMES["board"]
+            names = collections.OrderedDict(core.REGION_NAMES)
             return {"busy": st["busy"], "error": st["error"], "size": st["size"], "has_frame": st["frame"] is not None,
                     "regions": self.cfg["regions"], "found": (st["result"] or {}).get("regions"),
                     "info": (st["result"] or {}).get("info"), "names": names, "test": st["test"],
@@ -1514,7 +1502,6 @@ class Engine(object):
                 self.worker.tracker.regions_changed([k for k in ("log", "chat") if cur.get(k) != old.get(k)])
             if self.setup.get("size"):                   # bölgeler bu boyuttaki görüntüye göre (bkz. kt.fit_frame_size)
                 self.cfg["regions_size"] = [int(v) for v in self.setup["size"]]
-            self.cfg["regions_space"] = "client"
             sc = (self.setup.get("result") or {}).get("scale")
             if sc:                                       # bölgeler bu arayüz ölçeğinde bulundu (bkz. autodetect.Follower)
                 self.cfg["ui_scale"] = float(sc)
@@ -1545,8 +1532,6 @@ class Engine(object):
                     self.setup.update(frame=fr, size=[fr.shape[1], fr.shape[0]])
                 out = []
                 for k, r in tracker.diagnose(fr, regs, cfg).items():
-                    if k == "board" and cfg.get("party_source") != "board":
-                        continue
                     img = None
                     if r["crop"] is not None:
                         j = _jpeg(r["crop"], max_w=520, q=80)

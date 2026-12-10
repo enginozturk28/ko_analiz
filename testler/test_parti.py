@@ -7,7 +7,7 @@ payında bekliyordu. Artık panelde tutarlı okunan ad yeni üyedir; coin tahmin
 Dosyalara ve çalışan uygulamaya dokunmaz."""
 import os, sys, time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from ortak import Sayac, takipci, panel, ekran_adi, satirlar, kisiler
+from ortak import Sayac, takipci, tahmin, panel, ekran_adi, satirlar, kisiler
 import core, tracker
 
 s_ = Sayac()
@@ -135,7 +135,7 @@ s_("slotun önceki panel adı hiç drop almadıysa yeni ada katılır: hayalet k
    and "Xqzwvkpt" not in s["items"] and s["coin_est"] == {"NaughtyThief": 100}, (uyeler(tr), list(s["items"]), s["coin_est"]))
 
 print("7) Kendi adın panelde bulunamıyorsa coin iki kez sayılmaz")
-tr = takipci(main="PressNova")                                           # ayar eski; ekran da okunamıyor
+tr = tahmin(takipci(), "PressNova")                                      # karakter yanlış tahmin edilmiş; ekran da okunamıyor
 P = ["SilentArcher", "NaughtyThief", "SilentBoss", "NaughtyHunter"]
 t0 = time.time()
 panel(tr, P, tekrar=4, now=t0)
@@ -194,8 +194,8 @@ ekran_adi(t2, "PressNova", 2)
 panel(t2, ["PressNova", "PressNaughtyHun", "SamGG"], tekrar=4)
 satirlar(t2, "PressNaughtyHunter got Mirage Dagger")
 s_("devam edilen oturumda kesik ad tam adıyla birleşir", "PressNaughtyHunter" in t2.snapshot()["items"] and "PressNaughtyHun" not in t2.snapshot()["items"], list(t2.snapshot()["items"]))
-print("11) Ayarlar'daki 'normal parti sayısı' partide olduğumuzu göstermez (yalnızca 'parti azaldı' ölçüsüdür)")
-tr = takipci(ref_party=8)                                               # eski bir partiden kalmış sayı; oyuncu şu an solo
+print("11) Panel parti göstermiyorsa solo sayılır; panel kısa süre görünmezse partiden çıkılmış sayılmaz")
+tr = takipci()
 ekran_adi(tr, "SilentArcher", 2)
 s_("panel parti göstermiyorsa solo sayılır", tr.snapshot()["solo"] and tr.party_size() == 1, (tr.snapshot()["solo"], tr.party_size()))
 satirlar(tr, "Picked up 100 Coins", "Picked up Wings of Harpy")
@@ -207,7 +207,6 @@ t0 = time.time() + 20
 for dt in (-6, -4, -2, 0):                                              # (kişi sayısı birkaç saniye boyunca aynı okununca işlenir)
     panel(tr, ["SilentArcher", "SamGG", "Dreas"], now=t0 + dt)
 s_("panel 3 kişi gösterince partide (3 kişi)", not tr.snapshot()["solo"] and tr.party_size() == 3, tr.party_size())
-s_("elle girilen sayı 'parti azaldı' uyarısının ölçüsü olarak geçerli (8 -> 3)", any("8 → 3" in e[2] for e in tr.snapshot()["events"]), [e[2] for e in tr.snapshot()["events"]])
 panel(tr, [], now=t0 + 30)                                              # panel 30 sn sonra görünmüyor (üstü örtüldü / okunamadı)
 s_("panel kısa süre görünmezse partiden çıkılmış sayılmaz; kişi sayısı son görülen", tr.party_known(now=t0 + 30) and tr.party_now == 0, (tr.party_now, tr.party_known(now=t0 + 30)))
 import tracker as _trk
@@ -220,8 +219,6 @@ finally:
     _trk.time = _real
 s_("o arada toplanan coin'in tahmini 2 diğer üyeye yazılır", sum(tr.coin_est.values()) == 600, dict(tr.coin_est))
 s_("2 dakikadan uzun görünmezse solo", not tr.party_known(now=t0 + 200))
-tr = takipci(party_source="board", ref_party=4)
-s_("eski yöntemde (Party War Board) elle girilen sayı parti sayılır", tr.party_known() and tr.party_size() == 4)
 
 print("12) Genie kaydı kişiye bağlıdır: karakterin adı sonradan belirlense / yazımı değişse de kaybolmaz")
 tr = takipci(genie_enabled=True, genie_minutes=5)
@@ -245,27 +242,12 @@ ekran_adi(tr, "SilentArcher", 2)
 tr._genie("stop", "SilentArcher", time.time())
 s_("karakter ekrandan düzelince kendi Genie satırın izlenir", list(tr.snapshot()["genie"]) == ["SilentArcher"] and tr.snapshot()["my_genie"] is not None, tr.snapshot()["genie"])
 
-print("13) 'can uyarısı sadece şu üyeler' listesi başka partiden kalmışsa haber verilir")
-tr = takipci(hp_enabled=True, hp_threshold=30, hp_seconds=0, hp_members="Dreasen, PressBoss")
-ekran_adi(tr, "SilentArcher", 2)
-t0 = time.time()
-panel(tr, ["SilentArcher", "SamGG", "NaughtyThief"], tekrar=4, now=t0, can={1: 10})
-ev = [e[2] for e in tr.snapshot()["events"]]
-s_("listedeki adlardan kimse partide değil: bir kez haber verilir", sum(1 for e in ev if "yalnızca şu üyeler için açık" in e) == 1, ev)
-s_("o üyeler izlenmediği için can uyarısı verilmez (liste geçerli kalır)", not tr.snapshot()["state"]["hp"] and not any("canı %" in e for e in ev), ev)
-panel(tr, ["SilentArcher", "SamGG", "NaughtyThief"], tekrar=3, now=t0 + 20, can={1: 10})
-s_("haber yinelenmez", sum(1 for e in tr.snapshot()["events"] if "yalnızca şu üyeler için açık" in e[2]) == 1)
-tr = takipci(hp_enabled=True, hp_threshold=30, hp_seconds=0, hp_members="SamGG")
-ekran_adi(tr, "SilentArcher", 2)
-panel(tr, ["SilentArcher", "SamGG", "NaughtyThief"], tekrar=4, can={1: 10, 2: 10})
-ev = [e[2] for e in tr.snapshot()["events"]]
-s_("listedeki üye partideyse haber yok; yalnızca onun canı için uyarı", not any("yalnızca şu üyeler" in e for e in ev)
-   and any(e.startswith("SamGG canı") for e in ev) and not any(e.startswith("NaughtyThief canı") for e in ev), ev)
+print("13) parti can uyarısı her üye için geçerlidir ('sadece şu üyeler' ayarı 5.1'de kaldırıldı)")
 tr = takipci(hp_enabled=True, hp_threshold=30, hp_seconds=0)
 ekran_adi(tr, "SilentArcher", 2)
 panel(tr, ["SilentArcher", "SamGG", "NaughtyThief"], tekrar=4, can={2: 10})
 ev = [e[2] for e in tr.snapshot()["events"]]
-s_("liste boşsa herkes izlenir", any(e.startswith("NaughtyThief canı") for e in ev) and tr.snapshot()["state"]["hp"], ev)
+s_("can uyarısı her üye için verilir", any(e.startswith("NaughtyThief canı") for e in ev) and tr.snapshot()["state"]["hp"], ev)
 print("14) Kesinleşmiş üyenin slotunda bozuk okuma: hayalet üye oluşmaz / kalmaz (4.19.2)")
 
 

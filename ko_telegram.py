@@ -12,7 +12,7 @@ Uyarılar (ölüm, DC, parti azaldı, envanter dolu, Genie, değerli drop) mesaj
   - /menu düğmeli bir menü gönderir (Durum, Görüntü, Değerli droplar, Rapor, Başlat / Duraklat / Durdur).
   - Uyarı ve değerli drop bildirimlerinin altında hazır düğmeler gelir (Görüntü, Durum, Gördüm).
   Düğmeler yalnızca kayıtlı sohbetten kabul edilir; 'Durdur' önce onay ister.
-Not: Telegram botları arama yapamaz. Telefonu ÇALDIRMAK için ayrı (isteğe bağlı) bir yol vardır: voice_call().
+Not: Telegram botları arama yapamaz. Telefonu ÇALDIRMAK için kullanıcının ikinci Telegram hesabı kullanılır (ko_arama.py).
 """
 import json, os, re, html, queue, threading, time, uuid, urllib.request, urllib.parse
 
@@ -283,62 +283,3 @@ def find_chat(token, wait=60, stop_ev=None):
 
 def bot_name(token):
     return (_req(token, "getMe") or {}).get("username", "")
-
-
-# ---------------------------------------------------------------------- telefonu çaldırma (isteğe bağlı)
-CALL_URL = "https://api.callmebot.com/start.php"
-CALL_AUTH = "api2.callmebot.com/txt/auth.php"        # servisin 'izin ver' sayfası (yanıtında kendisi bu adresi verir)
-
-
-def _plain(body):
-    """Servisin HTML yanıtından okunur metin. Sayfanın başında istatistik betiği (gtag) vardır: betik ve stil
-    blokları İÇERİKLERİYLE birlikte atılır. (4.10 yalnızca etiketleri atıyordu: mesaj yerine betik metni görünüyordu.)"""
-    t = re.sub(r"(?is)<(script|style)\b[^>]*>.*?</\1\s*>", " ", body or "")
-    t = re.sub(r"(?s)<!--.*?-->", " ", t)
-    t = html.unescape(re.sub(r"<[^>]+>", " ", t)).replace(chr(160), " ")
-    return re.sub(r"\s+", " ", t).strip()
-
-
-def call_result(body, user=""):
-    """Servis yanıtını yorumlar: (durum, Türkçe açıklama, servisin yanıtının tamamı).
-    durum: "ok" (arama yapıldı) | "busy" (hat dolu / geçici: sonra yeniden denenebilir) | "fail" (yeniden denemek boşuna).
-
-    Ücretsiz hat bütün kullanıcılarla ortaktır; doluyken servis isteği kabul eder ama aramayı YAPMAZ ve yanıtın sonunda
-    'Error: FLOOD - Too many users making calls at this time. This call was skipped.' yazar (4.10.1 bunu 'gönderildi'
-    sanıyordu). Bu durum "busy" sayılır."""
-    plain = _plain(body)
-    low = plain.lower()
-    full = re.sub(r"(?i)checking authorization for \S+\s*|using bot: \S+\s*", "", plain).strip()[:900]
-    if "not authorized" in low or "is not received" in low:
-        return "fail", ("CallMeBot'a izin verilmemiş (%s). Tarayıcıda %s sayfasını açıp Telegram hesabınla izin ver "
-                        "(ya da Telegram'da @CallMeBot_txtbot'a /start yaz), sonra yeniden dene." % (user or "kullanıcı", CALL_AUTH)), full
-    if "wrong format" in low:
-        return "fail", "Kullanıcı adı biçimi yanlış. Telegram kullanıcı adını @ad biçiminde ya da numaranı +90… biçiminde yaz.", full
-    if "flood" in low or "too many users" in low or "call was skipped" in low or re.search(r"line is busy(?!\.\.\.)", low):
-        return "busy", "servisin ortak hattı şu an dolu (çok fazla kullanıcı arıyor); arama atlandı.", full
-    m = re.search(r"(?i)error\s*:?\s*(.{0,160})", plain)
-    if m:
-        return "fail", "servis hata verdi: %s" % (m.group(1).strip() or plain[:160]), full
-    return "ok", "arama yapıldı.", full
-
-
-def voice_call(user, text, lang="tr-TR-Standard-A", rpt=2, timeout=75):
-    """Telegram üzerinden SESLİ ARAMA başlatır (telefon, gelen arama gibi çalar) ve metni okur.
-
-    Telegram botları arama yapamaz; bu iş için CallMeBot adlı üçüncü taraf servis kullanılır (callmebot.com,
-    'Telegram Call API'). Kullanıcı önce bir kez CallMeBot'a izin vermelidir: api2.callmebot.com/txt/auth.php
-    sayfasından (ya da Telegram'da @CallMeBot_txtbot'a /start yazarak).
-    user: Telegram kullanıcı adı (@ad) ya da uluslararası biçimde numara (+90...). Metin en çok 256 karakterdir.
-    Servise yalnızca kullanıcı adı/numara ve okunacak uyarı metni gider. Dönüş: call_result() üçlüsü."""
-    user = (user or "").strip()
-    if user and user[0] not in "@+":
-        user = ("+" if user.isdigit() else "@") + user              # '@' ya da '+' unutulmuşsa tamamla
-    q = urllib.parse.urlencode({"user": user, "text": (text or "")[:250], "lang": lang or "tr-TR-Standard-A",
-                                "rpt": max(1, min(5, int(rpt or 2))), "cc": "missed"})
-    try:
-        rq = urllib.request.Request(CALL_URL + "?" + q, headers={"User-Agent": "KO-Takip"})
-        with urllib.request.urlopen(rq, timeout=timeout) as r:      # servis yanıtı arama bitince döner
-            body = r.read(6000).decode("utf-8", "replace")
-    except Exception as e:                                           # ağ sorunu geçici olabilir: yeniden denenir
-        return "busy", "servise ulaşılamadı (%s)." % str(getattr(e, "reason", e))[:60], ""
-    return call_result(body, user)

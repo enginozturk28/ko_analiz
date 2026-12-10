@@ -186,7 +186,7 @@ def kos(butce, sn):
                           party_hp=[300, 120, 450, 400], self=[13, 29, 254, 73], hud=[27, 7, 218, 29], chat=[100, 520, 400, 620])
     cfg.update(main_name="", fps=5, capture="auto", shots_enabled=False, shots_valuable=False, inv_enabled=False, gold_enabled=False,
                genie_enabled=False, hp_enabled=False, cost_enabled=True, status_file=False, auto_follow=False, ui_scale=1.0,
-               regions_size=[W, H], digit_shadow=False, tg_enabled=False, save_lines=False, debug_record=False)
+               regions_size=[W, H], digit_shadow=False, tg_enabled=False)
     w = kt.Worker(cfg, queue.Queue(), itemdb.ItemDB())
     w.tracker.log_reader.on_giveup = None
     if not butce:

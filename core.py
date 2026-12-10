@@ -18,7 +18,7 @@ try:
 except Exception:
     pass
 
-VERSION = "5.0"
+VERSION = "5.1"
 # Deneme derlemesinin etiketi (5.0): yayınlanmış sürümle karıştırılmasın diye arayüzde sürümün yanında ve durum.json'da
 # görünür. Sürüm numarası DEĞİŞMEZ (güncelleme denetimi yayınlanan sürümü yine önerir). Yayınlanan sürümde boştur:
 # yayinla.py sürümü yazarken boşaltır.
@@ -69,7 +69,6 @@ DEFAULT_CONFIG = {
     # bölgeler: [x0, y0, x1, y1] (birincil monitörün piksel koordinatları)
     "regions": {
         "log":   [1323, 351, 1664, 1007],   # sistem/loot mesajları kutusu
-        "board": [1371, 163, 1648, 330],    # Party War Board satırları (başlık hariç)
         "alert": [480, 330, 1440, 750],     # ekran ortası: DC / ölüm kutusu
         "hud":   [13, 10, 237, 29],         # sol üst: karakter adı
         "chat":  [198, 825, 835, 985],      # sohbet kutusu (Genie mesajları)
@@ -78,8 +77,6 @@ DEFAULT_CONFIG = {
         "gold": [1596, 378, 1726, 396],     # envanterdeki altın miktarı (ör. 3.703.472)
         "self": [14, 30, 254, 76],          # sol üst: kendi can ve mana barların (karakter adının altı)
     },
-    "main_name": "",        # boşsa HUD'dan okunur
-    "ref_party": 0,         # 0 = otomatik
     "alarm_sound": True,
     "topmost": False,
     "autosave_min": 5,
@@ -87,7 +84,6 @@ DEFAULT_CONFIG = {
     "only_blue": True,      # drop satırları mavi renktedir
     "capture": "auto",      # auto: önce oyun penceresinden, olmazsa ekrandan | window | screen
     "game_process": "KnightOnline.exe", "game_title": "",
-    "regions_space": "client",   # bölgeler oyun penceresinin içine göre (eski sürüm: "screen")
     # bölgelerin bulunduğu / kaydedildiği oyun görüntüsünün boyutu [genişlik, yükseklik]; boş = bilinmiyor (4.17 ve öncesi).
     # Görüntünün boyutu bundan farklıysa (yeni monitör / çözünürlük) bölgeler yeniden bulunur (autodetect.refit).
     "regions_size": [],
@@ -95,10 +91,8 @@ DEFAULT_CONFIG = {
     # uyarılar (aç/kapa)
     "alarm_dead": True, "alarm_dc": True, "alarm_party": True, "alarm_game": True,
     "genie_enabled": True, "genie_minutes": 5, "genie_party": False,
-    "hp_enabled": True, "hp_threshold": 30, "hp_seconds": 3, "hp_members": "",
-    "gold_enabled": True, "party_members": "",
-    # 4.3: parti kişi sayısı ve adları parti panelinden okunur ("board" = eski yöntem, Party War Board)
-    "party_source": "panel",
+    "hp_enabled": True, "hp_threshold": 30, "hp_seconds": 3,
+    "gold_enabled": True,
     "party_coin_est": True,     # diğer parti üyelerine benim topladığım kadar coin yaz (parti kazancı tahmini)
     "self_enabled": True, "self_hp_enabled": True, "self_hp_threshold": 20,   # kendi can/mana barların
     "alarm_freeze": True, "freeze_sec": 45,                                    # oyun dondu / yanıt vermiyor
@@ -112,8 +106,8 @@ DEFAULT_CONFIG = {
     "tg_enabled": False, "tg_token": "", "tg_chat": "", "tg_alarm": True, "tg_valuable": True,
     "tg_photo": True, "tg_commands": True, "tg_hourly": True,
     # sistem
-    "status_file": True, "save_lines": False, "tray_enabled": True, "autostart": False,
-    "debug_record": False,  # teşhis: her oturumun ilk ~5 dk'sında mesaj kutusu karelerini kaydet (Raporlar/teshis_log)
+    "status_file": True,    # canlı durum dosyası (durum.json): hep yazılır; anahtar arayüzde yoktur (sınamalar kapatır)
+    "tray_enabled": True, "autostart": False,
     "digit_shadow": True,   # 4.19: rakam okuyucu çalışsın (öğrenir, Tesseract'la karşılaştırılır)
     "log_color": True,      # 5.0: mesaj kutusunda yazı zeminden RENGİNE göre ayrılsın (kapalıysa 4.22'deki gibi parlaklığa göre)
     # 5.0: satır belleği — "acik" (görülmüş satır Tesseract'sız tanınır; varsayılan) | "golge" (yalnızca denetlenir: her
@@ -150,29 +144,30 @@ DEFAULT_CONFIG = {
     "cost_hammer": True, "hammer_cash": 99, "hammer_count": 30,    # 1 paket Magic Hammer: kaç Cash, kaç adet
     "cost_pots": True,
     "cost_party": True,             # parti görünümünde masraf: her üyenin benim kadar masraf yaptığı varsayılır (tahmini)
+    # 5.1: 'ikinci karakterim' diye işaretlenmiş parti üyelerinin adları (virgülle). Arayüzdeki işaretle yönetilir
+    # (Drop'lar → kişi → 'Bu benim ikinci karakterim'); o ad partide görülünce kendiliğinden tanınır.
+    "my_chars": "",
     "gb_manual": "",                # GB fiyatı (TL): elle girilir; coin tutarlarının TL karşılığı bununla hesaplanır
-    # kritik uyarıda telefon araması (Telegram araması olarak gelir)
-    # call_method: userbot = kullanıcının İKİNCİ Telegram hesabı ana hesabını arar (ko_arama.py; yalnızca zil) |
-    #              callmebot = CallMeBot'un ücretsiz ortak hattı (yoğunken aramayı atlar)
-    "call_method": "userbot", "call_ring_sec": 35,
+    # kritik uyarıda telefon araması (Telegram araması olarak gelir): kullanıcının İKİNCİ Telegram hesabı ana hesabını
+    # arar (ko_arama.py; yalnızca zil). 5.0'a kadar ikinci bir yöntem de vardı (CallMeBot'un ortak hattı; yoğunken
+    # aramayı atlardı); kullanan kalmadığı için 5.1'de kaldırıldı.
+    "call_ring_sec": 35,
     "ub_api_id": "", "ub_api_hash": "", "ub_phone": "",        # ikinci hesap: my.telegram.org bilgileri + numara
-    "call_enabled": False, "call_user": "", "call_events": "dead,dc,oyun,donma", "call_lang": "tr-TR-Standard-A",
-    "call_repeat": 2,
+    "call_enabled": False, "call_user": "", "call_events": "dead,dc,oyun,donma",
     "call_delay": 45,               # uyarıdan kaç sn sonra aransın (bu sürede uyarı görülürse arama iptal olur)
     "call_gap": 60, "call_per_hour": 6, "call_per_day": 30,     # uygulamanın kendi istek sınırları (servisi yormamak için)
-    "call_retries": 4,              # hat doluysa (FLOOD) en çok kaç kez yeniden denensin
+    "call_retries": 4,              # açılmazsa / aranamazsa en çok kaç kez yeniden denensin
     "_calls": [],                   # gönderilen arama isteklerinin zamanları (sınır hesabı; yeniden açılışta da geçerli)
     "tg_buttons": True,             # Telegram bildirimlerinin altında hazır düğmeler
     "live_detail": False,           # Canlı sayfasında durum şeridinin altındaki ayrıntı kartları açık mı
     "scope": "me",
     "feed_filter": "all",       # Canlı sayfasındaki 'Son droplar': all = hepsi | items = yalnızca eşyalar | valuable = yalnızca değerli
-    "sched_start": "", "sched_stop": "", "stop_after_h": 0,
     "spot": "",
     "spots": "",            # kayıtlı spot adları, virgülle
 }
 
 REGION_NAMES = collections.OrderedDict([
-    ("log", "mesaj kutusu"), ("board", "parti tablosu"), ("alert", "ekran ortası"), ("hud", "karakter adı"),
+    ("log", "mesaj kutusu"), ("alert", "ekran ortası"), ("hud", "karakter adı"),
     ("chat", "sohbet kutusu"), ("party_hp", "parti paneli (can barları)"), ("inventory", "envanter ızgarası"), ("gold", "envanterdeki altın"),
     ("self", "kendi can/mana barların")])
 
@@ -204,8 +199,6 @@ def load_config(path):
     user, _src = safeio.load(path, _config_dict)
     if user is None:
         return cfg
-    if "regions" in user and "regions_space" not in user:
-        user["regions_space"] = "screen"        # v2.0 ve öncesi: ekran koordinatı
     if "kucuk_start" not in user and user.get("mini_start") is True:
         user["kucuk_start"], user["mini_start"] = True, False      # 4.9: eski 'mini' artık 'küçük pencere'
     if "cfg_rev" not in user and user.get("line_memory") == "golge":
@@ -235,11 +228,11 @@ def load_config(path):
 
 
 _LIMITS = {"self_hp_threshold": (1, 90), "freeze_sec": (15, 600), "inv_warn_min": (0, 120), "fps": (1, 6), "genie_minutes": (1, 120), "inv_free": (0, 20), "inv_cols": (1, 12), "inv_rows": (1, 10),
-           "hp_threshold": (1, 99), "hp_seconds": (0, 120), "stop_after_h": (0, 48), "ref_party": (0, 8),
+           "hp_threshold": (1, 99), "hp_seconds": (0, 120),
            "autosave_min": (1, 120), "market_minutes": (15, 240),
            "gb_coin": (1, 10 ** 12), "overlay_alpha": (30, 100), "goal": (0, 10 ** 13),
            "genie_cash": (0, 100000), "genie_hours": (1, 10000), "hammer_cash": (0, 100000), "hammer_count": (1, 10000),
-           "call_repeat": (1, 5), "call_delay": (0, 900), "call_gap": (30, 3600), "call_per_hour": (1, 60),
+           "call_delay": (0, 900), "call_gap": (30, 3600), "call_per_hour": (1, 60),
            "call_per_day": (1, 500), "call_retries": (0, 10), "call_ring_sec": (10, 80)}
 
 # mini pencerede (oyun üstü) gösterilebilen satırlar, gösterim sırasıyla
@@ -301,7 +294,8 @@ def costs(cfg, active_sec, hammers, uses, prices, use_kinds):
             if its:
                 coin = sum(c * prices.get(l, 0) for l, c in its.items())
                 rows.append({"k": kind, "label": label, "n": sum(its.values()), "unit": None, "coin": coin,
-                             "tl": coin / float(per_gb) * gbp if conv else None, "items": its})
+                             "tl": coin / float(per_gb) * gbp if conv else None, "items": its,
+                             "noprice": sorted(l for l in its if not prices.get(l))})     # fiyatı olmayanlar (5.1)
                 pot += coin
     return {"on": True, "rows": rows, "cash_tl": cash, "pot_coin": pot,
             "tl": cash + (pot / float(per_gb) * gbp if conv else 0.0),
@@ -324,8 +318,6 @@ def normalize_config(cfg):
     (ör. ızgara sütunu 0 yazılırsa envanter okuması her turda hata veriyordu)."""
     if cfg.get("capture") not in ("auto", "window", "screen"):
         cfg["capture"] = "auto"
-    if cfg.get("regions_space") not in ("client", "screen"):
-        cfg["regions_space"] = "screen"
     rs = cfg.get("regions_size")
     if not (isinstance(rs, list) and len(rs) == 2 and all(isinstance(v, int) and not isinstance(v, bool) and v >= 200 for v in rs)):
         cfg["regions_size"] = []
@@ -342,8 +334,6 @@ def normalize_config(cfg):
     cfg["cfg_rev"] = DEFAULT_CONFIG["cfg_rev"]
     if cfg.get("valuable_scope") not in ("all", "me"):
         cfg["valuable_scope"] = "all"
-    if cfg.get("party_source") not in ("panel", "board"):
-        cfg["party_source"] = "panel"
     if cfg.get("scope") not in ("me", "party"):
         cfg["scope"] = "me"
     if cfg.get("feed_filter") not in ("all", "items", "valuable"):
@@ -352,11 +342,6 @@ def normalize_config(cfg):
         cfg["overlay_pos"] = "sol-orta"
     if cfg.get("overlay_size") not in ("kucuk", "orta", "buyuk"):
         cfg["overlay_size"] = "orta"
-    if cfg.get("call_method") not in ("userbot", "callmebot"):
-        cfg["call_method"] = "userbot"
-    for k in ("sched_start", "sched_stop"):
-        if not re.match(r"^([01]?\d|2[0-3]):[0-5]\d$", cfg.get(k) or ""):
-            cfg[k] = ""
     repo = str(cfg.get("update_repo") or "").strip().rstrip("/")
     if repo.lower().endswith(".git"):
         repo = repo[:-4]
@@ -976,20 +961,9 @@ class NameBook(object):
     def __init__(self):
         self.party = Clusters(_nk)
         self.other = Clusters(_nk)
-        self.manual = []
         # parti panelinden öğrenilen, henüz hiçbir drop satırında görülmemiş üyeler (4.18): yazımları kesin değildir
         # (panel yazısı oyun dünyasının üstünde durur; uzun adların sonu kesilir). Drop satırında görülünce o yazım geçer.
         self.soft = set()
-
-    def set_manual(self, names):
-        """Ayarlardaki 'Bilinen adlar': kesin yazımlar. Okunan her isim önce bunlara bağlanır."""
-        names = [n for n in (_clean_name(x) for x in names) if len(n) >= 3]
-        for nm in names:
-            key = self._near(nm, 0.85) or nm
-            self.party.add(nm, key)
-            self.party.fixed[key] = nm
-            self.soft.discard(key)
-        self.manual = names
 
     def _other(self, nm, key):
         """nm, 'key' üyesine çok benzeyen ama BAŞKA bir kişinin adı mı? (bkz. other_person)"""
@@ -1407,27 +1381,6 @@ def alert_flags(txt):
     return dc, dead
 
 
-BOARD_ROW_RE = re.compile(r"(?<!\d)([1-8])\s*[.,:]\s*([A-Za-z0-9_]{3,})")
-
-
-def read_board(frame):
-    """Party War Board'u üç farklı ayarla okur, sonuçları birleştirir.
-    Dönüş: (kişi sayısı, {sıra: [o satırın okunan yazımları]})"""
-    idx, pct = collections.OrderedDict(), 0
-    for psm, sc in ((6, 3), (4, 4), (6, 4)):
-        lines = ocr_text(prep_for_ocr(frame, sc), psm=psm).splitlines()
-        pct = max(pct, sum(1 for l in lines if "%" in l))
-        for l in lines:
-            m = BOARD_ROW_RE.search(l)
-            if m:
-                idx.setdefault(int(m.group(1)), []).append(m.group(2))
-    return max(pct, len(idx)), idx
-
-
-def board_name(spells):
-    return collections.Counter(spells).most_common(1)[0][0] if spells else "?"
-
-
 def parse_gold(txt):
     """Envanterdeki altın yazısı: '3.703.472' -> 3703472 (okunamazsa None)."""
     best = None
@@ -1533,12 +1486,40 @@ def report_rows(s):
     return out
 
 
+def drop_rates(items, mobs, limit=None):
+    """Düşme oranı (5.1): [(eşya, adet, bir düşüş için kesilen mob | None)] — çok düşenden aza, eşitlikte ada göre.
+    items: {kişi: {eşya: adet}} ya da {eşya: adet}. mobs: kesilen mob sayısı (her mobun kutusundan bir coin satırı
+    gelir); 0 ise oran None. Partide oran bütün partinin droplarına göredir (moblar birlikte kesilir)."""
+    tot = collections.Counter()
+    for k, v in (items or {}).items():
+        if isinstance(v, dict):
+            for label, n in v.items():
+                tot[label] += int(n or 0)
+        else:
+            tot[k] += int(v or 0)
+    rows = sorted(((l, n) for l, n in tot.items() if n > 0), key=lambda e: (-e[1], e[0]))
+    if limit:
+        rows = rows[:limit]
+    return [(l, n, (mobs / float(n)) if mobs else None) for l, n in rows]
+
+
+def fmt_rate(per):
+    """'her 37 mobda 1' · 'her 3,4 mobda 1' · bir mobdan birden çok düşüyorsa 'mob başına 1,3'."""
+    if per is None:
+        return ""
+    if per >= 10:
+        return "her %s mobda 1" % fmt_int(round(per))
+    if per >= 1:
+        return "her %s mobda 1" % ("%.1f" % per).replace(".", ",")
+    return "mob başına %s" % ("%.1f" % (1.0 / per)).replace(".", ",")
+
+
 def rates(s):
     """Saatlik hızlar (aktif süreye göre): kendi ve parti için ayrı ayrı 'sadece coin' ve 'coin + eşya'.
     {"me": {"coin", "items", "total", "coin_h", "total_h"}, "party": {...}} — süre 2 dakikadan kısaysa hızlar 0."""
     sec = max(1, int(s.get("active_sec") or 0))
     k = 3600.0 / sec if sec >= 120 else 0.0
-    me_coin, me_total = s["coins"], s.get("value_me", s["coins"])
+    me_coin, me_total = s.get("coins_me", s["coins"]), s.get("value_me", s["coins"])     # (coins_me: + ikinci karakterinin payı)
     p_coin = s.get("coins_party", s["coins"])
     p_total = s.get("value_total", me_total)
     out = {}
@@ -1587,9 +1568,14 @@ def _notes(s):
     if s.get("coin_est"):
         notes.append("Parti toplamında diğer üyelerin coin'i TAHMİNİDİR: her üyeye, partide olduğu sürede senin "
                      "topladığın kadar coin yazılır (oyun başkasının topladığı coin'i göstermez).")
+    if s.get("alts"):
+        notes.append("Kazancına ikinci karakterinin (%s) dropları ve tahmini coin payı dahildir (her üyeye senin "
+                     "topladığın kadar coin yazılır)." % ", ".join(s["alts"]))
     if (s.get("cost") or {}).get("party"):
+        fr = s["cost"]["party"].get("free") or []
         notes.append("Parti masrafı TAHMİNİDİR: her üyenin senin kadar masraf yaptığı varsayılır "
-                     "(senin masrafın × üye sayısı).")
+                     "(senin masrafın × masraf yapan üye sayısı)."
+                     + (" Masraf yapmıyor diye işaretlediğin üyeler sayılmaz: %s." % ", ".join(fr) if fr else ""))
     rcn = s.get("recon") or {}
     if rcn.get("n") and (rcn.get("fixing") or rcn.get("fix")):
         notes.append("Sağlama: topladığın her coin cüzdanını aynı tutarda artırır. Envanter açıkken cüzdandaki coin artışı ile "
@@ -1699,6 +1685,8 @@ def build_report(t):
         if pc:
             lines.append("Parti masrafı   : ~%s TL  (senin masrafın × %s üye; tahmini)" % (
                 fmt_tl(round(pc["tl"], 2)), ("%.1f" % pc["k"]).replace(".", ",")))
+            if pc.get("free"):
+                lines.append("                  masraf yapmıyor sayılan: %s" % ", ".join(pc["free"]))
             if pc.get("coin") is not None and co.get("gb") and s.get("value_total"):
                 pn = s["value_total"] - pc["coin"]
                 lines.append("Parti neti      : %s coin  (~%s TL)" % (
@@ -1713,6 +1701,13 @@ def build_report(t):
             extra.append("mob başına ~%s coin" % fmt_int(mb["coin_per"]))
         lines.append(v + ("  (%s)" % " · ".join(extra) if extra else ""))
     lines.append("")
+    dr = drop_rates(s.get("items"), s.get("mobs") or 0, 15) if s.get("mobs") else []
+    if dr:                                               # 5.1: düşme oranı (en çok düşen 15 eşya)
+        lines.append("Düşme oranı (%s mob%s):" % (fmt_int(s["mobs"]), "" if s.get("solo") else " · bütün parti"))
+        w = max(len(l) for l, _n, _p in dr)
+        for l, n, per in dr:
+            lines.append("   %-*s %5d adet   %s" % (w, l, n, fmt_rate(per)))
+        lines.append("")
     for n, total, value, rows in report_rows(s):
         head = n + ("   (%d eşya)" % total if total else "")
         if value and value != s["coins"]:

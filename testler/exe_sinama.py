@@ -99,14 +99,24 @@ if info:
         check("drop işaretleme komutu exe'de var (takip yokken uyarır)", "takip sürerken" in str(r.get("error", "")), str(r)[:120])
         cfg = call(info, "/api/config")
         check("yeni ayarlar yüklendi", all(k in cfg for k in ("goal", "kucuk_start", "overlay_pos", "feed_filter", "cost_enabled", "overlay_fields", "gb_manual", "call_enabled", "call_delay", "call_per_hour",
-                                                         "call_method", "call_ring_sec", "ub_api_id", "ub_api_hash", "ub_phone", "market_api_key", "market_url", "market_server",
+                                                         "call_ring_sec", "ub_api_id", "ub_api_hash", "ub_phone", "market_api_key", "market_url", "market_server",
                                                          "alarm_read")))
         check("EnUcuzGB ayarları kalktı; piyasa adresi yeni servis", not any(k in cfg for k in ("gb_api_key", "gb_enabled", "gb_server", "gb_game", "gb_source", "gb_minutes", "_gb"))
               and cfg.get("market_url") == "https://test.theai.com.tr", cfg.get("market_url"))
         check("4.17: güncelleme adresi GitHub (eski adres kayıtlıysa çevrildi)", cfg.get("update_repo") == "https://github.com/enginozturk28/ko_analiz",
               cfg.get("update_repo"))
-        check("4.18 arayüzü: karakter kendiliğinden bulunur (durum şeridinde ad, isteğe bağlı ayar)",
-              "const isMe" in js and "main_src" in js and "Karakter adı (isteğe bağlı)" in js and "Bilinen adlar (isteğe bağlı)" in js)
+        check("5.1 arayüzü: karakter kendiliğinden bulunur (durum şeridinde ad); 'Karakter adı' / 'Bilinen adlar' ayarları yok",
+              "const isMe" in js and "main_src" in js and "Karakter adı (isteğe bağlı)" not in js and "Bilinen adlar (isteğe bağlı)" not in js
+              and not any(k in cfg for k in ("main_name", "party_members", "party_source", "ref_party", "sched_start", "call_method")),
+              [k for k in ("main_name", "party_members", "party_source", "ref_party", "sched_start", "call_method") if k in cfg])
+        check("5.1 arayüzü: ikinci karakterim, masraf yapan üyeler ve düşme oranı exe'de var", "Bu benim ikinci karakterim" in js
+              and "Masraf yapan üyeler" in js and "dropRates" in js and "my_chars" in cfg)
+        for komut in ({"a": "alt", "name": "x", "on": True}, {"a": "cost_member", "name": "x", "free": True}):
+            try:
+                r = call(info, action=komut)
+            except Exception as ex:
+                r = {"error": repr(ex)}
+            check("5.1 komutu exe'de var (takip yokken uyarır): %s" % komut["a"], "takip sürerken" in str(r.get("error", "")), str(r)[:120])
         check("4.18: bölgelerin kaydedildiği görüntü boyutu ayarı var", "regions_size" in cfg, cfg.get("regions_size"))
         check("4.19 arayüzü: coin sağlaması satırı (gözlem)", "Coin sağlaması" in js and "x.recon" in js)
         check("4.19: rakam okuyucu ayarı var ve açık", cfg.get("digit_shadow") is True, cfg.get("digit_shadow"))

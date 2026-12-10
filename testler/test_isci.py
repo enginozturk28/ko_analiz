@@ -56,7 +56,7 @@ cfg["regions"] = dict(core.DEFAULT_CONFIG["regions"], log=list(ESKI), alert=[340
                       self=[13, 29, 254, 73], hud=[27, 7, 218, 29], chat=[100, 520, 400, 620])
 cfg.update(main_name="Deneme", fps=10, capture="auto", shots_enabled=False, shots_valuable=False, inv_enabled=False, gold_enabled=False,
            genie_enabled=False, hp_enabled=False, cost_enabled=False, status_file=True, auto_follow=True, ui_scale=1.0,
-           regions_size=[W, H], digit_shadow=False, tg_enabled=False, save_lines=False, debug_record=False)
+           regions_size=[W, H], digit_shadow=False, tg_enabled=False)
 
 print("1) döngü döner; tur süreleri kaydedilir")
 q = queue.Queue()
@@ -88,7 +88,7 @@ s("işçi durdu ve hata vermedi", not w.is_alive() and w.errors == 0, (w.errors,
 s("turlar sayıldı (en az 25) ve son turlar saklandı", ts["sayi"] >= 25 and len(tr.ticks) >= 25 and ts["en_uzun_ms"] > 0, ts)
 isler = set(t[2] for t in tr.ticks)
 s("her turun en uzun süren işi adıyla kaydedilir", isler and isler <= {"yakalama", "log", "self", "chat", "party_hp", "inventory", "gold",
-                                                                 "alert", "board", "hud", "izleme", "diger", ""}, isler)
+                                                                 "alert", "hud", "izleme", "diger", ""}, isler)
 s("tur süreleri gerçekçi (ms; hepsi 5 saniyenin altında, başlangıç anları sıralı)", all(0 <= t[1] < 5000 and t[3] <= t[1] + 1 for t in tr.ticks)
   and all(tr.ticks[i][0] <= tr.ticks[i + 1][0] for i in range(len(tr.ticks) - 1)), list(tr.ticks)[-3:])
 s("arayüzün gösterdiği 'tur N' ilerledi", tr.dbg["ticks"] >= 25 and tr.dbg["source"] == "pencere", (tr.dbg["ticks"], tr.dbg["source"]))

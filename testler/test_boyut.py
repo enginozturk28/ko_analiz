@@ -15,8 +15,7 @@ import runtime as kt
 s_ = Sayac()
 TMP = gecici_klasor()
 REG = {"log": [1462, 701, 1918, 1000], "chat": [212, 821, 626, 1000], "alert": [653, 378, 1267, 706], "hud": [30, 8, 240, 32],
-       "self": [14, 32, 279, 80], "party_hp": [225, 221, 390, 686], "inventory": [1516, 459, 1894, 675], "gold": [1564, 415, 1689, 437],
-       "board": [325, 92, 611, 267]}
+       "self": [14, 32, 279, 80], "party_hp": [225, 221, 390, 686], "inventory": [1516, 459, 1894, 675], "gold": [1564, 415, 1689, 437]}
 
 
 def cfg_yeni(**kw):
@@ -57,7 +56,7 @@ r = autodetect.refit(kare(2560, 1440), c)
 s_("boyut ve ölçek döner", r["size"] == [2560, 1440] and r["ui_scale"] == 1.1, (r.get("size"), r.get("ui_scale")))
 s_("bulunan mesaj kutusu yeni yerinde", r["log"] == [2102, 1061, 2558, 1360], r["log"])
 s_("o an bulunamayan envanter / parti / tablo eski yerinden taşınır ve 'moved' listesinde",
-   sorted(r["moved"]) == ["board", "gold", "inventory", "party_hp"] and r["inventory"] == autodetect._reanchor(REG["inventory"], 1920, 1080, 2560, 1440), (r["moved"], r["inventory"]))
+   sorted(r["moved"]) == ["gold", "inventory", "party_hp"] and r["inventory"] == autodetect._reanchor(REG["inventory"], 1920, 1080, 2560, 1440), (r["moved"], r["inventory"]))
 autodetect.detect = sahte_detect([])                     # arayüz tanınamadı (yükleme ekranı, başka pencere)
 s_("oyun arayüzü tanınamıyorsa hiçbir şey değiştirilmez", autodetect.refit(kare(2560, 1440), cfg_yeni()) == {})
 

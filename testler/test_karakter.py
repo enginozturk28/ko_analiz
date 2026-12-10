@@ -5,22 +5,25 @@ Gerçek olay (30.11): Ayarlar'da eski karakterin adı (PressNova) yazılı kalm�
 ekrandaki adı hiç okumadığı için oturum PressNova adına tutuldu: coin PressNova'da (partide bile olmayan bir ad),
 SilentArcher'ın dropları 'başka üye' olarak ayrı satırda, üstüne SilentArcher'a tahmini coin de yazılıyor (coin iki kez).
 
-Kaynak sırası: (1) sol üstteki ad satırı, (2) 'Picked up X' + hemen ardından '<ad> got X', (3) Ayarlar'daki ad.
+Kaynak sırası: (1) sol üstteki ad satırı, (2) 'Picked up X' + hemen ardından '<ad> got X'. 5.0'a kadar üçüncü kaynak
+Ayarlar'daki addı; 5.1'de kaldırıldı. Aşağıda 'tahmin', ekrandan doğrulanmamış (drop satırlarından çıkarılmış) addır:
+yanlış olabilir, ekrandaki ad düzeltir.
 Dosyalara ve çalışan uygulamaya dokunmaz."""
 import os, sys, time, pickle
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from ortak import Sayac, takipci, panel, ekran_adi, satirlar, kisiler
+from ortak import Sayac, takipci, tahmin, panel, ekran_adi, satirlar, kisiler
 import core, tracker
 
 s_ = Sayac()
 P = ["SilentArcher", "NaughtyThief", "SilentBoss", "NaughtyHunter"]
 
-print("1) Ayarlar'da eski ad, oyunda başka karakter: ekrandaki ad kazanır")
-tr = takipci(main="PressNova")
+
+print("1) Karakter yanlış tahmin edilmiş, oyunda başka karakter: ekrandaki ad kazanır")
+tr = tahmin(takipci(), "PressNova")
 panel(tr, P, tekrar=4)
 satirlar(tr, "Picked up 1000 Coins", "SilentArcher got Wings of Harpy")
 s = tr.snapshot()
-s_("başta ad ayardan gelir (henüz ekrandan okunmadı)", s["main"] == "PressNova" and s["main_src"] == "ayar", (s["main"], s["main_src"]))
+s_("başta ad tahmindir (henüz ekrandan okunmadı)", s["main"] == "PressNova" and s["main_src"] == "drop", (s["main"], s["main_src"]))
 s_("o sırada coin tahmini kişi kişi yazılmaz (kendi karakterin 'diğer üye' sayılmasın): 3 kişilik pay", dict(tr.coin_est) == {"": 3000}, dict(tr.coin_est))
 ekran_adi(tr, "Silentarcher")
 s_("tek okuma yetmez (oylama)", tr.snapshot()["main"] == "PressNova")
@@ -53,7 +56,7 @@ s_("ad okununca aynı sayım o adın altında; akıştaki eski satır da", s["ma
 s_("saatlik / eğilim 'ben' çizgisi eski dropu da sayar", s["hourly_split"]["me"][0] == [700, 100] and s["trend"]["me"][0] == 800, (s["hourly_split"], s["trend"]))
 
 print("3) Ekran okunamıyor: 'Picked up X' + hemen ardından '<ad> got X' satırından")
-tr = takipci(main="PressNova")
+tr = tahmin(takipci(), "PressNova")
 panel(tr, P, tekrar=4)
 for _ in range(2):
     satirlar(tr, "Picked up Wings of Harpy", "SilentArcher got Wings of Harpy", "NaughtyThief got Wings of Harpy")
@@ -92,9 +95,9 @@ s_("olay: karakter değişti", any("Karakter değişti: SilentArcher → PressNo
 s_("saatlik 'ben' çizgisi iki karakterin dropunu da sayar", s["hourly_split"]["me"][0] == [1500, 400100], s["hourly_split"])
 
 print("5) Bozuk / kararsız okumalar")
-tr = takipci(main="SilentArcher")
+tr = tahmin(takipci(), "SilentArcher")
 ekran_adi(tr, None, 5)
-s_("okunamayan ad satırı: ayardaki ad kalır", tr.snapshot()["main"] == "SilentArcher" and tr.main_src == "ayar")
+s_("okunamayan ad satırı: tahmin kalır", tr.snapshot()["main"] == "SilentArcher" and tr.main_src == "drop")
 for nm in ("Si1entArcher", "SilentArchor", "SllentArcher"):
     ekran_adi(tr, nm)
 s = tr.snapshot()
@@ -119,20 +122,6 @@ s_("oturunca 15 sn'de bir", not tr.hud_due(now + 5) and tr.hud_due(now + 16), tr
 ekran_adi(tr, "PressNova")
 s_("farklı ad okununca yeniden sık", tr.hud_due(time.time() + 1.5), tr._hud)
 
-print("7) Takip sürerken Ayarlar'dan ad düzeltmek (ekran okunamıyorsa)")
-tr = takipci(main="PressNova")
-panel(tr, P, tekrar=4)
-tr.cfg["main_name"] = "SilentArcher"
-panel(tr, P)                                            # (panel her okunduğunda ayarlar yeniden uygulanır)
-with tr.lock:
-    tr._apply_manual()
-s_("ayardaki yeni ad geçerli olur", tr.snapshot()["main"] == "SilentArcher" and tr.main_src == "ayar", (tr.snapshot()["main"], tr.main_src))
-ekran_adi(tr, "SilentBoss", 2)
-tr.cfg["main_name"] = "PressNova"
-with tr.lock:
-    tr._apply_manual()
-s_("ekrandan doğrulanmış adı ayar EZMEZ", tr.snapshot()["main"] == "SilentBoss")
-
 print("8) Kişi birleştirme kendi karakterinle")
 tr = takipci()
 ekran_adi(tr, "SilentArcher", 2)
@@ -149,38 +138,21 @@ s_("kendi karakterine birleştirilince hayalet satır da ona yazılmış tahmini
 satirlar(tr, "SilentArcher got Wings of Harpy", "SilentArcher got Wings of Harpy", "SilentArcher got Wings of Harpy")
 s_("görünen ad en sık okunan doğru yazımdır (bir kez okunan bozuk yazım adı değiştirmez)", tr.snapshot()["main"] == "SilentArcher", tr.snapshot()["main"])
 
-print("9) 4.17'den kalan oturum kaydı (v1) yüklenir ve karakter onarılır")
-v1 = {"v": 1, "app": "4.17", "saved": time.time() - 60, "paused": False, "pause_t": None, "data": {
-    "coins": 5000, "coin_lines": 5, "coin_bad": 0, "events": [], "main_key": ("p", "PressNova"), "main_fixed": True, "ref": 4, "ref_auto": True,
-    "coin_log": [], "coin_est": {"SilentArcher": 5000, "NaughtyThief": 5000, "SilentBoss": 5000, "NaughtyHunter": 5000},
-    "hourly_coin_est": {0: 20000}, "hourly_coin": {0: 5000}, "hourly_mobs": {0: 5}, "coin_b": {0: 5000}, "est_b": {0: 20000},
-    "gold": {"start": None, "now": None, "t": None},
-    "drop_log": [(time.time() - 300, "SilentArcher", "Wings of Harpy"), (time.time() - 200, "NaughtyThief", "Mirage Dagger"),
-                 (time.time() - 100, "Okunamayan ad", "Wings of Harpy")],
-    "uses": {}, "hammers": 0, "paused_total": 0.0, "started": time.time() - 600,
-    "items": {("p", "SilentArcher"): {("v", "Wings of Harpy"): 1}, ("p", "NaughtyThief"): {("v", "Mirage Dagger"): 1},
-              ("o", "?"): {("v", "Wings of Harpy"): 1}},
-    "names": {"party": {"spell": [("PressNova", {"PressNova": 1}), ("SilentArcher", {"SilentArcher": 3}), ("NaughtyThief", {"NaughtyThief": 2}),
-                                  ("SilentBoss", {"SilentBoss": 1}), ("NaughtyHunter", {"NaughtyHunter": 1})],
-                        "fixed": {"PressNova": "PressNova"}},
-              "other": {"spell": [("?", {})], "fixed": {"?": "Okunamayan ad"}}, "manual": []},
-    "unk": {"spell": [], "fixed": {}}, "cand": {"spell": [], "fixed": {}}, "read_bad": 0.0, "gaps": 0}}
-tr = takipci(main="PressNova")
-tr.load_state(pickle.loads(pickle.dumps(v1, protocol=4)), note=False)
-s = tr.snapshot()
-s_("v1 yüklendi: sayımlar ve tahminler yerinde", s["main"] == "PressNova" and s["coins"] == 5000 and s["coin_est"]["SilentArcher"] == 5000
-   and kisiler(tr) == {"SilentArcher": {"Wings of Harpy": 1}, "NaughtyThief": {"Mirage Dagger": 1}, "Okunamayan ad": {"Wings of Harpy": 1}}, (s["coin_est"], kisiler(tr)))
-s_("v1: akıştaki adlar kişi anahtarına çevrildi", [d[1] for d in tr.drop_log] == [("p", "SilentArcher"), ("p", "NaughtyThief"), tracker.UNREAD], [d[1] for d in tr.drop_log])
+print("9) Yanlış tahminle kaydedilmiş oturum, devam edilince ekrandan onarılır")
+tr = tahmin(takipci(), "PressNova")
 panel(tr, P, tekrar=4)
-ekran_adi(tr, "SilentArcher", 2)
-s = tr.snapshot()
-s_("ekrandan okununca oturum onarılır: karakter SilentArcher, kendine yazılmış tahmin geri alınır", s["main"] == "SilentArcher"
-   and "SilentArcher" not in s["coin_est"] and "PressNova" not in s["items"] and s["coins_party"] == 20000 and s["value_me"] == 5100, (s["coin_est"], s["coins_party"], s["value_me"]))
-s_("zaman dilimlerindeki tahmin de düzeldi (20000 -> 15000)", tr.est_b[0] == 15000 and tr.hourly_coin_est[0] == 15000, (dict(tr.est_b), dict(tr.hourly_coin_est)))
-tr = takipci(main="SilentArcher")                       # kullanıcı bu arada Ayarlar'daki adı düzeltmiş
-tr.load_state(pickle.loads(pickle.dumps(v1, protocol=4)), note=False)
-s = tr.snapshot()
-s_("kayıttaki ad ayardan geliyorsa ŞİMDİKİ ayar geçerlidir (ekran beklenmeden)", s["main"] == "SilentArcher" and "SilentArcher" not in s["coin_est"], (s["main"], s["coin_est"]))
+satirlar(tr, "Picked up 5000 Coins", "SilentArcher got Wings of Harpy")
+t2 = takipci()
+t2.load_state(pickle.loads(pickle.dumps(tr.dump_state(), protocol=4)), note=False)
+s = t2.snapshot()
+s_("kayıt yüklendi: tahmin, kaynağı ve sayımlar yerinde", s["main"] == "PressNova" and s["main_src"] == "drop" and s["coins"] == 5000
+   and s["coins_party"] == 20000, (s["main"], s["main_src"], s["coins"], s["coins_party"]))
+panel(t2, P, tekrar=4)
+ekran_adi(t2, "SilentArcher", 2)
+s = t2.snapshot()
+s_("ekrandan okununca oturum onarılır: karakter SilentArcher, coin bir kez sayılır", s["main"] == "SilentArcher" and "PressNova" not in s["items"]
+   and "SilentArcher" not in s["coin_est"] and s["coins_party"] == 20000 and s["value_me"] == 5100, (s["main"], s["coin_est"], s["coins_party"], s["value_me"]))
+s_("4.17 biçimindeki (v1) kayıt artık okunabilen biçimlerde değil", tracker.Tracker.STATE_OK == (2,))
 
 print("10) v2 kaydı: karakter bilgisi korunur")
 tr = takipci()
