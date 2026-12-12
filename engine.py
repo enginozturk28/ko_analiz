@@ -88,6 +88,7 @@ class Engine(object):
         self.last_autosave = 0.0
         self._hour_sent = 0
         self.mkt = {"t": 0.0, "busy": False, "label": "Henüz sorulmadı.", "tone": "muted"}     # piyasa fiyatları
+        self._grade_ask = set()                               # (5.2) seviye fiyatı sorulacak eşyalar (bkz. _grade_prices)
         self.upd = {"info": None, "busy": False, "label": "Henüz denetlenmedi.", "tone": "muted",
                     "last_check": time.time() - UPDATE_EVERY + 6}
         self.setup = {"busy": False, "result": None, "test": None, "frame": None, "size": None, "error": ""}
@@ -642,6 +643,7 @@ class Engine(object):
                     self._beep()
                 # olayların ekran görüntüsü yolu (kaydedilince) listeye işlenir
                 self._link_shots(tr)
+                self._grade_prices(tr)                    # (5.2) envanterden okunan + seviyelerinin fiyatı
                 # oturum hedefi (bir kez haber verilir)
                 goal = int(self.cfg.get("goal") or 0)
                 if goal and not self._goal_hit:
@@ -665,6 +667,28 @@ class Engine(object):
             self._call_tick(now)
             if self.cfg.get("update_check", True) and now - self.upd["last_check"] >= UPDATE_EVERY:
                 self.upd_check()
+
+    def _grade_prices(self, tr):
+        """Envanterden okunan + seviyeleri (bkz. Tracker._grade_match): değerli eşyanın o seviyedeki fiyatı tanımlı
+        değilse piyasadan sorulur. Elle işaretlemedeki kuralın aynısıdır (bkz. drop_grade)."""
+        with tr.lock:
+            new, tr.grade_new = tr.grade_new, []
+        ask = set()
+        for base, lv in new:
+            v = self.itemdb.items.get(base) or {}
+            if (v.get("valuable") and not v.get("mx") and not v.get("ng") and lv is not None and lv != self.itemdb.base_grade(base)
+                    and str(lv) not in (v.get("ml") or {}) and str(self.cfg.get("market_api_key") or "").strip()):
+                self.itemdb.want_level(base, lv)
+                ask.add(base)
+        if ask:
+            self._items_changed()
+            self._grade_ask |= ask
+        # Piyasa sorgusu sürerken yenisi kabul edilmez (market_update False döner): istek sırada bekler, her saniye
+        # (boşken) bir eşya sorulur. Eskiden o anda sorgu sürüyorsa istek kayboluyordu.
+        if self._grade_ask and not self.mkt["busy"]:
+            base = min(self._grade_ask)
+            self._grade_ask.discard(base)
+            self.market_update(only=base)
 
     def _link_shots(self, tr):
         shots = {}
@@ -754,6 +778,7 @@ class Engine(object):
                 "gb": {"on": bool(core.gb_price(self.cfg)[0]), "buy": core.gb_price(self.cfg)[0], "src": core.gb_price(self.cfg)[1],
                        "manual": str(self.cfg.get("gb_manual") or ""), "coin": int(self.cfg.get("gb_coin") or 0)},
                 "feed_filter": self.cfg.get("feed_filter", "all"),
+                "drops_sort": self.cfg.get("drops_sort", ""),
                 "kucuk": bool(self.shell and self.ui_alive("kucuk")), "mini": self.overlay.visible(),
                 "goal": int(self.cfg.get("goal") or 0), "live_detail": bool(self.cfg.get("live_detail")),
             }
@@ -1057,6 +1082,22 @@ class Engine(object):
             return buf.value.strip().startswith("KO Takip")
         except Exception:
             return True
+
+    def report_summary(self):
+        """Durdurulan son oturumun özeti (arayüzdeki 'Oturum özeti' penceresi); çıkarılamazsa None (pencere metni gösterir)."""
+        snap = self.last_snap
+        try:
+            return core.report_summary(snap) if snap else None
+        except Exception:
+            kt.log_error("rapor özeti", traceback.format_exc())
+            return None
+
+    def set_drops_sort(self, v):
+        """Drop'lar tablosunun sıralaması (başlığa tıklanınca); hatırlanır."""
+        with self.lock:
+            self.cfg["drops_sort"] = v if v in core.DROPS_SORT else ""
+            self.save_cfg()
+            return self.cfg["drops_sort"]
 
     def set_feed_filter(self, v):
         with self.lock:

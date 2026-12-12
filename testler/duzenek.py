@@ -123,7 +123,9 @@ class FakeWorker(object):
             tr.party_hp = [{"name": n, "pct": rnd.randint(55, 100), "watched": False, "low": False, "known": True,
                             "key": keys[n], "me": keys[n] == tr.main_key, "hint": None} for n in names]
             tr.me.update(seen=True, hp=86, mp=64, cur=8420, max=9790, t=time.time(), num_t=time.time() + 1e9)
-            tr.inv.update(visible=True, used=17, total=28, seen=True, eta=2400)
+            dolu = [i not in (5, 6, 12, 13, 14, 17, 18, 19, 20, 26, 27) for i in range(28)]
+            tr.inv.update(visible=True, used=17, total=28, seen=True, eta=2400, cells=dolu,
+                          lv=[(1, 1, 5, 4, None, None, None, 7, 1, 6, 1, 1)[i] if i < 12 and dolu[i] else None for i in range(28)])
             tr.gold.update(start=3703472, now=3703472)
             tr.dbg.update(source="pencere", ticks=1, ms=9, rows=22, blue=9, ocr=4)
             tr.started -= 2 * 3600 + 21 * 60          # 2 sa 21 dk'lık oturum gibi görünsün

@@ -90,6 +90,7 @@ class Server(object):
                         return self._report(path) if path else self._send(404, "Rapor bulunamadı", "text/plain; charset=utf-8")
                     if p == "/api/report_text":
                         return self._json({"text": e.last_report[0] if e.last_report else "",
+                                           "sum": e.report_summary() if e.last_report else None,
                                            "name": os.path.basename(e.last_report[1]) if e.last_report else ""})
                     return self._json({"error": "bilinmeyen adres"}, 404)
                 except Exception:
@@ -201,6 +202,8 @@ class Server(object):
             return {"ok": e.market_update(manual=True)}
         elif a == "feed_filter":
             return {"feed_filter": e.set_feed_filter(b.get("v"))}
+        elif a == "drops_sort":
+            return {"drops_sort": e.set_drops_sort(b.get("v"))}
         elif a == "item_delete":
             e.item_delete(b.get("name"))
         elif a == "item_kind":

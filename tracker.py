@@ -321,6 +321,19 @@ class Tracker(object):
             # · grid: ızgaranın tutan ayraç çizgileri [dikey, yatay] (5.0; bkz. detectors.InventoryReader.lattice)
             self.inv = {"visible": False, "used": 0, "total": 0, "seen": False, "eta": None, "checked": False, "grid": None}
             self._inv_hist = collections.deque(maxlen=1500)    # (zaman, dolu slot) — dolma tahmini için
+            # 5.2 — + seviyesini envanterden okuma (bkz. _grade_scan): son bakıştaki slotlar · yeni dolan slotlar · benim
+            # eşleşmeyi bekleyen droplarım · sayaçlar · okunan yeni seviyeler [(eşya, seviye)] (motor fiyatını sorar)
+            self._inv_cells = None
+            self._inv_empty = []                               # her slot art arda kaç bakıştır boş (bkz. _grade_scan)
+            # _inv_since: kesintisiz görünen envanterin İKİNCİ bakışının anı (ondan sonra dolan slot 'yeni' sayılabilir) · son bakış
+            self._inv_since, self._inv_last = None, 0.0
+            self._inv_gone = []                                # bir slotun BOŞALDIĞI anlar (eşya taşındı / satıldı / bitti)
+            self._grade_none = collections.Counter()           # eşya -> envanter görünürken etiketli slot AÇMADAN düşme sayısı
+            self._grade_lab = collections.Counter()            # eşya -> etiketli ('+N') slot açtığı drop sayısı
+            self._grade_sus = collections.Counter()            # eşya -> şüpheli bulunup YAZILMAYAN etiketli eşleşme sayısı
+            self._grade_fills, self._grade_drops = [], []
+            self.grade_stats = collections.Counter()
+            self.grade_new = []
             self._inv_warned = False
             self.me = {"seen": False, "hp": None, "mp": None, "cur": None, "max": None, "t": 0.0}   # kendi can/mana
             self._hp0 = 0
@@ -402,7 +415,8 @@ class Tracker(object):
     # hafızası) kaydedilmez: uygulama kapalıyken oyun değişmiştir; devam edince yeniden okunur.
     _STATE_KEYS = ("coins", "coin_lines", "coin_bad", "events", "main_key", "main_src", "mains", "pair", "ref",
                    "coin_log", "coin_est", "hourly_coin_est", "hourly_coin", "hourly_mobs", "coin_b", "est_b", "gold",
-                   "drop_log", "uses", "hammers", "paused_total", "started", "recon", "recon_log", "recon_gaps")
+                   "drop_log", "uses", "hammers", "paused_total", "started", "recon", "recon_log", "recon_gaps",
+                   "grade_stats", "_grade_none", "_grade_lab", "_grade_sus")
 
     def dump_state(self):
         """Oturumu kaldığı yerden sürdürmek için gereken her şey (bkz. load_state). Yalnızca yalın türler içerir
@@ -539,6 +553,7 @@ class Tracker(object):
                 self.party_hist.clear()
                 self.pending.clear()
                 self._inv_full_n = 0
+                self._inv_cells = None                        # (5.2) duraklamada dolan slot 'yeni drop' sayılmasın: taze bakış
                 self.log("bilgi", "Takip devam ediyor")
 
     def active_seconds(self, now=None):
@@ -1427,15 +1442,20 @@ class Tracker(object):
             self.uses[c] += 1
             self._dirty()
 
-    def _add_item(self, nk, ik):
+    def _add_item(self, nk, ik, seen=None):
+        """Bir dropu sayar (kilit altında). seen: satırın GÖRÜLDÜĞÜ an (solo oyunda 'Picked up X' satırı; drop
+        PICKUP_WINDOW sonra sayılır) — yalnızca envanterdeki yeni slotla eşleştirmek içindir (bkz. _grade_match)."""
         self.items[nk][ik] += 1
         self._dirty()
         is_me = nk in self._own()                    # (ikinci karakterinin dropu da 'senin')
         who = self._disp(nk)
         label = self.itemsb.display(ik)
-        if ik[0] == "v" and self.itemdb.junk(label):
-            return None                             # değersiz: listede ve olaylarda görünmez
         t = time.time()
+        junk = ik[0] == "v" and self.itemdb.junk(label)
+        if nk in (MAIN, self.main_key):             # (5.2) bu bilgisayardaki karakterin çantasına giren HER eşya
+            self._grade_own(seen or t, t, nk, ik, label, skip=junk or ik[0] != "v")
+        if junk:
+            return None                             # değersiz: listede ve olaylarda görünmez
         self.drop_log.append((t, nk, label))
         self.emit("drop", "%s: %s" % (who, label), "info")
         if is_me and self.state["inv"] and self._inv_src == "msg" and time.time() - self._inv_t > 20:
@@ -1536,6 +1556,7 @@ class Tracker(object):
                 if ik:
                     now = time.time()
                     self._last_pick = (now, ik)
+                    self._grade_pick(now, ik)
                     for i, (t, gk) in enumerate(self.recent_got):   # 'got' satırı önce gelmiş: zaten sayıldı
                         if gk == ik and now - t <= self.PICKUP_WINDOW:
                             del self.recent_got[i]
@@ -1602,7 +1623,7 @@ class Tracker(object):
             # partide her eşya '<kişi> got X' satırıyla sayılır; eşleşmeyen 'Picked up' satırını bana yazmak
             # hem çift saymaya hem yanlış kişiye yazmaya yol açıyordu. Sadece solo oyunda sayılır.
             if not self.party_known():
-                self._add_item(self.main_key or MAIN, ik)
+                self._add_item(self.main_key or MAIN, ik, seen=_t)
 
     # --------------------------------------------------- envanter dolu
     def _inv_keywords(self):
@@ -1638,12 +1659,15 @@ class Tracker(object):
         now = time.time()
         lim = int(self.cfg.get("inv_free", 0))
         shown = lambda: (self.inv["visible"], self.inv["used"], self.inv["total"], self.inv["seen"],
-                         round(self.inv["eta"] / 60.0) if self.inv.get("eta") else None)
+                         round(self.inv["eta"] / 60.0) if self.inv.get("eta") else None,
+                         tuple(self.inv.get("cells") or ()), tuple(self.inv.get("lv") or ()))
         with self.lock:
             before = shown()
             self.inv.update(checked=True, grid=r.get("lattice"))
             if not r["visible"]:
                 self.inv["visible"] = False
+                self._inv_cells = None                        # (yeniden açılınca dolu görünen slotlar 'yeni doldu' sayılmaz)
+                self._inv_since = None
                 self._gap_closed = True                       # (bkz. _recon_gap: altın bu yüzden görülemiyor)
                 self._inv_full_n = 0
                 self._inv_hidden_since = self._inv_hidden_since or now
@@ -1666,7 +1690,14 @@ class Tracker(object):
             self._inv_hidden_since, self._inv_hidden_logged = None, False
             if r["used"] != self.inv["used"] or not self.inv["visible"]:
                 self._recon_row("i", r["used"], now)          # (satış / takas: dolu slot azalırken altın artar)
-            self.inv.update(visible=True, used=r["used"], total=r["total"], seen=True)
+            # cells: hangi slot dolu (Canlı sayfasındaki çizim envanterin GERÇEK düzenini gösterir; 5.1'e kadar yalnızca
+            # sayı biliniyor, dolu slotlar baştan sıralanmış gibi çiziliyordu)
+            self.inv.update(visible=True, used=r["used"], total=r["total"], seen=True, cells=[bool(c) for c in r.get("cells") or []],
+                            cols=self.inv_reader.cols)
+            if self.on("inv_grade", True):
+                self._grade_scan(frame, r.get("cells") or [], now)
+            else:
+                self.inv.pop("lv", None)
             free = r["total"] - r["used"]
             self._inv_hist.append((now, r["used"]))
             eta = self._inv_eta(now, free)
@@ -1693,6 +1724,252 @@ class Tracker(object):
                     self.log("envanter", "Envanterde yer açıldı (%d boş slot)" % free)
             if shown() != before:
                 self.version += 1
+
+    # ------------------------------------------------------------ + seviyesini envanterden okuma (5.2)
+    # Oyun, drop satırında eşyanın + seviyesini yazmaz ('KafamDuman got Composite Bow'); seviye yalnızca envanterde,
+    # slotun sol üst köşesinde görünür ('+4'). 5.1'e kadar her drop eşyanın VARSAYILAN seviyesinde sayılıyor, gerçeği
+    # ancak akışta elle işaretlenebiliyordu. Artık: BENİM drop satırım sayıldığında, o sırada envanterde TEK bir slot
+    # yeni dolduysa, o slotun etiketi okunur ve dropa işlenir.
+    # Ölçüm (10.12.2026, 40 dakikalık oturum, uygulamanın kendi kayıtları): 27 ekipman dropunun 26'sında 1,3 sn içinde
+    # tam bir slot doldu; drop satırı olmadan dolan slot ve tek bakışta iki slot birden dolması hiç görülmedi;
+    # istiflenen eşyalar (44 Apples of Moradon) slot açmadı. Kayıtta (testler/veri/seviye_kayit_1) varsayılan seviyede
+    # sayılan Composite Bow'un slotunda '+4' yazıyordu.
+    # Emin olunmayan her durumda HİÇBİR ŞEY yapılmaz (varsayılan seviye kalır; elle işaretleme yerindedir):
+    # pencereye birden çok drop ya da birden çok yeni slot düştüyse, etiket okunamadıysa, envanter kapalıysa.
+    # Yalnızca bu bilgisayardaki karakterin dropları: başka üyenin (ikinci karakterin dahil) envanteri görünmez.
+    # Bağımsız gözden geçirme (11.12.2026) şu açıkları buldu; hepsi 'yanlış dropa seviye yazma' yönündeydi:
+    #  - değersiz / listede olmayan dropum kayda girmiyordu: onun slotu, aynı anda düşen başka dropuma yazılabiliyordu.
+    #    Artık çantaya giren HER eşya pencerede yer tutar (skip kaydı): '<ben> got X' satırları ve 'Picked up X'
+    #    satırları (oyun bunu yalnızca eşyayı alana yazar; ad okunamasa / 'got' satırı kaçsa bile kesindir).
+    #  - eşya taşınıp boşalan yere iki bakış arasında yeni drop girince hiçbir slot 'boş' görülmüyordu: artık DOLU KALAN
+    #    slotun etiketinin değişmesi de 'çanta karıştırıldı' sayılır.
+    #  - bakışlar 3-6 sn aralıklıyken (yavaş bilgisayar) slotun asıl satırı pencerenin dışında kalabiliyordu: pencere
+    #    artık bir önceki bakışa kadar geriye uzanır.
+    GRADE_GAP = 6.0                  # iki envanter bakışı arası bundan uzunsa 'yeni doldu' denmez (pencere kapalıydı)
+    GRADE_EMPTY = 2                  # slot en az bu kadar bakıştır BOŞ görüldüyse dolması 'yeni eşya'dır (titreme değil)
+    GRADE_STACK = 3                  # bir eşya bu kadar kez etiketli slot açmadan düştüyse 'istiflenen eşya'dır (seviyesi olmaz)
+    # slot dolarken bu kadar sn içinde çanta karıştırıldıysa (bir slot boşaldı / dolu slotun etiketi değişti) eşya
+    # taşınmıştır, drop değildir. İki bakış aralığını (2 x 2,0 sn) kapsamalıdır: olaylar bakış anlarıyla ölçülür.
+    GRADE_MOVE = 4.5
+    GRADE_BEFORE, GRADE_AFTER = 2.0, 3.0      # slot, drop satırından en çok bu kadar sn ÖNCE / SONRA dolmuş görülür
+    # Karar, slot dolduktan bu kadar sn sonra verilir: o pencereye düşecek her satır gelmiş ve SAYILMIŞ olmalıdır. Solo oyunda
+    # drop, 'Picked up X' satırından PICKUP_WINDOW (4 sn) sonra sayılır; satır slottan GRADE_BEFORE (2 sn) sonra da görülebilir.
+    GRADE_SETTLE = 7.0
+    GRADE_KEEP = 20.0                # bekleyen kayıtlar bu kadar sn saklanır
+
+    def _grade_on(self):
+        return self.on("inv_grade", True) and self.on("inv_enabled")
+
+    def _grade_pick(self, now, ik):
+        """'Picked up X' satırı: BU bilgisayardaki karakterin çantasına bir eşya girdi (kilit altında). Kayıt pencerede
+        yer tutar ama kendisine seviye yazılmaz (skip); aynı eşyanın bana yazılan dropu gelince onunla birleşir
+        (bkz. _grade_own). Böylece adı okunamayan / başkasına yazılan / hiç okunamayan 'got' satırının eşyası da
+        hesaba katılır; tek başına oyunda görüntü kesilip drop geç sayılırsa slot başka dropa yazılmaz."""
+        if not self._grade_on():
+            return
+        for d in self._grade_drops:                          # '<ben> got X' önce gelmiş: kayıt zaten var
+            if d["ik"] == ik and not d["pick"] and not d.get("picked") and 0 <= now - d["t"] <= self.PICKUP_WINDOW:
+                d["picked"] = True
+                return
+        self._grade_drops.append({"t": now, "ts": None, "nk": None, "label": self.itemsb.display(ik), "ik": ik,
+                                  "done": False, "skip": True, "pick": True})
+
+    def _grade_own(self, seen, ts, nk, ik, label, skip):
+        """Bana yazılan bir drop (kilit altında). seen: satırın görüldüğü an · ts: dropun sayıldığı an (drop_log'daki)
+        · skip: değersiz / listede olmayan eşya (slotu onundur, seviye yazılmaz)."""
+        if not self._grade_on():
+            return
+        best = None
+        for d in self._grade_drops:                          # aynı eşyanın 'Picked up' kaydı varsa onunla birleşir
+            if d["pick"] and d["ts"] is None and d["ik"] == ik and abs(seen - d["t"]) <= self.PICKUP_WINDOW + 1.0 \
+                    and (best is None or abs(seen - d["t"]) < abs(seen - best["t"])):
+                best = d
+        if best is not None:
+            best.update(ts=ts, nk=nk, label=label, skip=skip)
+            return
+        self._grade_drops.append({"t": seen, "ts": ts, "nk": nk, "label": label, "ik": ik, "done": False, "skip": skip,
+                                  "pick": False})
+
+    def _grade_scan(self, frame, cells, now):
+        """Envantere her bakışta: dolu slotların köşesindeki '+N' etiketlerini okur (çizim için inv["lv"]), yeni dolan
+        slotları ve çantanın karıştırıldığı anları kaydeder (kilit altında; bkz. detectors.read_grade). Yeni slotun
+        etiketi ilk bakışta okunamadıysa bir sonraki bakışta bir kez daha denenir.
+        'Yeni doldu' = slot en az GRADE_EMPTY bakıştır boştu, şimdi dolu. Tek bakışlık boş görünme (üstünden imleç /
+        ipucu kutusu geçti, pencere yeniden çizildi) dolu bir slotu 'yeni eşya' yapmaz: yoksa o sırada düşen, slot
+        açmayan bir dropa (istiflenen eşya) eski bir eşyanın seviyesi yazılabilirdi."""
+        prev, self._inv_cells = self._inv_cells, (now, list(cells))
+        cols, rows = self.inv_reader.cols, self.inv_reader.rows
+        if len(cells) != cols * rows or frame is None:
+            return
+        # (okuma hızı 1 kare/sn iken bakışlar 6 sn aralıklıdır: sınır ona göre genişler, yoksa her bakış 'taze' sayılırdı)
+        lim = max(self.GRADE_GAP, 1.5 * 6.0 / max(1, int(self.cfg.get("fps", 3) or 3)))
+        fresh = prev is None or len(prev[1]) != len(cells) or len(self._inv_empty) != len(cells) or now - prev[0] > lim
+        if fresh:
+            self._inv_empty = [0] * len(cells)                # (pencere yeni açıldı: boşluk sayımı baştan)
+            self._inv_since = None
+        elif self._inv_since is None:
+            self._inv_since = now
+        self._inv_last = now
+        empty, self._inv_empty = self._inv_empty, [0 if c else n + 1 for c, n in zip(cells, self._inv_empty)]
+        H, W = frame.shape[:2]
+        cw, ch = W / float(cols), H / float(rows)
+        reads = []
+        for i in range(len(cells)):
+            if cells[i]:
+                r, c = divmod(i, cols)
+                reads.append(detectors.read_grade(frame[int(r * ch):int((r + 1) * ch), int(c * cw):int((c + 1) * cw)]))
+            else:
+                reads.append((None, "yok"))
+        plv = None if fresh else self.inv.get("lv")           # bir önceki bakıştaki etiketler
+        self.inv["lv"] = [v for v, _s in reads]
+        wait = set()                                          # etiketi yeniden okunan yeni slotlar (değişmesi olağan)
+        for f in self._grade_fills:
+            if not f["done"]:
+                wait.add(f["slot"])
+                if not fresh:
+                    f["seen"] = now                           # envantere son KESİNTİSİZ bakış (bkz. _grade_match)
+            if f["lv"] is None and not f["again"] and not f["done"] and f["slot"] < len(cells) and cells[f["slot"]]:
+                f["again"] = True
+                f["lv"], f["st"] = reads[f["slot"]]
+        if not fresh:
+            n = len(cells)
+            # çanta karıştırıldı: bir slot boşaldı ya da DOLU KALAN bir slotun etiketi değişti (içindeki eşya değişti:
+            # eşya taşındı, boşalan yere iki bakış arasında yenisi girdi). Bu anlara yakın dolan slot drop sayılmaz.
+            if any(prev[1][i] and not cells[i] for i in range(n)) or (
+                    plv is not None and len(plv) == n
+                    and any(prev[1][i] and cells[i] and (i not in wait or plv[i] is not None) and plv[i] != reads[i][0]
+                            for i in range(n))):
+                self._inv_gone.append(now)
+            new = [i for i in range(n) if cells[i] and not prev[1][i] and empty[i] >= self.GRADE_EMPTY]
+            for i in new:
+                self._grade_fills.append({"t": now, "t0": prev[0], "slot": i, "lv": reads[i][0], "st": reads[i][1],
+                                          "again": False, "n": len(new), "done": False, "seen": now})
+        self._grade_match(now)
+
+    def _grade_stack(self, label):
+        """Bu eşya istiflenen (slot açmadan düşen: iksir, malzeme, meyve) bir eşya mı? Bu oturumda en az GRADE_STACK kez,
+        envanter görünürken, etiketli bir slot açmadan düştüyse öyledir; etiketli slotla her bire bir eşleşme eşiği
+        GRADE_STACK kadar yükseltir (tek bir rastlantı öğrenmeyi kalıcı durdurmasın). Pazarda + eki olmayan eşyalar
+        ve iksirler baştan bilinir (bkz. _grade_fixed)."""
+        return self._grade_fixed(label) or self._grade_none[label] >= self.GRADE_STACK * (self._grade_lab[label] + 1)
+
+    def _grade_fixed(self, label):
+        """Eşya listesine göre + seviyesi TAŞIMAYAN eşya: pazarda + eki yok ('ng') ya da iksir ('use')."""
+        v = self.itemdb.items.get(self.itemdb.resolve(label)[0]) or {}
+        return bool(v.get("ng") or v.get("use"))
+
+    def _grade_match(self, now):
+        """Yeni dolan slot ile çantama giren eşyanın satırını eşleştirir; yalnızca BİRE BİR eşleşmede seviyeyi işler
+        (kilit altında; envantere her bakışta ve her turda check_timers'tan çağrılır). Sayaçlar (grade_stats):
+        okundu = seviye işlendi · ayni = okunan seviye varsayılanla aynı · etiketsiz = slotta '+N' yok ·
+        taninmadi = etiket okunamadı · belirsiz = pencerede birden çok eşya / slot · dropsuz = satırı olmadan dolan slot
+        · tasindi = o sırada çanta karıştırıldı · seviyesiz = pazarda + seviyesi olmayan eşya · sayilmayan = slot
+        değersiz / listede olmayan / bana yazılmamış bir eşyanın · supheli = eşya daha önce slot açmadan düşmüştü.
+        Canlı deneme (11.12.2026): 14 dakikada 8 ekipman dropunun 8'i eşleşti; dokuzuncusu, pencereye aynı anda bir
+        'Apples of Moradon' satırı düştüğü için belirsiz kaldı. Bu yüzden istiflenen eşyalar ÖĞRENİLİR (bkz.
+        _grade_stack): pencerede birden çok eşya varsa onlar aday sayılmaz."""
+        st = self.grade_stats
+        if not self._grade_on():                              # ayar kapatıldı: bekleyen hiçbir şey işlenmez
+            self._grade_fills, self._grade_drops = [], []
+            return
+        # Slot, bir önceki bakıştan bu yana herhangi bir anda dolmuş olabilir: pencere geriye en az o kadar uzanır.
+        gap = lambda f: f["t"] - f.get("t0", f["t"])
+        win = lambda d, f: -max(self.GRADE_AFTER, gap(f) + 0.5) <= d["t"] - f["t"] <= self.GRADE_BEFORE
+        for f in self._grade_fills:
+            if f["done"] or now - f["t"] < self.GRADE_SETTLE:
+                continue
+            f["done"] = True
+            if any(abs(g - f["t"]) <= max(self.GRADE_MOVE, 2 * gap(f) + 0.5) for g in self._inv_gone):
+                st["tasindi"] += 1
+                for d in self._grade_drops:                   # o sıradaki satırlar 'slot açmadan düştü' diye öğrenilmez
+                    if win(d, f):
+                        d["moved"] = True
+                continue
+            ds = [d for d in self._grade_drops if not d["done"] and win(d, f)]
+            if len(ds) > 1:
+                real = [d for d in ds if not self._grade_stack(d["label"])]
+                # ('+0' etiketi, pazarda + eki görünmediği için seviyesiz sayılan ama aslında seviyeli bir eşyanın (takı)
+                # olabilir: o zaman etiket elenen eşyanındır; kalan tek adaya yazılmaz, pencere belirsiz kalır)
+                if len(real) == 1 and not (f["lv"] == 0 and any(self._grade_fixed(d["label"]) for d in ds if d is not real[0])):
+                    ds = real
+            if not ds:
+                st["dropsuz"] += 1                            # eşya satın alındı / depodan alındı / başkası verdi
+                continue
+            if any(d["t"] > f.get("seen", f["t"]) for d in ds):
+                # Satır, envantere son kesintisiz bakıştan SONRA geldi (envanter kapandı / takip duraklatıldı / kare
+                # gelmedi): o eşyanın kendi slotu görülemedi. Bu slot başka bir eşyanın olabilir (ör. az önce VIP çantadan
+                # alınan +8): seviye yazılmaz; satırlar 'slot açmadan düştü' diye de öğrenilmez.
+                st["belirsiz"] += 1
+                for d in ds:
+                    d["moved"] = True
+                continue
+            others = [g for g in self._grade_fills if g is not f and any(win(d, g) for d in ds)]
+            if len(ds) > 1 or others or f["n"] != 1:
+                st["belirsiz"] += 1
+                for d in ds:
+                    d["done"] = True
+                for g in others:
+                    g["done"] = True
+                for d in self._grade_drops:                   # iptal edilen slotların penceresindeki öteki satırlar: slotları
+                    if not d["done"] and any(win(d, g) for g in others):     # vardı, eşleştirilemedi -> 'slot açmadan
+                        d["moved"] = True                     # düştü' diye öğrenilmez
+                continue
+            d = ds[0]
+            if f["lv"] is None and f["st"] == "yok":          # etiketsiz slot açtı (istiflenen eşyanın ilki)
+                d["done"] = True
+                self._grade_none[d["label"]] += 1
+                st["etiketsiz"] += 1
+                continue
+            if self._grade_stack(d["label"]):                 # istiflenen eşyanın yanında etiketli slot doldu: drop değil
+                st["seviyesiz" if self._grade_fixed(d["label"]) else "dropsuz"] += 1
+                continue
+            d["done"] = True
+            lb = d["label"]
+            # Bu eşya, etiketli slotla eşleştiğinden DAHA ÇOK kez slot açmadan düştüyse (istiflenen eşya olabilir; bu slot
+            # başka bir eşyanın olabilir) eşleşme şüphelidir: yazılmaz, yalnızca kaydedilir. Kanıt dengelenince (bir
+            # sonraki bire bir eşleşme) ekipman olduğu anlaşılır.
+            doubt = self._grade_none[lb] > self._grade_lab[lb] + self._grade_sus[lb]
+            if doubt:
+                self._grade_sus[lb] += 1
+            if d["skip"]:                                     # slot bu eşyanın; ama değersiz / listede yok / bana yazılmadı
+                if not doubt:
+                    self._grade_lab[lb] += 1
+                st["sayilmayan"] += 1
+                continue
+            if doubt:
+                st["supheli"] += 1
+                continue
+            self._grade_lab[lb] += 1
+            if f["lv"] is None:
+                st["taninmadi"] += 1
+                continue
+            if (self.itemdb.items.get(self.itemdb.resolve(d["label"])[0]) or {}).get("ng"):
+                st["seviyesiz"] += 1
+                continue
+            try:
+                new = self.set_grade(d["ts"], self._disp(d["nk"]), d["label"], f["lv"])
+            except ValueError:                                # eşya listede yok / drop bu arada elle değiştirildi
+                st["islenemedi"] += 1
+                continue
+            if new != d["label"]:
+                st["okundu"] += 1
+                self.grade_new.append(self.itemdb.resolve(new))
+            else:
+                st["ayni"] += 1
+        keep = []
+        for d in self._grade_drops:
+            if now - d["t"] <= self.GRADE_KEEP:
+                keep.append(d)
+            elif not d["done"] and not d.get("moved") and self._inv_since is not None \
+                    and self._inv_since <= d["t"] - self.GRADE_BEFORE \
+                    and self._inv_last >= d["t"] + self.GRADE_AFTER \
+                    and not any(abs(g - d["t"]) <= self.GRADE_MOVE + self.GRADE_AFTER for g in self._inv_gone):
+                # envanter görünürken slot açmadan düştü. Çanta karıştırılırken düşen eşya sayılmaz: az önce boşalan
+                # slota giren ekipman da 'yeni doldu' görünmez.
+                self._grade_none[d["label"]] += 1
+        self._grade_drops = keep
+        self._grade_fills = [f for f in self._grade_fills if now - f["t"] <= self.GRADE_KEEP]
+        self._inv_gone = [g for g in self._inv_gone if now - g <= 2 * self.GRADE_KEEP]
 
     def _inv_eta(self, now, free):
         """Envanterin dolmasına kalan süre (sn) — son 30 dakikadaki net slot artışına göre; artmıyorsa None.
@@ -1759,6 +2036,7 @@ class Tracker(object):
         with self.lock:
             if not self.ended:
                 self._recon_fix(now)
+                self._grade_match(now)                        # (5.2) envanter kapansa da bekleyen eşleşmeler karara bağlanır
             for nk, g in self.genie.items():
                 if g["stopped"] and not g["alarmed"] and now - g["stopped"] >= mins * 60:
                     g["alarmed"] = True
@@ -2751,6 +3029,7 @@ class Tracker(object):
             # (5.0: kafes = ızgaranın tutan ayraç çizgileri [dikey, yatay]; açık envanterde [6, 3] · gorulmus = bu oturumda
             # açık görüldü · kapali_* = envanterin kapalı kaldığı aralıklar: kaç kez, toplam dakika, o sürelerde cüzdandaki
             # değişim ve satırlardan sayılan coin)
+            "seviye": dict(self.grade_stats),            # 5.2: + seviyesini envanterden okuma sayaçları (bkz. _grade_match)
             "envanter": {"dolu": s["inv"]["used"], "toplam": s["inv"]["total"], "gorunur": s["inv"]["visible"],
                          "dolmasina_dk": round(s["inv"]["eta"] / 60.0) if s["inv"].get("eta") else None,
                          "kafes": s["inv"].get("grid"), "gorulmus": bool(s["inv"].get("seen")),

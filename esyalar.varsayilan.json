@@ -526,6 +526,14 @@
   {
    "aliases": [],
    "junk": false,
+   "name": "Glacier Resistance Potion",
+   "price": 0,
+   "track": false,
+   "valuable": false
+  },
+  {
+   "aliases": [],
+   "junk": false,
    "name": "Glave",
    "price": 44449,
    "track": false,

@@ -93,6 +93,7 @@ async function poll() {
     S = s;
     scope = s.scope || 'me';
     if (Date.now() > fLock) fFilter = s.feed_filter || 'all';
+    if (Date.now() > sLock) dSort = s.drops_sort || '';
     if (Date.now() > dLock) detail = !!s.live_detail;
     if (s.items) { ITEMS = s.items; FEED = s.feed || []; VFEED = s.vfeed || []; iv = s.s.iv; }
     if (!s.s) { ITEMS = []; FEED = []; VFEED = []; iv = null; }
@@ -159,6 +160,17 @@ function render() {
 // ------------------------------------------------------------------ ortak hesaplar
 const mine = () => scope !== 'party';
 function people() { return ITEMS.filter(p => !mine() || p.me); }
+// Drop'lar tablosunun sıralaması (5.2): başlığa tıklanan sütuna göre. Kişiler de aynı sütuna göre dizilir (ad / eşya
+// adedi / toplam); 'Birim' yalnızca satırları sıralar. Coin satırı kişinin altında hep ilk sıradadır.
+function dOrder(list, ppl) {
+  const k = dSort.slice(0, -1), dir = dSort.slice(-1) === '+' ? 1 : -1;
+  const f = (ppl ? { label: p => p.who, n: p => +p.total || 0, value: p => +p.value || 0 }
+    : { label: r => r.label, n: r => +r.n || 0, price: r => +r.price || 0, value: r => +r.value || 0 })[k];
+  if (!f) return list;
+  const cmp = (a, b) => { const x = f(a), y = f(b); return (typeof x === 'string' ? x.localeCompare(y, 'tr') : x - y) * dir; };
+  if (ppl) return list.slice().sort(cmp);
+  return list.filter(r => r.kind === 'coin').concat(list.filter(r => r.kind !== 'coin').sort((a, b) => cmp(a, b) || a.label.localeCompare(b.label, 'tr')));
+}
 // Düşme oranı (5.1): bir eşya kaç mobda bir düşüyor ('Ben' görünümünde yalnızca senin aldıkların). Değerliler önce.
 function dropRates(n) {
   const m = {};
@@ -256,7 +268,7 @@ const PAGES = {};
 // durum şeridi (can, parti, envanter; istenirse ayrıntı kartları).
 // Sayfa bölümlere ayrılır; her bölüm yalnızca KENDİ içeriği değişince yeniden yazılır (saat her saniye değişse de akışın
 // kaydırma konumu, satır animasyonları ve o anda basılan düğme tıklaması bozulmaz).
-let fFilter = 'all', fLock = 0, detail = false, dLock = 0;
+let fFilter = 'all', fLock = 0, detail = false, dLock = 0, dSort = '', sLock = 0;      // dSort: Drop'lar tablosunun sıralaması ('n-' = adet, azalan)
 const FEED_TABS = [['all', 'Tümü'], ['items', 'Eşyalar'], ['valuable', 'Değerli']];
 const GRADE = /^(.*?)\s*\(\+\s*(\d{1,2})\s*\)$/;     // 'Raptor (+7)': kullanıcının + seviyesiyle işaretlediği drop (işaretsiz drop +1 sayılır)
 const DROPS = new Map();                             // 'Son droplar' satır anahtarı -> satır (tıklayınca + seviyesi penceresi)
@@ -529,8 +541,10 @@ PAGES.canli = {
       h += '</div><div class="card" style="flex:1 1 260px"><div style="display:flex;justify-content:space-between;align-items:baseline;margin-bottom:10px"><span class="ct">Envanter</span><span class="mut">' + (inv.seen && inv.visible ? inv.used + ' / ' + inv.total : '—') + '</span></div>';
       if (!x.inv_on) h += '<div class="mut" style="font-size:13px">Envanter takibi kapalı.</div>';
       else if (inv.seen && inv.visible) {
-        h += '<div class="inv">';
-        for (let i = 0; i < inv.total; i++) h += '<i class="' + (i < inv.used ? 'f' : '') + '"></i>';
+        h += '<div class="inv"' + (+inv.cols > 0 && +inv.cols !== 7 ? ' style="grid-template-columns:repeat(' + (+inv.cols) + ',minmax(0,1fr))"' : '') + '>';
+        // 5.2: gerçek düzen (hangi slot dolu) ve slotun köşesindeki + seviye; bilgi yoksa eskisi gibi yalnızca sayı
+        const cells = inv.cells && inv.cells.length === inv.total ? inv.cells : null, lvs = inv.lv || [];
+        for (let i = 0; i < inv.total; i++) h += '<i class="' + ((cells ? cells[i] : i < inv.used) ? 'f' : '') + '">' + (cells && cells[i] && lvs[i] != null ? '+' + lvs[i] : '') + '</i>';
         h += '</div><div class="mut" style="font-size:12.5px;margin-top:10px">' + (inv.total - inv.used) + ' boş slot' + (inv.eta ? ' · bu hızla ~' + Math.max(1, Math.round(inv.eta / 60)) + ' dk sonra dolar' : '') + '</div>';
       } else h += '<div class="mut" style="font-size:13px">' + (inv.seen ? 'Envanter penceresi kapalı; açılınca okunur.' : 'Envanter penceresini oyunda açık tut.') + '</div>';
       h += '</div></div>';
@@ -628,7 +642,7 @@ PAGES.droplar = {
     el.innerHTML = '<div class="tiles" id="dp-tiles"></div><div class="g2"><div class="card flush"><div class="ch"><div id="dchips" style="display:flex;flex-wrap:wrap;gap:6px"></div><div class="grow"></div>' +
       '<input class="in" id="dsearch" placeholder="Eşya veya kişi ara" style="width:150px" aria-label="Ara"><span id="dscope"></span></div><div id="dtable"></div></div>' +
       '<div class="col"><div class="card" id="dp-top"></div><div class="card" id="dp-rate"></div><div class="card" id="dp-who"></div></div></div>' +
-      '<p class="hint">Bir eşyaya tıkla: fiyat ver, türünü seç (Değerli · Kazanç dışı · Değersiz) ya da yanlış okunmuş adı doğru eşyaya bağla. Kişi adına tıkla: başka bir kişiyle birleştir.</p>';
+      '<p class="hint">Sütun başlığına tıkla: tabloyu o sütuna göre sırala. Bir eşyaya tıkla: fiyat ver, türünü seç (Değerli · Kazanç dışı · Değersiz) ya da yanlış okunmuş adı doğru eşyaya bağla. Kişi adına tıkla: başka bir kişiyle birleştir.</p>';
     $('#dsearch').value = dSearch;
     $('#dsearch').oninput = e => { dSearch = e.target.value; this.update(); };
     fresh('dp-'); delete html.dchips; delete html.dtable; delete html.dscope;
@@ -650,10 +664,12 @@ PAGES.droplar = {
       tile('Tanınmayan', fInt(cnt.unknown), cnt.unknown ? 'tıklayıp listeye ekle' : 'hepsi listede'));
     put($('#dchips'), [['all', 'Tümü'], ['valuable', 'Değerli'], ['normal', 'Normal'], ['track', 'Kazanç dışı'], ['unknown', 'Tanınmayan']].map(([k, t]) =>
       '<button class="chip' + (dFilter === k ? ' on' : '') + '" data-act="dfilter" data-v="' + k + '">' + t + ' <b>' + (cnt[k] || 0) + '</b></button>').join(''));
-    let h = '<table class="t"><thead><tr><th>Karakter / drop</th><th class="r">Adet</th><th class="r">Birim</th><th class="r">Toplam</th>' + (tlOn ? '<th class="r">TL</th>' : '') + '</tr></thead><tbody>';
+    const sk = dSort.slice(0, -1), th = (k, t, r, ok) => '<th class="srt' + (r ? ' r' : '') + (sk === k && !ok ? ' on' : '') + '" data-act="dsort" data-v="' + k + '" title="Bu sütuna göre sırala (bir daha tıkla: ters sıra; üçüncüde uygulamanın sırası)">' +
+      t + (sk === k && !ok ? ' <span class="ar">' + (dSort.slice(-1) === '+' ? '▲' : '▼') + '</span>' : '') + '</th>';
+    let h = '<table class="t"><thead><tr>' + th('label', 'Karakter / drop') + th('n', 'Adet', 1) + th('price', 'Birim', 1) + th('value', 'Toplam', 1) + (tlOn ? th('value', 'TL', 1, 1) : '') + '</tr></thead><tbody>';
     let any = false;
-    for (const p of people()) {
-      const rows = p.rows.filter(r => (r.kind === 'coin' ? dFilter === 'all' && !q : (dFilter === 'all' || r.kind === dFilter) && (!q || r.label.toLowerCase().includes(q) || p.who.toLowerCase().includes(q))));
+    for (const p of dOrder(people(), true)) {
+      const rows = dOrder(p.rows).filter(r => (r.kind === 'coin' ? dFilter === 'all' && !q : (dFilter === 'all' || r.kind === dFilter) && (!q || r.label.toLowerCase().includes(q) || p.who.toLowerCase().includes(q))));
       if (!rows.length && (dFilter !== 'all' || q)) continue;
       any = true;
       h += '<tr class="who clk" data-act="person" data-v="' + esc(p.who) + '"><td>' + esc(p.who) + (p.me ? ' <span class="mut" style="font-weight:400">(sen)</span>' : '') + '</td><td class="r mut" style="font-weight:400">' + (p.total ? p.total + ' eşya' : '') + '</td><td></td><td class="r num gold">' + (p.value ? fCoin(p.value) : '') + '</td>' +
@@ -899,7 +915,7 @@ const SET = [
   ['Envanter', 'Doluluk ve altın', [
     ['Envanter ve altın', [
       ['inv_enabled', 'Envanteri izle', 'envanter penceresi oyunda açık kalmalı', 'bool'], ['inv_free', 'Kaç boş slot kalınca uyarsın', '0 = tamamen dolunca', 'int'],
-      ['inv_warn_min', 'Dolmadan kaç dk önce haber versin', '0 = kapalı; Telegram\'a bilgi olarak gider', 'int'], ['gold_enabled', 'Envanterdeki altını oku', 'net bakiye değişimi', 'bool'],
+      ['inv_warn_min', 'Dolmadan kaç dk önce haber versin', '0 = kapalı; Telegram\'a bilgi olarak gider', 'int'], ['inv_grade', '+ seviyesini envanterden oku', 'kendi dropun düşünce yeni dolan slotun köşesindeki +N okunur (envanter açıkken; emin değilse dokunmaz)', 'bool'], ['gold_enabled', 'Envanterdeki altını oku', 'net bakiye değişimi', 'bool'],
       ['recon_fix', 'Kaçan coin’i cüzdandan tamamla', 'satırı mesaj kutusundan okunamayan coin, envanterdeki altın artışından eklenir (envanter açıkken)', 'bool']]]]],
   ['Masraf', 'Genie, Magic Hammer ve iksirler', [
     ['Masraf hesabı', [
@@ -1174,13 +1190,60 @@ function renderSmall() {
 }
 
 // ------------------------------------------------------------------ rapor
+// Durdurunca açılan pencere (5.2): önce sonuç (kazanç, saatlik hız, net, mob), sonra nereden geldiği, en sonda yalnızca
+// dikkat gerektirenler. Metin raporun tamamı 'Bütün ayrıntılar' altında durur (5.1'e kadar pencere yalnızca o metindi).
+function repSummary(q) {
+  const tlOn = tlOf(1) != null, me = q.me || {}, pa = q.party || {}, mb = q.mobs || {}, c = q.cost, tl = v => (tlOn && v ? ' · ' + tlTxt(v) : '');
+  let h = '<div class="mut" style="margin:-6px 0 12px">' + [q.spot ? '<b style="color:var(--fg)">' + esc(q.spot) + '</b>' : '', esc(q.start) + ' – ' + esc(String(q.end).slice(-5)), dur(q.dur) + ' farm'].filter(Boolean).join(' · ') + '</div>';
+  h += '<div class="tiles">' +
+    tile('Kazancın', fCoin(me.total), tlTxt(me.total) || 'coin + drop', 'main') +
+    tile('Saatte', me.total_h ? '~' + fCoin(me.total_h) : '—', me.total_h ? 'sadece coin ~' + fCoin(me.coin_h) : q.dur < 120 ? 'süre 2 dakikadan kısa' : 'kazanç yok') +
+    // (fTL eksi tutarı '0' yazar: masraf kazançtan büyükse işaret ayrıca konur — Canlı'daki net karosu gibi)
+    (c ? tile('Masraf düşülünce', c.net != null ? (c.net < 0 ? '−' : '') + fCoin(Math.abs(c.net)) : '—', c.net_tl != null ? '≈ ' + (c.net_tl < 0 ? '−' : '') + fTL(Math.abs(c.net_tl)) + ' ₺ net' : 'masraf ≈ ' + fTL(c.tl) + ' ₺') : '') +
+    tile('Kesilen mob', mb.n ? fInt(mb.n) : '—', mb.n && mb.per_h ? 'saatte ' + fInt(mb.per_h) : '') +
+    (q.gold_net != null ? tile('Altın net', (q.gold_net >= 0 ? '+' : '−') + fCoin(Math.abs(q.gold_net)), 'cüzdandaki değişim') : '') +
+    (!q.solo ? tile('Parti toplamı', fCoin(pa.total), pa.total_h ? 'saatte ~' + fCoin(pa.total_h) : '') : '') + '</div>';
+  // sol: kazanç nereden geldi
+  const mx = Math.max(me.coin || 0, q.top.length ? q.top[0].value : 0, 1), pct = v => me.total > 0 ? ' · %' + Math.round(v / me.total * 100) : '';
+  let a = '<div class="ct">Kazanç nereden geldi</div>' +
+    // (ikinci karakterim varsa 'coin'im onun tahmini payını da içerir: 'yerden toplanan' ve 'mob başı' o tutarı anlatmaz)
+    barRow('Coin <span class="mut">(' + (q.alts && q.alts.length ? 'topladığın ' + fCoin(q.coin_own) + ' + ikinci karakterinin tahmini payı' : 'yerden toplanan' + (mb.coin_per ? ' · mob başı ' + fInt(mb.coin_per) : '')) + ')</span>', '<b style="color:var(--fg);font-weight:600">' + fCoin(me.coin) + '</b>' + pct(me.coin), (me.coin || 0) / mx * 100, 'var(--line2)');
+  for (const t of q.top) a += barRow(esc(t.label) + (t.valuable ? ' <span class="tag valuable">' + KIND.valuable + '</span>' : ''),
+    t.n + ' adet · <b style="color:var(--fg);font-weight:600">' + fCoin(t.value) + '</b>' + pct(t.value), t.value / mx * 100);
+  if (q.top_rest && q.top_rest.n) a += '<div class="mut" style="font-size:12.5px">ve ' + q.top_rest.n + ' eşya daha: ' + fCoin(q.top_rest.value) + '</div>';
+  if (!q.top.length) a += '<div class="mut" style="font-size:13px">' + (q.drops ? 'Düşen ' + q.drops + ' eşyanın hiçbirinin fiyatı yok.' : 'Bu oturumda sana drop düşmedi.') + '</div>';
+  if (q.track_value) a += '<div class="mut" style="font-size:12.5px;margin-top:6px">Kazanç dışı eşyalar: ' + fCoin(q.track_value) + ' (kazanca katılmadı)</div>';
+  // sağ: değerli droplar, parti, masraf
+  let b = '';
+  if (q.valuable && q.valuable.length) b += '<div class="card"><div class="ct">Değerli droplar <span class="mut" style="font-weight:400">· ' + q.valuable_n + '</span></div>' +
+    q.valuable.map(v => '<div class="replist l"><span class="mut num">' + esc(v.t) + '</span><span>' + esc(v.label) + (q.solo || v.me ? '' : ' <span class="mut">· ' + esc(v.who) + '</span>') + '</span></div>').join('') +
+    (q.valuable_n > q.valuable.length ? '<div class="mut" style="font-size:12.5px">son ' + q.valuable.length + ' tanesi gösteriliyor</div>' : '') + '</div>';
+  if (q.people && q.people.length > 1) {
+    const ppl = q.people.slice().sort((x, y) => y.value - x.value), pm = Math.max(ppl[0].value, 1);
+    b += '<div class="card"><div class="ct">Parti</div>' + ppl.map(p => barRow(esc(p.who) + (p.me ? ' <span class="mut">(sen)</span>' : ''), (p.n ? p.n + ' eşya · ' : '') + '<b style="color:var(--fg);font-weight:600">' + fCoin(p.value) + '</b>', p.value / pm * 100, p.me ? 'var(--gold)' : 'var(--line2)')).join('') + '</div>';
+  }
+  if (c && c.rows.length) b += '<div class="card"><div class="ct">Masraf <span class="mut" style="font-weight:400">· ≈ ' + fTL(c.tl) + ' ₺</span></div>' +
+    c.rows.map(r => '<div class="replist"><span>' + esc(r.label) + ' <span class="mut">· ' + (r.k === 'genie' ? dur(r.n) : r.n + ' adet') + '</span></span><span class="mut num">' + (r.tl != null ? fTL(r.tl) + ' ₺' : r.coin != null ? fCoin(r.coin) : '—') + '</span></div>').join('') + '</div>';
+  h += '<div class="' + (b ? 'g2' : '') + '"><div class="card">' + a + '</div>' + (b ? '<div class="col">' + b + '</div>' : '') + '</div>';
+  // dikkat: yalnızca varsa
+  const ev = q.events || {}, uyari = (q.warn || []).length || (ev.rows || []).length;
+  if (uyari) h += '<div class="card repwarn" style="margin-top:12px"><div class="ct">Dikkat</div>' +
+    (ev.rows && ev.rows.length ? '<div class="mut" style="font-size:13px;margin-bottom:6px">Olaylar: ' + esc(ev.text) + '</div>' + ev.rows.map(r => '<div class="replist l"><span class="mut num">' + esc(r[0]) + '</span><span>' + esc(r[1]) + '</span></div>').join('') : '') +
+    (q.warn || []).map(t => '<div class="repnote">' + esc(t) + '</div>').join('') + '</div>';
+  else h += '<div class="mut" style="font-size:13px;margin-top:12px">Uyarı yok: oturum boyunca kaçan satır ya da sorun görülmedi.</div>';
+  return h;
+}
 async function showReport() {
   let j;
   try { j = await get('/api/report_text'); } catch (e) { return; }
   if (!j.text) return;
-  modal('<h2>Oturum raporu</h2><pre id="rep">' + esc(j.text) + '</pre><div class="mut" style="font-size:13px;margin:8px 0 14px">Kaydedildi: Raporlar\\' + esc(j.name) + ' (.txt · .html · .csv) · Geçmiş sayfasına eklendi</div>' +
-    '<div style="display:flex;flex-wrap:wrap;gap:8px"><button class="btn gold" data-act="close">Tamam</button><button class="btn" id="rep-copy">Kopyala</button><button class="btn ghost" data-act="repview">Ayrıntılı rapor</button><button class="btn ghost" data-act="open" data-v="reports">Klasörü aç</button></div>', true);
+  let ozet = '';
+  try { ozet = j.sum ? repSummary(j.sum) : ''; } catch (e) { report('rapor özeti', e); }
+  modal('<h2>Oturum özeti</h2>' + ozet + '<details class="repraw"' + (ozet ? '' : ' open') + '><summary>Bütün ayrıntılar (metin rapor)</summary><pre id="rep">' + esc(j.text) + '</pre></details>' +
+    '<div class="mut" style="font-size:13px;margin:10px 0 14px">Kaydedildi: Raporlar\\' + esc(j.name) + ' (.txt · .html · .csv) · Geçmiş sayfasına eklendi</div>' +
+    '<div style="display:flex;flex-wrap:wrap;gap:8px"><button class="btn gold" data-act="close">Tamam</button><button class="btn" id="rep-copy">Metni kopyala</button><button class="btn ghost" data-act="repview">Ayrıntılı rapor</button><button class="btn ghost" data-act="open" data-v="reports">Klasörü aç</button></div>', true);
   $('#rep-copy').onclick = () => { navigator.clipboard.writeText(j.text).then(() => toast('Kopyalandı')); };
+  const d = $('#modal .dlg'); if (d) d.scrollTop = 0;      // (pencere açılınca alttaki düğme odaklanır: özet baştan görünsün)
 }
 // Ayrıntılı (html) rapor uygulamanın İÇİNDE açılır. 4.15'e kadar yeni pencerede açılıyordu: Edge bunu uygulama
 // penceresi yerine sekmeli, adres çubuklu normal bir tarayıcı penceresinde açtığı için uygulama görev çubuğunda
@@ -1204,7 +1267,13 @@ const ACT = {
   async resume_drop() { await act('resume_drop'); iv = null; },
   pause: () => act('pause'), ack: () => act('ack'), report: showReport, close: closeModal,
   async scope(v) { scope = v; await act('scope', { scope: v }); render(); },
-  dfilter(v) { dFilter = v; PAGES.droplar.update(); }, ifilter(v) { iFilter = v; PAGES.esyalar.draw(); },
+  dfilter(v) { dFilter = v; PAGES.droplar.update(); },
+  // Drop'lar tablosu: başlığa tıkla -> o sütuna göre sırala (sayılar önce büyükten küçüğe, ad önce A'dan Z'ye); bir daha -> ters; üçüncü -> kapalı
+  dsort(v) {
+    const ilk = v === 'label' ? '+' : '-', ters = ilk === '+' ? '-' : '+';
+    dSort = dSort === v + ilk ? v + ters : dSort === v + ters ? '' : v + ilk;
+    sLock = Date.now() + 2500; act('drops_sort', { v: dSort }); PAGES.droplar.update();
+  }, ifilter(v) { iFilter = v; PAGES.esyalar.draw(); },
   ffilter(v) { fFilter = v; fLock = Date.now() + 2500; act('feed_filter', { v }); render(); },      // 'Son droplar': Tümü / Eşyalar / Değerli
   gbdlg: () => gbDialog(), goto(v) { closeModal(); location.hash = '#/' + v; },
   goal: () => goalDialog(), efilter(v) { eFilter = v; PAGES.olaylar.update(); },

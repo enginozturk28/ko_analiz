@@ -111,6 +111,10 @@ if info:
               [k for k in ("main_name", "party_members", "party_source", "ref_party", "sched_start", "call_method") if k in cfg])
         check("5.1 arayüzü: ikinci karakterim, masraf yapan üyeler ve düşme oranı exe'de var", "Bu benim ikinci karakterim" in js
               and "Masraf yapan üyeler" in js and "dropRates" in js and "my_chars" in cfg)
+        check("5.2: + seviyesini envanterden okuma exe'de var (ayar ve arayüz)", cfg.get("inv_grade") is True and "inv_grade" in js)
+        check("5.2: envanter çizimi gerçek düzeni kullanır (arayüzde inv.cells)", "inv.cells" in js)
+        check("5.2: Drop'lar sıralaması ve oturum özeti exe'de var", cfg.get("drops_sort") in ("", "label+", "label-", "n+", "n-", "price+", "price-", "value+", "value-") and "dsort" in js and "repSummary" in js,
+              repr(cfg.get("drops_sort")))              # (değer kullanıcının son seçimidir: '' olması beklenmez)
         for komut in ({"a": "alt", "name": "x", "on": True}, {"a": "cost_member", "name": "x", "free": True}):
             try:
                 r = call(info, action=komut)

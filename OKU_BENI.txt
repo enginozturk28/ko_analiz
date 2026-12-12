@@ -1,5 +1,57 @@
-KO TAKIP v5.1 - kullanim
+KO TAKIP v5.2 - kullanim
 ========================
+
+5.2 OZET
+- Dusen esyanin + seviyesi artik envanterden kendiliginden okunur: 'Composite Bow' dustugunde envanterinde +4 olarak
+  duruyorsa drop 'Composite Bow (+4)' diye sayilir ve o seviyenin fiyatiyla degerlenir.
+- Canli sayfasindaki envanter cizimi artik cantanin GERCEK duzenini gosterir: hangi slot dolu, hangisi bos ve dolu
+  slotun kosesinde okunan '+N'. (5.1'e kadar yalnizca sayi biliniyordu; bos kutular hep sonda ciziliyordu.)
+- Drop'lar tablosu sutun basligina tiklanarak siralanir (Karakter / drop, Adet, Birim, Toplam): ilk tik buyukten
+  kucuge, ikinci tik ters, ucuncu tik uygulamanin kendi sirasi. Secim hatirlanir.
+- Durdurunca acilan pencere artik 'Oturum ozeti': ustte kazanc, saatlik hiz, masraf dusulunce kalan ve kesilen mob;
+  altta kazancin nereden geldigi (coin ve en cok kazandiran esyalar), degerli droplar, parti ve yalnizca DIKKAT
+  gerektirenler (kacmis olabilecek satirlar, fiyati olmayan / taninmayan esyalar). Metin raporun tamami pencerede
+  'Butun ayrintilar' altinda durur; kaydedilen dosyalar (.txt / .html / .csv) ayni duzende. Tek fark: ikinci
+  karakterin varsa metin rapordaki 'sadece coin' hizi artik onun tahmini payini da icerir (kazancla ayni taban).
+  Parti durdurmadan once dagilmis olsa da ozet parti oturumu olarak cizilir; masraf kazanctan buyukse net eksi gorunur.
+- SENIN YAPMAN GEREKEN: yok. Envanter penceresi acikken calisir; kapaliyken eskisi gibi varsayilan seviye sayilir.
+
+5.2 YENILIK (+ SEVIYESINI ENVANTERDEN OKUMA)
+- Oyun, drop satirinda esyanin + seviyesini yazmaz; seviye yalnizca envanterde, slotun sol ust kosesinde gorunur.
+  5.1'e kadar her drop esyanin varsayilan seviyesinde sayiliyor, gercegi ancak akista elle isaretlenebiliyordu.
+- Artik: SENIN drop satirin sayildiginda envanterde o sirada TEK bir slot yeni dolduysa, o slotun kosesindeki '+N'
+  okunur ve dropa islenir. Karar yaklasik 7 saniye sonra verilir: drop akista once varsayilan seviyeyle gorunur,
+  sonra '(+N)' olur. Degerli esyada o seviyenin fiyati tanimli degilse piyasadan sorulur (elle isaretlemedeki gibi).
+- Emin olunmayan her durumda HICBIR SEY yapilmaz (varsayilan seviye kalir; elle isaretleme yerindedir): ayni anda iki
+  slot dolduysa, ayni anda iki dropun varsa, envanter kapaliysa, etiket taninmadiysa, slot yalnizca bir an bos
+  gorunup geri geldiyse.
+- Cantada yer acmak (esyalari VIP cantaya / depoya atmak, satmak) taramayi BOZMAZ: bosalan slot bir olay degildir,
+  yalnizca yeniden dolabilecek yer olur. Esyayi canta icinde tasirsan (bir slot bosaldi, ayni anda biri doldu) bu
+  drop sayilmaz. Tam o birkac saniyede dusen esya varsayilan seviyede kalir (emin olunamadigi icin dokunulmaz).
+- Istiflenen esyalar (slot acmadan dusenler: meyve, malzeme, iksir) oturum icinde ogrenilir: uc kez slot acmadan
+  dusen esya artik seviye adayi sayilmaz. Boylece ekipmanla ayni saniyede boyle bir esya dusse de ekipmanin
+  seviyesi okunur.
+- Cantana giren HER esya hesaba katilir ('<adin> got X' ve 'Picked up X' satirlari): 'Degersiz' isaretli ya da listede
+  olmayan bir esya slot actiginda o slotun seviyesi ayni anda dusen baska dropuna YAZILMAZ. Dolu bir slotun etiketi
+  degistiyse (esya tasindi, bosalan yere yenisi girdi) o an da 'canta karistirildi' sayilir. Daha once slot acmadan
+  dusmus bir esyaya ilk etiketli eslesmede yazilmaz; ikincisinde yazilir. Bu kurallar derleme oncesi bagimsiz bir
+  kod incelemesinin buldugu 'yanlis dropa seviye yazma' yollarini kapatir (11.12.2026).
+- Dropun kendi slotu gorulmeden envanter kapanir ya da takip duraklatilirsa, az once dolan baska bir slotun (or. VIP
+  cantadan alinan esya) seviyesi o dropa YAZILMAZ. Ayni anda birkac esya dusup pencere belirsiz kaldiysa o esyalar
+  'slot acmadan dustu' diye ogrenilmez (12.12.2026, ucuncu inceleme).
+- Yalnizca bu bilgisayardaki karakterin droplari: partideki diger uyenin (ikinci karakterin dahil) envanteri gorunmez.
+- Etiket, oyunun tam renkleriyle (beyaz / sari / mor) ayrilip rakam kaliplariyla birebir karsilastirilir; Tesseract
+  kullanilmaz. Kaliplar arayuz olcegi 1.0 icindir: baska olcekte etiket 'taninmadi' olur ve dropa dokunulmaz.
+- Olcum (10.12.2026): 40 dakikalik oturumda 27 ekipman dropunun 26'sinda 1,3 saniye icinde tam bir slot doldu;
+  drop satiri olmadan dolan slot gorulmedi. 10 dakikalik kayitta varsayilan seviyede sayilan Composite Bow'un
+  slotunda '+4' yaziyordu; kayit yeniden oynatildiginda yalnizca o drop degisti.
+- Canli deneme (11.12.2026, tek basina 25 dakika): 11 ekipman dropunun 9'u eslesti (4'une +5 / +6 islendi, 5'i
+  zaten +1'di); biri ayni saniyede 'Apples of Moradon' dustugu icin, biri esyalar VIP cantaya atilirken dustugu
+  icin varsayilan seviyede kaldi. Yanlis yazilan seviye yok. Ilk durum yukaridaki 'istiflenen esya' kuraliyla
+  cozuldu; ikincisi bilerek boyle birakildi.
+- Ayarlar -> Envanter -> '+ seviyesini envanterden oku' (varsayilan acik). Sayaclar durum.json'da 'seviye' altinda.
+- Bilinen sinirlar: +10 ve ustunun iki basamakli yazimi gercek veride gorulmedi; degerli drop bildirimi drop aninda
+  gittigi icin seviyeyi icermez.
 
 5.1 OZET
 - Iki karakterle farm: partindeki ikinci karakterini 'benim' diye isaretleyebilirsin; droplari ve coin payi senin

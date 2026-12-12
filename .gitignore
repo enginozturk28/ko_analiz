@@ -51,3 +51,6 @@ testler/veri/
 testler/cikti/
 # OCR bileşeni paketinin üretildiği klasör (yayinla.py --tesseract-paketi; GitHub Releases'e yüklenir)
 paket_cikti/
+
+# geliştirme planı notu (yalnızca bu bilgisayarda)
+GELISTIRME_PLANI.md

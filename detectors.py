@@ -1234,6 +1234,108 @@ class SelfBars(PartyHP):
 
 
 # ---------------------------------------------------------------- envanter
+# ------------------------------------------------------------------ envanter slotundaki '+N' seviye etiketi (5.2)
+# Oyun, + seviyesi olan eşyanın (silah, zırh ...) slotunun sol üst köşesine '+N' yazar; drop satırında seviye yazmaz.
+# Yazıyı oyun kendi çizer: arayüz ölçeği 1.0'da (slot aralığı 49 piksel) rakamlar her bilgisayarda aynı piksellerdir ve
+# yazının rengi TAMDIR (beyaz / sarı / mor; kenar yumuşatması yazıdan ayrı, başka tonlardadır). Bu yüzden etiket, tam
+# renkle maskelenip rakam kalıplarıyla BİREBİR karşılaştırılarak okunur: benzerlik eşiği, öğrenme ya da Tesseract
+# gerekmez (Tesseract bu 8 piksellik rakamları okuyamıyor: 61 etiketin 9'u). Kalıplar 10.12.2026 kaydından çıkarıldı
+# (testler/veri/seviye_kayit_1): slotların sol altındaki ADET yazıları aynı yazı tipindedir ve on rakamın hepsini
+# içerir; etiketlerdeki 1, 4, 5 ve 7 onlarla piksel piksel aynıdır. Başka arayüz ölçeklerinde kalıplar tutmaz: etiket
+# 'tanınmadı' olur, seviye işlenmez (dropun varsayılan seviyesi kalır).
+GRADE_COLORS = ((255, 255, 255), (0, 255, 255), (199, 124, 200))        # BGR: beyaz, sarı, mor
+GRADE_TOL = 6
+GRADE_DIGITS = {
+    "0": (".###..", "#...#.", "#...#.", "#...##", "#...##", "#...#.", "#...#.", ".###.."),
+    "1": (".##.", "###.", ".##.", ".##.", ".##.", ".##.", ".##.", "####"),
+    "2": ("####..", "....#.", "....#.", "....#.", "...##.", "..##..", ".##...", "######"),
+    "3": ("####.", "....#", "....#", "..##.", "....#", "....#", "....#", "####."),
+    "4": ("...##.", "..###.", ".#.##.", "...##.", "#..##.", "######", "...##.", "...##."),
+    "5": ("#####", "##...", "##...", "####.", "....#", "....#", "....#", "####."),
+    "6": ("..###.", ".#....", "#.....", "#####.", "#...##", "#...##", "#...#.", ".###.."),
+    "7": ("######", "....#.", "...##.", "...#..", "..##..", "..#...", ".##...", "##...."),
+    "8": (".####.", "#...#.", "#...#.", ".###..", "#...#.", "#...##", "#...#.", ".###.."),
+    "9": (".###.", "#...#", "#...#", "#...#", ".####", "....#", "...##", "###.."),
+}
+GRADE_MAX = 15                   # (itemdb.MAX_GRADE ile aynı)
+GRADE_EXTRA = 4                  # rakam kutusunda, kalıpta olmayan en çok bu kadar piksel (alttaki simgeden karışan)
+_GRADE_TPL = []
+
+
+def _grade_templates():
+    if not _GRADE_TPL:
+        _GRADE_TPL.extend((d, np.array([[ch == "#" for ch in row] for row in rows], bool))
+                          for d, rows in sorted(GRADE_DIGITS.items()))
+    return _GRADE_TPL
+
+
+def _grade_digits(g):
+    """'+' işaretinin sağındaki 8 satırlık şerit (tam renk maskesi) -> sayı | None. İlk rakam şeridin başında olmalıdır;
+    ikinci rakam (10 ve üstü) ilkinin hemen ardından gelir.
+    Beyaz yazının altındaki simge de beyaz olabilir (gümüş balta, kalkan): simgenin tam beyaz birkaç pikseli rakamın
+    kutusuna karışır (gerçek kayıt: '+7'nin sağ alt köşesinde 2 fazladan piksel). Bu yüzden kalıbın BÜTÜN pikselleri
+    maskede bulunmalı, maskede kalıpta olmayan en çok GRADE_EXTRA piksel olabilir; birden çok kalıp uyuyorsa en az
+    fazlalığı olan, o da tek değilse hiçbiri seçilir. Parça kalıptan genişse (sağına piksel bitişmiş) okuma o rakamda biter."""
+    cols = g.any(axis=0)
+    out, i, n, limit = "", 0, g.shape[1], 4
+    while i < n and len(out) < 2:
+        if not cols[i]:
+            i += 1
+            if i > limit:
+                break
+            continue
+        j = i
+        while j < n and cols[j]:
+            j += 1
+        seg, cand = g[:, i:j], []
+        for d, t in _grade_templates():
+            w = t.shape[1]
+            if seg.shape[1] < w or (t & ~seg[:, :w]).any():
+                continue
+            extra = int((seg[:, :w] & ~t).sum())
+            if extra <= GRADE_EXTRA:
+                cand.append((extra, -w, d, w))
+        cand.sort()
+        if not cand or (len(cand) > 1 and cand[1][0] == cand[0][0]):
+            if out == "1":                                    # '+1x'in ikinci rakamı okunamadı: '+1' diye uydurulmaz
+                return None
+            break
+        _e, _w, d, w = cand[0]
+        out += d
+        if seg.shape[1] != w:                                 # sağına başka piksel bitişmiş: devamı güvenilmez
+            if out == "1":
+                return None
+            break
+        i, limit = j, j + 3
+    if not out or int(out) > GRADE_MAX:
+        return None
+    return int(out)
+
+
+def read_grade(cell):
+    """Envanter slotunun (hücre görüntüsü, BGR; ızgara hücresinin tamamı) sol üst köşesindeki '+N' etiketi.
+    Dönüş: (N | None, durum). durum: "ok" okundu · "yok" etiket yok (istiflenen eşya, + seviyesi olmayan eşya, boş
+    slot) · "taninmadi" '+' işareti var ama rakam kalıplara uymuyor (başka arayüz ölçeği / üstü örtülü)."""
+    if cell is None or getattr(cell, "ndim", 0) != 3 or cell.shape[0] < 20 or cell.shape[1] < 34:
+        return None, "yok"
+    a = cell[:20, :34].astype(np.int16)
+    found = False
+    for col in GRADE_COLORS:
+        m = np.abs(a - np.array(col, np.int16)).max(axis=2) <= GRADE_TOL
+        if int(m.sum()) < 12:
+            continue
+        for y in range(6, 15):
+            for x in range(1, 8):
+                # '+' işaretinin yatay çizgisi: tam 7 piksel; üstü ve altı bu renkte boştur (dikey çizgi başka tondadır)
+                if not m[y, x:x + 7].all() or m[y, x - 1] or m[y, x + 7] or m[y - 1, x:x + 7].any() or m[y + 1, x:x + 7].any():
+                    continue
+                found = True
+                v = _grade_digits(m[y - 4:y + 4, x + 8:x + 26])
+                if v is not None:
+                    return v, "ok"
+    return None, ("taninmadi" if found else "yok")
+
+
 class InventoryReader(object):
     """Ana envanter ızgarasındaki (varsayılan 7 sütun x 4 satır) dolu/boş slotları piksel ölçerek sayar.
     Boş slot: neredeyse siyah. Dolu slot: gri çerçeve + simge (koyu eşyalarda bile çerçeve görünür).

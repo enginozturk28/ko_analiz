@@ -18,7 +18,7 @@ try:
 except Exception:
     pass
 
-VERSION = "5.1"
+VERSION = "5.2"
 # Deneme derlemesinin etiketi (5.0): yayınlanmış sürümle karıştırılmasın diye arayüzde sürümün yanında ve durum.json'da
 # görünür. Sürüm numarası DEĞİŞMEZ (güncelleme denetimi yayınlanan sürümü yine önerir). Yayınlanan sürümde boştur:
 # yayinla.py sürümü yazarken boşaltır.
@@ -100,6 +100,7 @@ DEFAULT_CONFIG = {
     "inv_warn_min": 10,         # envanter şu kadar dakika içinde dolacaksa önceden haber ver (0 = kapalı)
     "auto_follow": True,        # parti paneli / envanter oyunda taşınırsa bölgeyi yeniden bul
     "inv_enabled": True, "inv_free": 0, "inv_cols": 7, "inv_rows": 4, "inv_msg": False,
+    "inv_grade": True,          # 5.2: kendi dropunun + seviyesini envanterden oku (yeni dolan slotun köşesindeki '+N')
     "inv_keywords": "inventory is full|inventory full|not enough space|cannot carry|can't carry|bag is full",
     "valuable_enabled": True, "valuable_scope": "all",
     "shots_enabled": True, "shots_valuable": True,
@@ -161,6 +162,7 @@ DEFAULT_CONFIG = {
     "tg_buttons": True,             # Telegram bildirimlerinin altında hazır düğmeler
     "live_detail": False,           # Canlı sayfasında durum şeridinin altındaki ayrıntı kartları açık mı
     "scope": "me",
+    "drops_sort": "",           # Drop'lar tablosunun sıralaması (başlığa tıklanır): '' = uygulamanın sırası | bkz. DROPS_SORT
     "feed_filter": "all",       # Canlı sayfasındaki 'Son droplar': all = hepsi | items = yalnızca eşyalar | valuable = yalnızca değerli
     "spot": "",
     "spots": "",            # kayıtlı spot adları, virgülle
@@ -227,6 +229,8 @@ def load_config(path):
     return normalize_config(cfg)
 
 
+# Drop'lar tablosu: sütun + yön ('+' artan, '-' azalan)
+DROPS_SORT = ("", "label+", "label-", "n+", "n-", "price+", "price-", "value+", "value-")
 _LIMITS = {"self_hp_threshold": (1, 90), "freeze_sec": (15, 600), "inv_warn_min": (0, 120), "fps": (1, 6), "genie_minutes": (1, 120), "inv_free": (0, 20), "inv_cols": (1, 12), "inv_rows": (1, 10),
            "hp_threshold": (1, 99), "hp_seconds": (0, 120),
            "autosave_min": (1, 120), "market_minutes": (15, 240),
@@ -338,6 +342,8 @@ def normalize_config(cfg):
         cfg["scope"] = "me"
     if cfg.get("feed_filter") not in ("all", "items", "valuable"):
         cfg["feed_filter"] = "all"
+    if cfg.get("drops_sort") not in DROPS_SORT:
+        cfg["drops_sort"] = ""
     if cfg.get("overlay_pos") not in ("sol-ust", "sol-orta", "sol-alt", "sag-ust", "sag-orta", "sag-alt"):
         cfg["overlay_pos"] = "sol-orta"
     if cfg.get("overlay_size") not in ("kucuk", "orta", "buyuk"):
@@ -1653,7 +1659,9 @@ def build_report(t):
         me = s.get("value_me", s["value_total"])
         v = "Tahmini kazancın: %s" % fmt_coin(me)
         if dur >= 300:
-            v += "  (saatte ~%s · sadece coin ~%s/sa)" % (fmt_coin(me * 3600.0 / dur), fmt_coin(s["coins"] * 3600.0 / dur))
+            # (sadece coin: kazançla aynı tabandan — ikinci karakterimin tahmini coin payı dahil; Canlı sayfasıyla aynı)
+            v += "  (saatte ~%s · sadece coin ~%s/sa)" % (fmt_coin(me * 3600.0 / dur),
+                                                         fmt_coin(s.get("coins_me", s["coins"]) * 3600.0 / dur))
         lines.append(v)
         v = "Parti toplamı   : %s" % fmt_coin(s["value_total"])
         if dur >= 300:
@@ -1734,6 +1742,94 @@ def build_report(t):
     lines.append("Notlar:")
     lines += [" - " + x for x in _notes(s)]
     return "\n".join(lines)
+
+
+def report_summary(t):
+    """Durdurma sonrası 'Oturum özeti' (5.2): arayüzün çizdiği yalın sözlük (JSON'a çevrilebilir).
+    Metin raporu (build_report) her şeyi tek sütunda sayar; sağlama ve okuyucu satırları sonucun önüne geçtiği için
+    okuması güçtü. Özet önce SONUCU verir (kazanç, saatlik hız, masraf düşülünce kalan), sonra nereden geldiğini (coin,
+    en çok kazandıran eşyalar, değerli droplar, parti), en sonda yalnızca DİKKAT gerektirenleri (kaçmış olabilecek
+    satırlar, fiyatı olmayan / tanınmayan eşyalar). Rakamlar build_report ile aynı kaynaktan gelir."""
+    s = t.snapshot() if hasattr(t, "snapshot") else t
+    dur = _duration(s)
+    rt = rates(dict(s, active_sec=dur))
+    mb = mob_stats(dict(s, active_sec=dur))
+    fmt = "%d.%m.%Y %H:%M"
+    main = s.get("main") or ""
+    alts = [a for a in (s.get("alts") or []) if a != main]
+    # 'Benim' sayılan adlar: ekrandaki karakter, oturumun önceki karakterleri (karakter değiştirdiysem) ve ikinci
+    # karakterlerim. Kazanç (value_me) bunların toplamıdır: döküm de aynı adlardan çıkmalı, yoksa toplamı tutmaz.
+    mine = list(s.get("mine") or [main] + alts)
+    est = s.get("coin_est") or {}
+    est_other = any(v for k, v in est.items() if k not in mine)
+    people = report_rows(s)
+    # Parti oturumu mu? Anlık panel durumuna (s["solo"]) bakılmaz: parti durdurmadan önce dağıldıysa ya da oturum
+    # 'Raporla ve bitir' ile kapatıldıysa panel görünmez, ama oturumun verisinde diğer üyeler durur.
+    solo = bool(s.get("solo")) and not est_other and not any(n not in mine and (total or value)
+                                                             for n, total, value, _r in people)
+    track, prices, unknown = set(s.get("track") or ()), s.get("prices") or {}, set(s.get("unknown") or ())
+    val = set(lab for _t, _w, lab in s.get("drops_valuable") or [])
+    mit = collections.Counter()
+    for n in mine:
+        mit.update((s.get("items") or {}).get(n) or {})
+    rows = sorted(((lab, c, c * prices.get(lab, 0)) for lab, c in mit.items() if lab not in track),
+                  key=lambda x: (-x[2], -x[1], x[0]))
+    top = [{"label": l, "n": c, "value": v, "valuable": l in val} for l, c, v in rows if v > 0]
+    noprice = [l for l, _c, v in rows if not v and l not in unknown]
+    unk = [l for l in mit if l in unknown]
+    out = {"spot": s.get("spot") or "", "dur": dur, "solo": solo, "main": main, "alts": alts,
+           "coin_own": s.get("coins", 0),                    # yerden topladığım (me.coin: + ikinci karakterimin tahmini payı)
+           "start": datetime.datetime.fromtimestamp(s["started"]).strftime(fmt),
+           "end": datetime.datetime.fromtimestamp(s.get("ended") or time.time()).strftime(fmt),
+           "me": rt["me"], "party": rt["party"], "mobs": mb, "gold_net": s.get("gold_net"),
+           "drops": sum(mit.values()), "top": top[:8],
+           "top_rest": {"n": max(0, len(top) - 8), "value": sum(x["value"] for x in top[8:])},
+           "track_value": sum((s.get("track_value") or {}).values()),
+           "valuable": [{"t": time.strftime("%H:%M", time.localtime(t0)), "who": w, "label": lab, "me": w in mine}
+                        for t0, w, lab in (s.get("drops_valuable") or [])][-12:],
+           "valuable_n": len(s.get("drops_valuable") or []),
+           "people": [] if solo else [{"who": n, "me": n in mine, "n": total, "value": value}
+                                      for n, total, value, _r in people]}
+    co = s.get("cost") or {}
+    if co.get("on") and co.get("rows"):
+        c = {"tl": co.get("tl"), "coin": co.get("coin"), "partial": bool(co.get("partial")),
+             "rows": [{"label": "Genie" if r["k"] == "genie" else "Magic Hammer" if r["k"] == "hammer" else r.get("label"),
+                       "k": r["k"], "n": r["n"], "tl": r.get("tl"), "coin": r.get("coin")} for r in co["rows"]]}
+        if co.get("coin") is not None and co.get("gb"):
+            c["net"] = s.get("value_me", 0) - co["coin"]
+            c["net_tl"] = c["net"] * co["gb"] / float(max(1, s.get("gb_coin") or 100000000))
+        out["cost"] = c
+    ev, summary = _event_summary(s)
+    out["events"] = {"text": summary, "rows": [[e[0], e[2]] for e in ev if len(e) > 3 and e[3] == "alarm"][-6:]}
+    w = []
+    bad = int(s.get("read_bad_sec") or 0)
+    if bad:
+        w.append("Mesaj kutusu yaklaşık %s izlenemedi (kutu küçük ya da üstü örtülü): bu sürede gelen drop ve coin "
+                 "satırları kaçmış olabilir." % fmt_dur(bad))
+    elif s.get("gaps"):
+        w.append("%d karede mesaj kutusu hizalanamadı; birkaç drop kaçmış olabilir." % s["gaps"])
+    if s.get("coin_bad"):
+        w.append("%d coin satırının tutarı okunamadı; toplam coin biraz eksik olabilir." % s["coin_bad"])
+    rc = s.get("recon") or {}
+    if rc.get("fix"):
+        w.append("Satırı okunamayan %s coin cüzdandaki artıştan eklendi (%d kez); o sıradaki drop satırları da kaçmış "
+                 "olabilir." % (fmt_coin(rc["fix"]), rc.get("fix_n", 0)))
+    if unk:
+        w.append("%d eşya adı listede yok: Drop'lar sayfasından listeye ekleyip fiyat verebilirsin." % len(unk))
+    if noprice:
+        w.append("%d eşyanın fiyatı yok, kazanca katılmadı: %s%s." % (len(noprice), ", ".join(noprice[:4]),
+                                                                    " ve %d eşya daha" % (len(noprice) - 4) if len(noprice) > 4 else ""))
+    if co.get("on") and co.get("partial"):                   # (partial: iksirlerin fiyatı VAR, GB fiyatı yok)
+        w.append("GB fiyatı girilmediği için iksir masrafı TL'ye çevrilemedi; masraf düşülmüş kazanç hesaplanmadı "
+                 "(Ayarlar > Fiyatlar).")
+    nopot = sorted(set(l for r in (co.get("rows") or []) for l in (r.get("noprice") or []))) if co.get("on") else []
+    if nopot:
+        w.append("Fiyatı olmayan iksirler masrafa katılmadı: %s%s." % (
+            ", ".join(nopot[:4]), " ve %d iksir daha" % (len(nopot) - 4) if len(nopot) > 4 else ""))
+    if est_other:
+        w.append("Parti toplamında diğer üyelerin coin'i tahminidir (oyun başkasının topladığı coin'i göstermez).")
+    out["warn"] = w
+    return out
 
 
 def build_html(t, base_dir=None):
