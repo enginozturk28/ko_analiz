@@ -1,13 +1,13 @@
 {
-  "version": "5.1",
-  "date": "2026-12-10 22:09",
+  "version": "5.2",
+  "date": "2026-12-12 10:03",
   "exe": "KO_Takip.exe",
-  "size": 126213270,
-  "sha256": "615754504ecf2dc813ffc0d7e8538fe168c2f3e53d0dd70cc990f5e2558a4e4e",
-  "notes": "İki karakterle farm: partindeki ikinci karakterini 'benim' diye işaretleyebilirsin (Drop'lar → kişiye tıkla); dropları ve coin payı senin kazancına yazılır, ad hatırlanır. Parti masrafında masraf yapmayan üye işaretlenebilir (Canlı → Masraf). Düşme oranı: her eşyanın kaç mobda bir düştüğü Drop'lar sayfasında, raporda ve Geçmiş'te spota tıklayınca görünür. Bilinen iksirler kendiliğinden sayılır. Ayarlar sadeleşti: kullanılmayan 17 alan kaldırıldı (Karakter adı, Bilinen adlar, zamanlayıcı, CallMeBot, Party War Board ve diğerleri); eski pencereli arayüz de artık yok",
+  "size": 126234687,
+  "sha256": "728810659e4b4d77ae34ce1d0e272acbab8646e42195cf9a1271e6c3cd0178b4",
+  "notes": "Düşen eşyanın + seviyesi artık envanterden kendiliğinden okunur: 'Composite Bow' düştüğünde çantanda +4 duruyorsa drop 'Composite Bow (+4)' diye sayılır ve o seviyenin fiyatıyla değerlenir (envanter penceresi açıkken ve oyunun arayüz ölçeği 1.0 iken; emin olunmayan durumda varsayılan seviye kalır, Ayarlar → Envanter'den kapatılabilir). Canlı sayfasındaki envanter çizimi çantanın gerçek düzenini gösterir: hangi slot dolu, hangisi boş ve köşesinde okunan '+N'. Drop'lar tablosu sütun başlığına tıklanarak sıralanır (Karakter / drop, Adet, Birim, Toplam); seçim hatırlanır. Durdurunca açılan pencere artık 'Oturum özeti': üstte kazanç, saatlik hız, masraf düşülünce kalan ve kesilen mob; altta kazancın nereden geldiği, değerli droplar, parti ve dikkat gerektirenler; metin raporun tamamı 'Bütün ayrıntılar' altında durur",
   "prices": {
     "file": "esyalar.varsayilan.json",
-    "sha256": "e64f19fbcf003aac72f8cc5b0cca433068e947d25a3e043dc03381ea716e092f"
+    "sha256": "81c41ef7fd11be8e8f43da3c38dce3f6e059b5616c758bb6e9699642a1aaff82"
   },
-  "release": "v5.1"
+  "release": "v5.2"
 }
