@@ -1,13 +1,13 @@
 {
-  "version": "5.3",
-  "date": "2026-12-13 11:47",
+  "version": "5.4",
+  "date": "2026-12-13 19:18",
   "exe": "KO_Takip.exe",
-  "size": 126387096,
-  "sha256": "2d6c22a3367033ea19d2fb15de189fbf6cdd1d763fe9e9003de0b6b9a2489c73",
-  "notes": "Yeni: toplama (loot) fiyat eşiği önerisi. Spotta düşen eşyalara göre Genie'nin toplama fiyat ayarına yazacağın sayıyı önerir: PC başında en yüksek net kazancı veren eşik (45 slot dolunca 4 dakikalık şehir turu varsayımıyla), uyurken 2 saatte en çok 16 slot dolduran en düşük eşik; sayılar Ayarlar → Fiyatlar'dan değişir. Kullanımı: toplama filtresi kapalıyken farm yap, Geçmiş'te o oturumu 'Filtresiz' diye işaretle, alttaki tabloda spota tıkla → 'Toplama eşiği önerisi'. Oyundaki filtre eşyanın fiyat etiketine (NPC satış fiyatı) bakar: değerli olmayan eşyada Eşyalar'daki fiyat bu etikettir, değerli eşyada eşya penceresindeki yeni 'Oyundaki fiyat etiketi' alanına girilir. Üst üste biriken eşyayı (et, malzeme) öneri penceresinde 'İstiflenir' diye işaretle. 'Değersiz' işaretli droplar artık kayda yazılır (çantayı doldurdukları için hesaba girer); eski kayıtlarda bu bilgi yoktur, pencere uyarır",
+  "size": 126393667,
+  "sha256": "be7390a89bf1bcc9aa77e743576f661e1cf323b86a6ba6792499472c27ad2768",
+  "notes": "Yeni düzen: sayfalar solda bir menüde (Canlı, Eşyalar, Analiz; altında Ayarlar, Kurulum); üstteki çubuk her sayfada oturumu gösterir (durum, süre, spot, Duraklat, Bitir); alt sekmeler: Canlı = Özet / Droplar / Olaylar, Analiz (eski Geçmiş) = Spotlar / Oturumlar / Toplama eşiği. Eşyalar'da arama ve filtre satırı yerinde kalır, 'Fiyatı yok' filtresi eklendi. Ayarlar'da kaydedilmemiş değişiklikler altta sayılır, 'Vazgeç' ile geri alınır. Düzeltmeler: + seviyesi okuma artık oyunun küçük yazı boyunda da çalışır (ör. 2560x1440'ta slot köşesindeki '+N' hiç okunmuyordu; arayüz ölçeği yine 1.0 olmalı); raporlanamayan yarım oturumun kaydı silinmez; yazılamayan ayar / eşya 'Kaydedildi' demez; bir eşyayı listedeki başka bir eşyanın adına çevirmek engellenir; toplama eşiğinde uyku uyarıları; 'Filtresiz' işareti kesintide korunur; spot adı yazımı",
   "prices": {
     "file": "esyalar.varsayilan.json",
-    "sha256": "81c41ef7fd11be8e8f43da3c38dce3f6e059b5616c758bb6e9699642a1aaff82"
+    "sha256": "9970ab11b677a014ea1e355a00ed95ad3d1b422926fe0782cc4ba627e9c7b40c"
   },
-  "release": "v5.3"
+  "release": "v5.4"
 }
