@@ -38,6 +38,8 @@ GB'nin TL fiyatı bu servisten gelmez (pazar ilanları coin iledir); Ayarlar > F
 4.15'e kadar kullanılan EnUcuzGB bağlantıları (pazar araması ve GB fiyatı API'si) 4.16'da kaldırıldı."""
 import re, json, time, collections, urllib.request, urllib.parse, urllib.error
 
+import sertifika
+
 from itemdb import split_grade
 
 DEFAULT_URL = "https://test.theai.com.tr"
@@ -76,7 +78,7 @@ def _get(url, key, timeout=25):
     rq = urllib.request.Request(url, headers={"User-Agent": "pazar-fiyat-istemcisi/1.0", "Accept": "application/json",
                                               "X-API-Key": str(key or "").strip()})
     try:
-        with urllib.request.urlopen(rq, timeout=timeout) as r:
+        with sertifika.urlopen(rq, timeout) as r:
             return r.status, dict(r.headers), r.read(16 * 1024 * 1024).decode("utf-8", "replace")
     except urllib.error.HTTPError as e:
         try:
@@ -200,7 +202,8 @@ def ask_base(cfg, name):
     except ValueError as e:
         return {"ok": False, "fatal": True, "error": str(e)}
     except (urllib.error.URLError, OSError) as e:
-        return {"ok": False, "net": True, "error": "servise ulaşılamadı (%s)" % str(getattr(e, "reason", e))[:60]}
+        why = sertifika.explain(e) if sertifika.is_cert_error(e) else str(getattr(e, "reason", e))[:60]
+        return {"ok": False, "net": True, "error": "servise ulaşılamadı (%s)" % why}
     if code in (401, 403):
         return {"ok": False, "fatal": True, "error": "API anahtarı eksik ya da geçersiz (Ayarlar → Fiyatlar)"}
     if code == 422:

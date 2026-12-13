@@ -18,7 +18,7 @@ try:
 except Exception:
     pass
 
-VERSION = "5.2"
+VERSION = "5.2.1"
 # Deneme derlemesinin etiketi (5.0): yayınlanmış sürümle karıştırılmasın diye arayüzde sürümün yanında ve durum.json'da
 # görünür. Sürüm numarası DEĞİŞMEZ (güncelleme denetimi yayınlanan sürümü yine önerir). Yayınlanan sürümde boştur:
 # yayinla.py sürümü yazarken boşaltır.

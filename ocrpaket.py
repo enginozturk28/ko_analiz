@@ -19,6 +19,8 @@ bile başka bir dosya kabul edilmez); zip açılmadan önce içindeki yollar den
 Yalnızca standart kitaplığı kullanır (core bu modülü içe aktarır; tersi olmaz)."""
 import os, time, zlib, shutil, hashlib, zipfile, tempfile, urllib.error, urllib.request
 
+import sertifika
+
 NAME = "tesseract.zip"
 # İndirilecek paket (GitHub Releases). sha256 boşsa paket henüz yayınlanmamıştır: indirme denenmez.
 # Bu üç değer, paket yayınlanırken yayinla.py tarafından yazılır (bkz. yayinla.py: tesseract paketi).
@@ -155,6 +157,8 @@ def can_download(package=None):
 def _friendly(e):
     if isinstance(e, urllib.error.HTTPError):
         return "sunucu hatası (%d)" % e.code
+    if sertifika.is_cert_error(e):
+        return sertifika.explain(e)
     if isinstance(e, urllib.error.URLError):
         return "sunucuya ulaşılamadı (%s)" % getattr(e, "reason", e)
     return str(e) or e.__class__.__name__
@@ -175,7 +179,7 @@ def download(exe_name, progress=None, cancel=None, timeout=30, base=None, packag
         rq = urllib.request.Request(pk["url"], headers={"User-Agent": UA})
         h = hashlib.sha256()
         got, t_last = 0, 0.0
-        with urllib.request.urlopen(rq, timeout=timeout) as r, open(tmp, "wb") as f:
+        with sertifika.urlopen(rq, timeout) as r, open(tmp, "wb") as f:
             while True:
                 if cancel and cancel():
                     raise PackageError("indirme iptal edildi")

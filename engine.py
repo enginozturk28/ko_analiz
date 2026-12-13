@@ -13,7 +13,7 @@ import numpy as np
 import cv2
 
 import core, capture, tracker, itemdb, updater, autodetect, market, overlay, ko_arama, safeio
-import ocrpaket
+import ocrpaket, sertifika
 import ko_telegram as tgmod
 import tray as traymod
 import runtime as kt           # Worker, grab_game, dosya yolları, hata kaydı (iki arayüzün ortak çalışma zamanı)
@@ -91,7 +91,9 @@ class Engine(object):
         self._grade_ask = set()                               # (5.2) seviye fiyatı sorulacak eşyalar (bkz. _grade_prices)
         self.upd = {"info": None, "busy": False, "label": "Henüz denetlenmedi.", "tone": "muted",
                     "last_check": time.time() - UPDATE_EVERY + 6}
-        self.setup = {"busy": False, "result": None, "test": None, "frame": None, "size": None, "error": ""}
+        # (5.2.1) https doğrulama bağlamı arka planda kurulur: ilk ağ çağrısı beklemesin, tanı bilgisi hep dolu olsun
+        threading.Thread(target=sertifika.context, daemon=True, name="sertifika").start()
+        self.setup ={"busy": False, "result": None, "test": None, "frame": None, "size": None, "error": ""}
         # OCR bileşeni (Tesseract; 5.0, bkz. ocrpaket): state "ok" = kullanıma hazır · "yok" = bulunamadı ·
         # "indiriliyor" · "hata" = indirilemedi (label nedenini söyler; 'Yeniden dene' ile ocr_ensure yeniden çağrılır)
         self.ocr = {"state": "ok" if core.TESS_INFO["path"] else "yok", "label": "", "busy": False, "pct": 0}
@@ -762,7 +764,8 @@ class Engine(object):
                           if a and not a["acked"] else None),
                 "upd": {"available": bool(self.upd["info"]), "version": (self.upd["info"] or {}).get("version", ""),
                         "notes": (self.upd["info"] or {}).get("notes", ""), "busy": self.upd["busy"],
-                        "label": self.upd["label"], "tone": self.upd["tone"], "can": updater.can_self_update()},
+                        "label": self.upd["label"], "tone": self.upd["tone"], "can": updater.can_self_update(),
+                        "ca": sertifika.info()},        # (5.2.1) güvenilen kök sertifikalar: Windows deposu + paket
                 # OCR bileşeni (5.0): hazır değilse arayüz 'Takip çalışmıyor' kartının üstünde durumu gösterir
                 "ocr": {"state": self.ocr["state"], "label": self.ocr["label"], "busy": self.ocr["busy"], "pct": self.ocr["pct"]},
                 "report": bool(self.last_report), "ended": bool(s and not tr),
@@ -1708,7 +1711,7 @@ class Engine(object):
                 self.tg_state.update(label="Bot bulundu: @%s — şimdi Telegram'da bu bota /start yaz…" % name, tone="amber")
                 r = tgmod.find_chat(token, wait=60)
             except Exception as e:
-                self.tg_state.update(label="⚠ Bağlanamadı: %s" % e, tone="warn")
+                self.tg_state.update(label="⚠ Bağlanamadı: %s" % (tgmod.err_text(e) if sertifika.is_cert_error(e) else e), tone="warn")
                 return
             if not r:
                 self.tg_state.update(label="⚠ 60 sn içinde /start mesajı gelmedi. Tekrar dene.", tone="warn")

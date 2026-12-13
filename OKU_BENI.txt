@@ -1,5 +1,23 @@
-KO TAKIP v5.2 - kullanim
-========================
+KO TAKIP v5.2.1 - kullanim
+==========================
+
+5.2.1 DUZELTME (GUNCELLEME INDIRILEMIYORDU: 'CERTIFICATE_VERIFY_FAILED')
+- Belirti: "Guncelleme basarisiz: indirilemedi: sunucuya ulasilamadi ([SSL: CERTIFICATE_VERIFY_FAILED] certificate
+  verify failed: unable to get local issuer certificate)". Surum denetimi calisiyor, indirme olmuyordu.
+- Neden: uygulama, sunucunun sertifikasini yalnizca Windows sertifika deposunda o an bulunan kok sertifikalarla
+  dogruluyordu. Windows kokleri gerektikce indirir; github.com'un koku ('USERTrust ECC Certification Authority') bazi
+  bilgisayarlarda henuz depoda yoktur. Surum bilgisinin geldigi sunucu baska bir kok kullandigi icin o adim geciyordu.
+- Cozum: uygulama artik kendi kok sertifika listesiyle gelir (tarayicilarin kullandigi liste); guvenilen kokler =
+  Windows deposu + bu liste. Dogrulama gevsetilmedi: sertifika ve sunucu adi denetimi aciktir. Ayni duzeltme Telegram,
+  pazar fiyati ve yazi okuma bileseninin indirilmesi icin de gecerlidir.
+- 5.2 VE ONCESINDE BU HATAYI ALAN: guncelleme kendiliginden inemez. Iki yoldan biri (bir kez):
+  a) kesin yol: tarayiciyla https://github.com/enginozturk28/ko_analiz/releases/latest adresinden KO_Takip.exe'yi
+     indir, uygulama kapaliyken eskisinin yerine koy (ayarlar ve gecmis yerinde kalir); ya da
+  b) PowerShell'de  curl.exe -I https://github.com  calistir ("HTTP/1.1 200 OK" yazar; Windows'un kendi baglanti
+     altyapisini kullandigi icin eksik koku Windows'a indirtmesi beklenir), sonra KO Takip'i KAPATIP YENIDEN AC ve
+     guncellemeyi yeniden dene (calisan uygulama sertifika deposunu acilista bir kez okur, yeni koku gormez).
+- Hata yine cikarsa mesaj artik nedeni ve elle indirme adresini soyler. O durumda neden buyuk olasilikla antivirusun
+  'HTTPS / SSL taramasi' ya da agdaki bir guvenlik aygitidir. Tani: durum.json -> 'kok_sertifika' (depo / paket).
 
 5.2 OZET
 - Dusen esyanin + seviyesi artik envanterden kendiliginden okunur: 'Composite Bow' dustugunde envanterinde +4 olarak

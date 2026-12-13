@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""KO Takip — otomatik güncelleme (GitHub ya da Forgejo/Gitea deposu üzerinden, ek kütüphane yok).
+"""KO Takip — otomatik güncelleme (GitHub ya da Forgejo/Gitea deposu üzerinden; https doğrulaması: sertifika.py).
 
 Nasıl çalışır
   1) Depodaki sürüm bilgisi okunur:  {"version": "4.3", "exe": "KO_Takip.exe", "size": N, "sha256": "...", "notes": "..."}
@@ -19,6 +19,8 @@ Exe nerede durur (4.19)
   kalmayınca kaldırıldı. Aşağıdaki version.json / LFS yolu yalnızca eski düzendeki başka depolar için durur.
 Yayınlama tarafı: yayinla.py exe'yi oluşturur, GitHub Releases'e yükler, surum.json'u yazar ve depoya gönderir."""
 import os, re, sys, json, time, hashlib, tempfile, subprocess, urllib.request, urllib.error, urllib.parse
+
+import sertifika
 
 DEFAULT_REPO = "https://github.com/enginozturk28/ko_analiz"
 OLD_REPOS = ("https://git.uxidee.com/engin/ko_analiz",)     # 4.16'ya kadarki depo: ayarda bu yazıyorsa yenisine çevrilir
@@ -104,7 +106,7 @@ def exe_urls(info):
 
 def _open(url, timeout=20):
     rq = urllib.request.Request(url, headers={"User-Agent": UA, "Cache-Control": "no-cache", "Pragma": "no-cache"})
-    return urllib.request.urlopen(rq, timeout=timeout)
+    return sertifika.urlopen(rq, timeout)                # Windows deposu + uygulamayla gelen kök sertifikalar (5.2.1)
 
 
 def _friendly(e):
@@ -114,9 +116,20 @@ def _friendly(e):
         if e.code in (401, 403):
             return "erişim reddedildi (%d) — depo herkese açık olmalı" % e.code
         return "sunucu hatası (%d)" % e.code
+    if sertifika.is_cert_error(e):
+        return sertifika.explain(e)
     if isinstance(e, urllib.error.URLError):
         return "sunucuya ulaşılamadı (%s)" % getattr(e, "reason", e)
     return str(e) or e.__class__.__name__
+
+
+def manual_hint(info):
+    """İndirme sertifika yüzünden olmuyorsa kullanıcının elle yapabileceği (yalnızca GitHub'daki depo için)."""
+    u = urllib.parse.urlsplit(str((info or {}).get("base") or ""))
+    if u.netloc.lower() not in ("github.com", "www.github.com"):
+        return ""
+    return (". Yeni sürümü tarayıcıyla https://github.com/%s/releases/latest adresinden indirip, uygulama kapalıyken eski "
+            "%s dosyasının yerine koyabilirsin" % (u.path.strip("/"), EXE_NAME))
 
 
 # ------------------------------------------------------------------ denetle
@@ -227,7 +240,8 @@ def download(info, dest_dir, progress=None, cancel=None, timeout=30):
         except Exception as e:
             last = e
             _remove(tmp)
-    raise UpdateError("indirilemedi: %s" % (_friendly(last) if last else "bilinmeyen hata"))
+    hint = manual_hint(info) if last is not None and sertifika.is_cert_error(last) else ""
+    raise UpdateError("indirilemedi: %s%s" % (_friendly(last) if last else "bilinmeyen hata", hint))
 
 
 def _remove(path):

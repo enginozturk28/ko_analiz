@@ -10,6 +10,7 @@ import cv2
 import core
 import detectors
 import digits
+import sertifika
 from itemdb import ItemDB, grade_label, split_grade, MAX_GRADE
 
 MAIN = ("m", "")       # kendi karakterin (adı henüz bilinmiyorsa)
@@ -2998,6 +2999,7 @@ class Tracker(object):
         now = time.time()
         return {
             "surum": core.VERSION, "yapi": core.BUILD, "guncelleme": datetime.datetime.now().isoformat(timespec="seconds"),
+            "kok_sertifika": sertifika.info(),         # (5.2.1) https doğrulaması: Windows deposu + paketten eklenen kök sayısı
             "zaman": int(now), "calisiyor": running, "duraklatildi": s["paused"], "spot": s["spot"],
             "kaynak": s["dbg"].get("source"), "yakalama": s["dbg"].get("capture", ""),
             "uyari": s["dbg"].get("warn") or "",

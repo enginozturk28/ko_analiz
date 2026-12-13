@@ -1011,6 +1011,7 @@ const SET_EXTRA = {
   upd: () => btns('<button class="btn sm" data-act="updcheck">Şimdi denetle</button><button class="btn sm gold" data-act="updinstall">Güncelle</button>') + '<div id="updlbl" class="mut" style="font-size:13px;margin-top:8px"></div>',
   sys: () => btns('<button class="btn sm ghost" data-act="open" data-v="app">Uygulama klasörü</button><button class="btn sm ghost" data-act="quit">Uygulamayı kapat</button>')
 };
+const SET_DEP = [['inv_grade', 'inv_enabled', 'Envanteri izle']];   // [bağlı ayar, bağlı olduğu ayar, onun adı]
 let CFG = null, setTab = 0;
 PAGES.ayarlar = {
   enter(el) { el.innerHTML = '<div id="set"><div class="empty">Yükleniyor…</div></div>'; delete html.set; this.load(); },
@@ -1042,7 +1043,8 @@ PAGES.ayarlar = {
     });
     put($('#set'), '<div class="setwrap"><aside class="setside"><input class="in" id="setq" placeholder="Ayarlarda ara" aria-label="Ayarlarda ara">' + side + '</aside><div class="setmain">' + main + '<div class="empty" id="setnone" hidden>Bu aramayla eşleşen ayar yok.</div></div></div>' +
       '<div class="savebar"><span class="mut" id="setmsg">Uyarı ayarları takip sürerken hemen geçerli olur; görüntü kaynağı ve hız bir sonraki Başlat\'ta.</span><div class="grow"></div><button class="btn gold big" data-act="cfgsave">Ayarları kaydet</button></div>');
-    $$('#set .sw').forEach(b => b.onclick = () => { b.classList.toggle('on'); b.setAttribute('aria-checked', b.classList.contains('on')); });
+    $$('#set .sw').forEach(b => b.onclick = () => { b.classList.toggle('on'); b.setAttribute('aria-checked', b.classList.contains('on')); this.deps(); });
+    this.deps();
     $$('#set .multi').forEach(m => m.onclick = e => {           // çoklu seçim: seçili anahtarlar gizli alana yazılır
       const c = e.target.closest('.chip');
       if (!c) return;
@@ -1051,6 +1053,19 @@ PAGES.ayarlar = {
     });
     $('#setq').oninput = () => this.show();
     this.show();
+  },
+  // Başka bir ayara bağlı anahtar açık, bağlı olduğu kapalıysa satırın altında söyler (SET_DEP): yoksa ayar açık
+  // görünür ama çalışmaz ('+ seviyesini envanterden oku' açık, 'Envanteri izle' kapalı: 13.12.2026'da böyle kaçtı).
+  deps() {
+    for (const [k, p, name] of SET_DEP) {
+      const a = $('#set .sw[data-k="' + k + '"]'), b = $('#set .sw[data-k="' + p + '"]');
+      if (!a || !b) continue;
+      const tx = $('.tx', a.closest('.fld'));
+      let w = $('.depw', tx);
+      const bad = a.classList.contains('on') && !b.classList.contains('on');
+      if (bad && !w) { w = document.createElement('small'); w.className = 'depw'; w.style.color = 'var(--amber)'; tx.appendChild(w); }
+      if (w) { w.textContent = bad ? '⚠ “' + name + '” kapalı olduğu için şu an çalışmıyor.' : ''; w.hidden = !bad; w.style.display = bad ? 'block' : 'none'; }
+    }
   },
   // Seçili bölümü gösterir; arama kutusu doluysa bütün bölümlerdeki eşleşen satırları
   show() {

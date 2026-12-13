@@ -16,6 +16,8 @@ Not: Telegram botları arama yapamaz. Telefonu ÇALDIRMAK için kullanıcının 
 """
 import json, os, re, html, queue, threading, time, uuid, urllib.request, urllib.parse
 
+import sertifika
+
 API = "https://api.telegram.org"
 COMMANDS = [("durum", "Anlık durum: bağlantı, karakter, parti, kazanç"), ("menu", "Düğmeli menü"),
             ("goruntu", "Oyunun şu anki ekran görüntüsü"), ("degerli", "Bu oturumun değerli dropları"),
@@ -46,6 +48,11 @@ def menu_markup(running, paused):
     return _markup(rows)
 
 
+def err_text(e):
+    """Hata metni (durum satırı / kayıt). Sertifika hatası ham '[SSL: ...]' yerine anlaşılır yazılır (5.2.1)."""
+    return sertifika.explain(e) if sertifika.is_cert_error(e) else str(e)[:200]
+
+
 def _req(token, method, data=None, files=None, timeout=20):
     url = "%s/bot%s/%s" % (API, token, method)
     if files:
@@ -60,7 +67,7 @@ def _req(token, method, data=None, files=None, timeout=20):
         rq = urllib.request.Request(url, data=body, headers={"Content-Type": "multipart/form-data; boundary=" + boundary})
     else:
         rq = urllib.request.Request(url, data=urllib.parse.urlencode(data or {}).encode("utf-8"))
-    with urllib.request.urlopen(rq, timeout=timeout) as r:
+    with sertifika.urlopen(rq, timeout) as r:
         out = json.loads(r.read().decode("utf-8"))
     if not out.get("ok"):
         raise RuntimeError(out.get("description") or "Telegram hatası")
@@ -168,7 +175,7 @@ class Telegram(object):
                 self.sent += 1
                 self.last_error = ""
             except Exception as e:
-                self.last_error = str(e)[:200]
+                self.last_error = err_text(e)
                 self.log_fn("Telegram gönderilemedi: %s" % self.last_error)
             self._last_send = time.time()
 
@@ -206,7 +213,7 @@ class Telegram(object):
                         continue                                   # başkasından gelen komut: yok say
                     self._command((msg.get("text") or "").strip().split("@")[0].lower())
             except Exception as e:
-                self.last_error = str(e)[:200]
+                self.last_error = err_text(e)
                 self.stop_ev.wait(15)
 
     def _status(self):
@@ -221,7 +228,7 @@ class Telegram(object):
             _req(self.token, "sendPhoto", {"chat_id": self.chat, "caption": "Oyun ekranı · %s" % time.strftime("%H:%M:%S")},
                  files={"photo": ("ekran.jpg", blob)}, timeout=40)
         except Exception as e:
-            self.last_error = str(e)[:200]
+            self.last_error = err_text(e)
 
     def _action(self, act):
         if not self.action_fn:

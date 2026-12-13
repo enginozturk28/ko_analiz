@@ -113,6 +113,7 @@ if info:
               and "Masraf yapan üyeler" in js and "dropRates" in js and "my_chars" in cfg)
         check("5.2: + seviyesini envanterden okuma exe'de var (ayar ve arayüz)", cfg.get("inv_grade") is True and "inv_grade" in js)
         check("5.2: envanter çizimi gerçek düzeni kullanır (arayüzde inv.cells)", "inv.cells" in js)
+        check("5.2.1: '+ okuma' açık, 'Envanteri izle' kapalıysa Ayarlar bunu söyler (SET_DEP)", "SET_DEP" in js and "kapalı olduğu için şu an çalışmıyor" in js)
         check("5.2: Drop'lar sıralaması ve oturum özeti exe'de var", cfg.get("drops_sort") in ("", "label+", "label-", "n+", "n-", "price+", "price-", "value+", "value-") and "dsort" in js and "repSummary" in js,
               repr(cfg.get("drops_sort")))              # (değer kullanıcının son seçimidir: '' olması beklenmez)
         for komut in ({"a": "alt", "name": "x", "on": True}, {"a": "cost_member", "name": "x", "free": True}):
@@ -130,6 +131,14 @@ if info:
         check("4.22 arayüzü: okuma uyarısı düzelirken 'düzeliyor', seyrek kayıpta 'son 1 saatte N kez okunamadı'",
               "read_rec" in js and "read_slow" in js and "Mesaj kutusu düzeliyor" in js and "kez okunamadı" in js)
         upd = st.get("upd") or {}
+        ca = upd.get("ca") or {}
+        for _ in range(20):                                  # bağlam arka planda kurulur: en çok ~4 sn bekle
+            if ca.get("not") != "henüz kurulmadı":
+                break
+            time.sleep(0.2)
+            ca = (call(info, "/api/state?w=sinama").get("upd") or {}).get("ca") or {}
+        check("5.2.1: kök sertifika listesi exe'nin içinde ve yüklendi (Windows deposu + paket)",
+              ca.get("depo", 0) + ca.get("paket", 0) >= 100 and ca.get("not") == "", ca)
         print("  --- güncelleme durumu: %s" % (upd.get("label") or "(henüz denetlenmedi)"))
         if not str(cfg.get("ub_api_id") or "").strip():          # API bilgisi yokken: Telegram'a BAĞLANMADAN hata dönmeli
             r = call(info, action={"a": "ub_check"})
