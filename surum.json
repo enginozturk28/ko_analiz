@@ -1,13 +1,13 @@
 {
-  "version": "5.2.1",
-  "date": "2026-12-13 10:40",
+  "version": "5.3",
+  "date": "2026-12-13 11:47",
   "exe": "KO_Takip.exe",
-  "size": 126375561,
-  "sha256": "2f0cebe9d5b9db8aab077baaa74db3d34af08699e588ee9016d4d300b5ec6022",
-  "notes": "Düzeltme: bazı bilgisayarlarda güncelleme 'CERTIFICATE_VERIFY_FAILED' hatasıyla inmiyordu (Windows'un sertifika deposunda GitHub'ın kök sertifikası yoksa). Uygulama artık kendi kök sertifika listesiyle gelir; güncelleme, yazı okuma bileşeni, Telegram ve pazar fiyatı aynı yolu kullanır, doğrulama gevşetilmedi. Sertifika hatası yine çıkarsa mesaj nedeni ve elle indirme adresini söyler. 5.2 ve öncesinde bu hatayı alanlar bu sürüme bir kez elle geçmeli: https://github.com/enginozturk28/ko_analiz/releases/latest adresinden KO_Takip.exe'yi tarayıcıyla indirip, uygulama kapalıyken eskisinin yerine koy. Ayrıca: Ayarlar → Envanter'de '+ seviyesini envanterden oku' açık, 'Envanteri izle' kapalıysa satırın altında bunun çalışmadığı yazar",
+  "size": 126387096,
+  "sha256": "2d6c22a3367033ea19d2fb15de189fbf6cdd1d763fe9e9003de0b6b9a2489c73",
+  "notes": "Yeni: toplama (loot) fiyat eşiği önerisi. Spotta düşen eşyalara göre Genie'nin toplama fiyat ayarına yazacağın sayıyı önerir: PC başında en yüksek net kazancı veren eşik (45 slot dolunca 4 dakikalık şehir turu varsayımıyla), uyurken 2 saatte en çok 16 slot dolduran en düşük eşik; sayılar Ayarlar → Fiyatlar'dan değişir. Kullanımı: toplama filtresi kapalıyken farm yap, Geçmiş'te o oturumu 'Filtresiz' diye işaretle, alttaki tabloda spota tıkla → 'Toplama eşiği önerisi'. Oyundaki filtre eşyanın fiyat etiketine (NPC satış fiyatı) bakar: değerli olmayan eşyada Eşyalar'daki fiyat bu etikettir, değerli eşyada eşya penceresindeki yeni 'Oyundaki fiyat etiketi' alanına girilir. Üst üste biriken eşyayı (et, malzeme) öneri penceresinde 'İstiflenir' diye işaretle. 'Değersiz' işaretli droplar artık kayda yazılır (çantayı doldurdukları için hesaba girer); eski kayıtlarda bu bilgi yoktur, pencere uyarır",
   "prices": {
     "file": "esyalar.varsayilan.json",
     "sha256": "81c41ef7fd11be8e8f43da3c38dce3f6e059b5616c758bb6e9699642a1aaff82"
   },
-  "release": "v5.2.1"
+  "release": "v5.3"
 }
