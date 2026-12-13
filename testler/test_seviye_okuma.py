@@ -72,6 +72,71 @@ s_("hiçbir rakam kalıbı bir başkasının alt kümesi değil (karışan pikse
    not [(a, b) for a, ta in tp for b, tb in tp if a != b and ta.shape[1] <= tb.shape[1] and not (ta & ~tb[:, :ta.shape[1]]).any()])
 
 
+def etiket_k(yazi, renk=BEYAZ, dx=0, dy=0):
+    """Küçük yazıyla '+N' taşıyan hücre (5.4): '+' işareti 5x5 ve tümü tam renkte; rakamlar 7 satır, aralarında 2 piksel."""
+    img = np.full((49, 49, 3), 60, np.uint8)
+    img[3 + dy:17 + dy, 1 + dx:32 + dx] = 0
+    img[10 + dy, 5 + dx:10 + dx] = renk
+    img[8 + dy:13 + dy, 7 + dx] = renk
+    x = 13 + dx
+    for ch in yazi:
+        for yy, row in enumerate(detectors.GRADE_DIGITS_S[ch]):
+            for xx, v in enumerate(row):
+                if v == "#":
+                    img[7 + dy + yy, x + xx] = renk
+        x += len(detectors.GRADE_DIGITS_S[ch][0]) + 2
+    return img
+
+
+print("1b) küçük yazı (5.4: oyunun yazı boyutu küçükken etiket 7 satır, '+' 5 piksel)")
+rg = detectors.read_grade
+s_("on rakamın hepsi, üç renkte okunur", all(rg(etiket_k(str(d), c)) == (d, "ok") for d in range(10) for c in (BEYAZ, SARI, MOR)),
+   [(d, rg(etiket_k(str(d)))) for d in range(10) if rg(etiket_k(str(d))) != (d, "ok")])
+s_("iki basamak (+10 ... +15) okunur; 15'ten büyük kabul edilmez", all(rg(etiket_k(str(d))) == (d, "ok") for d in range(10, 16))
+   and rg(etiket_k("16"))[0] is None, [(d, rg(etiket_k(str(d)))) for d in (10, 11, 15, 16)])
+s_("hücre bir piksel kaymış olsa da okunur", all(rg(etiket_k("7", dx=a, dy=b)) == (7, "ok") for a in (-1, 0, 1, 2) for b in (-1, 0, 1)))
+h = etiket_k("6")
+h[13, 17:19] = BEYAZ
+s_("rakam kutusuna karışan birkaç simge pikseli okumayı bozmaz", rg(h) == (6, "ok"), rg(h))
+h = etiket_k("4")
+h[7:14, 13:19] = BEYAZ
+s_("rakam kalıba uymuyorsa 'tanınmadı' (yanlış değer uydurulmaz)", rg(h) == (None, "taninmadi"), rg(h))
+h = etiket_k("5")
+h[10, 4] = BEYAZ                                       # yatay çizgi 6 piksel: bu yazının '+' işareti değil
+s_("'+' işareti tam 5 piksel değilse etiket sayılmaz", rg(h) == (None, "yok"), rg(h))
+def karisik(yazi, pikseller):
+    h = etiket_k(yazi)
+    for yy, xx in pikseller:                           # (rakam kutusunun sol üstü: satır 7, sütun 13)
+        h[7 + yy, 13 + xx] = BEYAZ
+    return rg(h)[0]
+
+
+yanlis = [(y, p, karisik(y, p)) for y, p in (('0', ((0, 3), (2, 0), (2, 1), (2, 2))), ('3', ((1, 0), (2, 3), (3, 3), (5, 0))),
+                                            ('3', ((2, 3), (4, 2), (5, 1), (6, 3))))]
+s_("dört karışan piksel başka bir rakam okutmaz (incelemenin bulduğu üç durum: '0' -> 5, '3' -> 0, '3' -> 2)",
+   all(v is None for _y, _p, v in yanlis), yanlis)
+tps = detectors._grade_templates(True)
+s_("küçük kalıpların hiçbiri bir başkasının alt kümesi değil",
+   not [(a, b) for a, ta in tps for b, tb in tps if a != b and ta.shape[1] <= tb.shape[1] and not (ta & ~tb[:, :ta.shape[1]]).any()],
+   [(a, b) for a, ta in tps for b, tb in tps if a != b and ta.shape[1] <= tb.shape[1] and not (ta & ~tb[:, :ta.shape[1]]).any()])
+s_("büyük yazı eskisi gibi okunur (iki takım birbirine karışmaz)", all(rg(hucre(str(d))) == (d, "ok") for d in range(16)))
+KUCUK = os.path.join(ortak.VERI, "seviye_kucuk_yazi")
+if not os.path.exists(os.path.join(KUCUK, "arkadas_1440.png")):
+    s_.atla("gerçek kayıt yok (testler/veri/seviye_kucuk_yazi)")
+else:
+    def izg(ad):
+        g = cv2.imdecode(np.fromfile(os.path.join(KUCUK, ad), np.uint8), cv2.IMREAD_COLOR)
+        return [rg(g[(i // 7) * 49:(i // 7) * 49 + 49, (i % 7) * 49:(i % 7) * 49 + 49])[0] for i in range(28)]
+    o = izg("arkadas_1440.png")
+    s_("gerçek kayıt, 2560x1440 (13.12.2026): dört etiketin dördü okunur, etiketsiz slotlara değer yazılmaz",
+       o == [6, None, None, None, 6, 1, None, None, 1] + [None] * 19, o)
+    o = izg("kendi_1080.png")
+    s_("gerçek kayıt, 1920x1080 küçük yazı: 16 etiketin 16'sı (beyaz, sarı, mor; beyaz simgenin üstündeki dahil)",
+       o == [6, 5, 5, 1, 7, 5, 1, 5, 6, 6, 7, 5, 1, 1, 5, 6] + [None] * 12, o)
+    o = izg("kendi_1080_son.png")
+    s_("aynı kaydın son karesi: yeni gelen eşyanın '+6'sı da okunur", o == [6, 5, 5, 1, 7, 5, 1, 5, 6, 6, 7, 5, 1, 1, 5, 6, 6] + [None] * 11, o)
+
+
 # ------------------------------------------------------------------ takipçi
 def kur(parti=True, esya=None, **kw):
     saat.t += 100.0

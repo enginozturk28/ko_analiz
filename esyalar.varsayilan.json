@@ -348,6 +348,9 @@
   {
    "aliases": [],
    "junk": false,
+   "lv": {
+    "4": 9460
+   },
    "name": "Composite Bow",
    "price": 4730,
    "track": false,
@@ -448,6 +451,9 @@
   {
    "aliases": [],
    "junk": false,
+   "lv": {
+    "5": 7647
+   },
    "name": "Falchion",
    "price": 7647,
    "track": false,
@@ -489,7 +495,7 @@
    "aliases": [],
    "junk": false,
    "name": "Giant Maul",
-   "price": 0,
+   "price": 2162,
    "track": false,
    "valuable": false
   },
@@ -717,6 +723,14 @@
   {
    "aliases": [],
    "junk": false,
+   "name": "Knife",
+   "price": 0,
+   "track": false,
+   "valuable": false
+  },
+  {
+   "aliases": [],
+   "junk": false,
    "name": "Large Axe",
    "price": 6664,
    "track": false,
@@ -757,6 +771,14 @@
   {
    "aliases": [],
    "junk": false,
+   "name": "Long Sword",
+   "price": 0,
+   "track": false,
+   "valuable": false
+  },
+  {
+   "aliases": [],
+   "junk": false,
    "name": "Low Quality Gem",
    "price": 5000,
    "track": false,
@@ -765,6 +787,10 @@
   {
    "aliases": [],
    "junk": false,
+   "lv": {
+    "6": 13637,
+    "8": 13637
+   },
    "name": "Lumber Axe",
    "price": 6818,
    "track": false,
@@ -824,6 +850,9 @@
   {
    "aliases": [],
    "junk": false,
+   "lv": {
+    "4": 67348
+   },
    "name": "Mage Staff",
    "price": 33000,
    "track": false,
@@ -840,6 +869,9 @@
   {
    "aliases": [],
    "junk": false,
+   "lv": {
+    "5": 4213
+   },
    "name": "Maul",
    "price": 0,
    "track": false,
@@ -893,7 +925,7 @@
     "4": 32917
    },
    "name": "Mythril Staff",
-   "price": 16000,
+   "price": 16458,
    "track": false,
    "valuable": false
   },
@@ -954,6 +986,9 @@
   {
    "aliases": [],
    "junk": false,
+   "lv": {
+    "5": 6723
+   },
    "name": "Pole Axe",
    "price": 3361,
    "track": false,
@@ -1125,6 +1160,9 @@
   {
    "aliases": [],
    "junk": false,
+   "lv": {
+    "6": 3566
+   },
    "name": "Priest Mace",
    "price": 148410,
    "track": false,
@@ -1185,7 +1223,7 @@
    "aliases": [],
    "junk": false,
    "name": "Priest Spike Club",
-   "price": 32000,
+   "price": 16487,
    "track": false,
    "valuable": false
   },
@@ -1340,6 +1378,9 @@
   {
    "aliases": [],
    "junk": false,
+   "lv": {
+    "4": 2256
+   },
    "name": "Round Shield",
    "price": 1000,
    "track": false,
@@ -1364,6 +1405,10 @@
   {
    "aliases": [],
    "junk": false,
+   "lv": {
+    "5": 7647,
+    "7": 7647
+   },
    "name": "Scimitar",
    "price": 7467,
    "track": false,
@@ -1444,6 +1489,9 @@
   {
    "aliases": [],
    "junk": false,
+   "lv": {
+    "6": 66968
+   },
    "name": "Spetum",
    "price": 33000,
    "track": false,
@@ -1452,6 +1500,9 @@
   {
    "aliases": [],
    "junk": false,
+   "lv": {
+    "6": 6471
+   },
    "name": "Spike",
    "price": 113230,
    "track": false,
@@ -1551,6 +1602,9 @@
   {
    "aliases": [],
    "junk": false,
+   "lv": {
+    "4": 1197
+   },
    "name": "Twei Hander",
    "price": 0,
    "track": false,
@@ -1618,6 +1672,9 @@
   {
    "aliases": [],
    "junk": false,
+   "lv": {
+    "8": 18619
+   },
    "name": "War Club",
    "price": 18000,
    "track": false,

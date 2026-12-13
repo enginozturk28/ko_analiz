@@ -1243,6 +1243,11 @@ class SelfBars(PartyHP):
 # (testler/veri/seviye_kayit_1): slotların sol altındaki ADET yazıları aynı yazı tipindedir ve on rakamın hepsini
 # içerir; etiketlerdeki 1, 4, 5 ve 7 onlarla piksel piksel aynıdır. Başka arayüz ölçeklerinde kalıplar tutmaz: etiket
 # 'tanınmadı' olur, seviye işlenmez (dropun varsayılan seviyesi kalır).
+# (5.4) KÜÇÜK YAZI: oyunun yazı boyutu küçültülmüşse (arayüz ölçeği yine 1.0, slot aralığı yine 49) etiket bir boy
+# küçük çizilir: rakamlar 7 satır, '+' işaretinin yatay çizgisi 5 piksel ve DİKEY çizgisi de tam renktedir. 5.3'e kadar
+# bu etiketler 'yok' sayılıyordu (2560x1440 oynayan bir arkadaşın kaydı, 13.12.2026: iki ekipman dropu 'etiketsiz').
+# Kalıplar aynı gün iki bilgisayardan çıkarıldı (89 karelik envanter kaydı: adet yazılarında on rakamın hepsi; etiketlerdeki
+# 1, 5, 6 ve 7 onlarla ve arkadaşın görüntüsündeki 1 ve 6 ile piksel piksel aynı). İki yazı boyu ayrı ayrı aranır.
 GRADE_COLORS = ((255, 255, 255), (0, 255, 255), (199, 124, 200))        # BGR: beyaz, sarı, mor
 GRADE_TOL = 6
 GRADE_DIGITS = {
@@ -1257,20 +1262,35 @@ GRADE_DIGITS = {
     "8": (".####.", "#...#.", "#...#.", ".###..", "#...#.", "#...##", "#...#.", ".###.."),
     "9": (".###.", "#...#", "#...#", "#...#", ".####", "....#", "...##", "###.."),
 }
+GRADE_DIGITS_S = {               # küçük yazı (7 satır)
+    "0": ("###.", "#..#", "...#", "...#", "...#", "#..#", "###."),
+    "1": (".#..", "##..", ".#..", ".#..", ".#..", ".#..", "####"),
+    "2": ("###.", "...#", "...#", "..#.", "..#.", ".#..", "####"),
+    "3": ("###.", "...#", "....", ".##.", "...#", "...#", "###."),
+    "4": ("...#.", "..##.", ".#.#.", "...#.", "#####", "...#.", "...#."),
+    "5": ("####", "#...", "###.", "...#", "...#", "...#", "###."),
+    "6": (".###", "#...", "###.", "...#", "#..#", "#..#", ".##."),
+    "7": ("####", "...#", "..#.", "..#.", ".#..", ".#..", "#..."),
+    "8": (".###.", ".#..#", ".#..#", "..##.", "....#", "#...#", ".###."),
+    "9": (".###.", "....#", "#...#", "....#", ".####", "...#.", ".##.."),
+}
 GRADE_MAX = 15                   # (itemdb.MAX_GRADE ile aynı)
 GRADE_EXTRA = 4                  # rakam kutusunda, kalıpta olmayan en çok bu kadar piksel (alttaki simgeden karışan)
-_GRADE_TPL = []
+# Küçük rakamlar daha az pikseldir ve birbirine yakındır: 4 karışan pikselle '0' 5, '3' 0 ya da 2 okunabiliyordu (bağımsız
+# inceleme, 13.12.2026: bütün birleşimler denendi; 3 ve altında yanlış okuma yok). Gerçek kayıtlarda görülen karışma 2 piksel.
+GRADE_EXTRA_S = 2
+_GRADE_TPL, _GRADE_TPL_S = [], []
 
 
-def _grade_templates():
-    if not _GRADE_TPL:
-        _GRADE_TPL.extend((d, np.array([[ch == "#" for ch in row] for row in rows], bool))
-                          for d, rows in sorted(GRADE_DIGITS.items()))
-    return _GRADE_TPL
+def _grade_templates(small=False):
+    out, src = (_GRADE_TPL_S, GRADE_DIGITS_S) if small else (_GRADE_TPL, GRADE_DIGITS)
+    if not out:
+        out.extend((d, np.array([[ch == "#" for ch in row] for row in rows], bool)) for d, rows in sorted(src.items()))
+    return out
 
 
-def _grade_digits(g):
-    """'+' işaretinin sağındaki 8 satırlık şerit (tam renk maskesi) -> sayı | None. İlk rakam şeridin başında olmalıdır;
+def _grade_digits(g, small=False):
+    """'+' işaretinin sağındaki 8 (küçük yazıda 7) satırlık şerit (tam renk maskesi) -> sayı | None. İlk rakam şeridin başında olmalıdır;
     ikinci rakam (10 ve üstü) ilkinin hemen ardından gelir.
     Beyaz yazının altındaki simge de beyaz olabilir (gümüş balta, kalkan): simgenin tam beyaz birkaç pikseli rakamın
     kutusuna karışır (gerçek kayıt: '+7'nin sağ alt köşesinde 2 fazladan piksel). Bu yüzden kalıbın BÜTÜN pikselleri
@@ -1287,15 +1307,20 @@ def _grade_digits(g):
         j = i
         while j < n and cols[j]:
             j += 1
-        seg, cand = g[:, i:j], []
-        for d, t in _grade_templates():
+        seg, cand, inside = g[:, i:j], [], 0
+        for d, t in _grade_templates(small):
             w = t.shape[1]
             if seg.shape[1] < w or (t & ~seg[:, :w]).any():
                 continue
             extra = int((seg[:, :w] & ~t).sum())
-            if extra <= GRADE_EXTRA:
+            inside += 1
+            if extra <= (GRADE_EXTRA_S if small else GRADE_EXTRA):
                 cand.append((extra, -w, d, w))
         cand.sort()
+        # (küçük yazı: parçanın içinde birden çok kalıp bütünüyle varsa ve hiçbiri birebir değilse karar verilmez: '3'e
+        # karışan dört piksel onu iki fazlalıklı bir '0' yapabiliyor; '3' kalıbı da hâlâ içindedir)
+        if small and inside > 1 and cand and cand[0][0] > 0:
+            cand = []
         if not cand or (len(cand) > 1 and cand[1][0] == cand[0][0]):
             if out == "1":                                    # '+1x'in ikinci rakamı okunamadı: '+1' diye uydurulmaz
                 return None
@@ -1315,7 +1340,8 @@ def _grade_digits(g):
 def read_grade(cell):
     """Envanter slotunun (hücre görüntüsü, BGR; ızgara hücresinin tamamı) sol üst köşesindeki '+N' etiketi.
     Dönüş: (N | None, durum). durum: "ok" okundu · "yok" etiket yok (istiflenen eşya, + seviyesi olmayan eşya, boş
-    slot) · "taninmadi" '+' işareti var ama rakam kalıplara uymuyor (başka arayüz ölçeği / üstü örtülü)."""
+    slot) · "taninmadi" '+' işareti var ama rakam kalıplara uymuyor (başka arayüz ölçeği / üstü örtülü).
+    Oyunun iki yazı boyu da okunur (bkz. GRADE_DIGITS ve GRADE_DIGITS_S)."""
     if cell is None or getattr(cell, "ndim", 0) != 3 or cell.shape[0] < 20 or cell.shape[1] < 34:
         return None, "yok"
     a = cell[:20, :34].astype(np.int16)
@@ -1331,6 +1357,16 @@ def read_grade(cell):
                     continue
                 found = True
                 v = _grade_digits(m[y - 4:y + 4, x + 8:x + 26])
+                if v is not None:
+                    return v, "ok"
+        for y in range(6, 15):                                # küçük yazı: yatay çizgi tam 5 piksel, dikey çizgi de tam renkte
+            for x in range(1, 10):
+                if not m[y, x:x + 5].all() or m[y, x - 1] or m[y, x + 5] or not m[y - 2:y + 3, x + 2].all() \
+                        or m[y - 3, x + 2] or m[y + 3, x + 2] or m[y - 1, x:x + 2].any() or m[y - 1, x + 3:x + 5].any() \
+                        or m[y + 1, x:x + 2].any() or m[y + 1, x + 3:x + 5].any():
+                    continue
+                found = True
+                v = _grade_digits(m[y - 3:y + 4, x + 8:x + 26], True)
                 if v is not None:
                     return v, "ok"
     return None, ("taninmadi" if found else "yok")

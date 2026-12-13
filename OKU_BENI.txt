@@ -13,6 +13,8 @@ KO TAKIP v5.4 - kullanim
   sayfaya gidip donunce taslak yerinde durur. Kaydetmeden uygulanmaz.
 - Teknik okuma sayaclari (tur, ms, okunan satir) yalnizca Kurulum sayfasinin altinda gorunur.
 DUZELTMELER
+- + seviyesi okuma: oyunun yazi boyutu kucukken (ornegin 2560x1440'ta) slot kosesindeki '+N' etiketi hic
+  okunmuyor, droplara seviye yazilmiyordu. Artik iki yazi boyu da okunur (arayuz olcegi yine 1.0 olmali).
 - Yarim kalan oturum raporlanamazsa (Gecmis dosyasi yazilamadi) kaydi artik SILINMEZ: yeni takip baslatirsan kayit
   'oturum_devam.kurtarma_<tarih>.dat' adiyla uygulama klasorunde saklanir ve uyari cikar; 24 saatten eski yarim
   oturumda "devam" karti yerinde kalir.
