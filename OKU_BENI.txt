@@ -1,5 +1,30 @@
-KO TAKIP v5.2.1 - kullanim
-==========================
+KO TAKIP v5.3 - kullanim
+========================
+
+5.3 OZET: TOPLAMA (LOOT) FIYAT ESIGI ONERISI
+- Ne ise yarar: spotta dusen esyalara gore, Genie'nin toplama fiyat ayarina yazacagin esigi onerir. Cok ucuz esya
+  cantayi hizli doldurur; sehre gidip gelmek farmdan vakit calar.
+- Oyundaki toplama filtresi esyanin ustundeki fiyat etiketine (NPC satis fiyati) bakar, pazar fiyatina degil.
+  Degerli olmayan esyada Esyalar'daki fiyat zaten bu etikettir. Degerli esyada fiyat pazar fiyatidir; etiketi esya
+  penceresindeki yeni "Oyundaki fiyat etiketi" alanina girersin (bos = bilinmiyor).
+- Nasil kullanilir:
+  1) Toplama filtresi KAPALIYKEN (her seyi toplayarak) farm yap ve durdur.
+  2) Gecmis -> o oturumun satirinda "Filtresiz" dugmesine bas. Oneri yalnizca boyle isaretledigin oturumlardan ve
+     yalnizca kendi karakterinin droplarindan hesaplanir (filtreli farm butun droplari gostermez).
+  3) Gecmis -> alttaki spot tablosunda spota tikla -> "Toplama esigi onerisi".
+- Pencere iki sayi verir: PC basinda (en yuksek net kazanci veren esik) ve uyurken (verdigin surede en cok verdigin
+  kadar slot dolduran en dusuk esik). Sayi "disarida kalan en yuksek etiket + 1"dir.
+- Varsayimlar Ayarlar -> Fiyatlar -> Toplama esigi onerisi'nden degisir: 45 slot dolunca 4 dakikalik sehir turu;
+  uyurken 2 saatte en cok 16 slot.
+- "Istiflenir": cantada ust uste biriken esya (et, malzeme) her dususte yeni slot acmaz. Pencere tablosunda o esyayi
+  "Istiflenir: evet" yap; canta hesabinda tur basina 1 slot sayilir ve oneri degisir. Iksirler kendiliginden boyledir.
+- Etiketi bilinmeyen esya (fiyati 0, listede yok, degerli ve etiketi girilmemis, fiyati girilmemis + seviyesi) her
+  esikte toplaniyor sayilir ve pencerede ayrica listelenir: tiklayip fiyatini girersen oneri kesinlesir.
+- Net kazanci binde 5'ten az artiran esik onerilmez: anlamli kazanc yokken esya disarida birakilmaz.
+- "Degersiz" isaretli esyalar: 5.3'ten beri kendi karakterinin degersiz droplari da kayda yazilir (cantayi doldururlar).
+  Daha once kaydedilmis oturumlarda bu bilgi yoktur; pencere o durumda "gercek esik daha yuksek olabilir" diye uyarir.
+  Saglam oneri icin 5.3 ile yeni bir filtresiz oturum yap.
+- Bir saatten az veriyle oneri oynaktir (pencere uyarir).
 
 5.2.1 DUZELTME (GUNCELLEME INDIRILEMIYORDU: 'CERTIFICATE_VERIFY_FAILED')
 - Belirti: "Guncelleme basarisiz: indirilemedi: sunucuya ulasilamadi ([SSL: CERTIFICATE_VERIFY_FAILED] certificate

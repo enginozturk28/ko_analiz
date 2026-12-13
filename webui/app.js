@@ -190,7 +190,38 @@ function spotRateDialog(name) {
   if (!s.mobs || !(s.drops || []).length) h += '<p class="mut">Bu spotta mob sayısı kaydedilmiş oturum yok ya da hiç drop düşmemiş.</p>';
   else h += '<p class="mut" style="font-size:13px">' + fInt(s.mobs) + ' mob · bütün partinin dropları · en çok düşen ' + s.drops.length + ' eşya</p><table class="t"><thead><tr><th>Eşya</th><th class="r">Adet</th><th class="r">Kaç mobda bir</th></tr></thead><tbody>' +
     s.drops.map(([n, c]) => '<tr><td>' + esc(n) + '</td><td class="r num">' + fInt(c) + '</td><td class="r num">' + perMob(s.mobs, c) + '</td></tr>').join('') + '</tbody></table>';
-  modal(h + '<div style="margin-top:16px"><button class="btn gold" data-act="close">Tamam</button></div>', true);
+  modal(h + '<div style="margin-top:16px;display:flex;gap:8px"><button class="btn gold" data-act="close">Tamam</button><button class="btn ghost" data-act="lootdlg" data-v="' + esc(name) + '">Toplama eşiği önerisi</button></div>', true);
+}
+// 5.3: toplama (loot) fiyat eşiği önerisi (bkz. toplama.py). Yalnızca 'filtresiz' işaretli oturumlardan hesaplanır.
+async function lootDialog(name) {
+  let r;
+  try { r = await get('/api/loot?spot=' + encodeURIComponent(name)); } catch (e) { return; }
+  let h = '<h2>' + esc(name) + ' <span class="mut" style="font-weight:400;font-size:14px">· toplama eşiği önerisi</span></h2>';
+  const foot = '<div style="margin-top:16px"><button class="btn gold" data-act="close">Tamam</button></div>';
+  if (!r || !r.ok) {
+    return modal(h + '<p>' + esc(r && r.why || 'Öneri hesaplanamadı.') + '</p><p class="mut" style="font-size:13px">Toplama filtresi kapalıyken (her şeyi toplayarak) yaptığın bir farmı Geçmiş → Oturumlar tablosunda <b>Filtresiz</b> diye işaretle. Filtreyle yapılan farm bütün dropları göstermediği için hesaba katılmaz.' +
+      (r && r.all ? ' Bu spotta ' + r.all + ' oturum var, hiçbiri işaretli değil.' : '') + '</p>' + foot, true);
+  }
+  const b = r.cands[r.best], c0 = r.cands[0], sl = r.cands[r.sleep.i], p = r.p, tlOn = tlOf(1) != null;
+  const thr = c => c.T ? fInt(c.T) : 'Filtresiz';
+  const gain = b.net_h - c0.net_h;
+  h += '<p class="mut" style="font-size:13px">' + r.n + ' filtresiz oturum · ' + dur(r.sec) + ' · coin ~' + fCoin(r.coin_h) + '/sa · yalnızca kendi karakterinin dropları' + (r.short ? ' · <span style="color:var(--amber)">⚠ bir saatten az veri: öneri oynak olabilir</span>' : '') + '</p>';
+  if (r.no_junk) h += '<p style="color:var(--amber);font-size:13px">⚠ ' + (r.no_junk === r.n ? 'Bu oturumlar' : r.n + ' oturumun ' + r.no_junk + '’i') + ' 5.3 öncesinde kaydedildi: “Değersiz” işaretli eşyaların adedi o kayıtlarda yok. Çantayı doldurdukları hâlde hesaba girmediler; değersiz eşya çok düşüyorsa gerçek eşik daha yüksek olabilir. Yeni filtresiz oturumlarda sayılır.</p>';
+  h += '<div class="tiles">' +
+    tile('PC başında', thr(b), b.T ? (gain > 0 ? 'filtresize göre +' + fCoin(gain) + '/sa' + (tlOn ? ' (' + tlTxt(gain) + ')' : '') : 'filtresizle aynı') : 'her şeyi toplamak en kârlısı', 'main') +
+    tile('Net kazanç', '~' + fCoin(b.net_h) + '/sa', 'saatte ' + b.trips_h.toFixed(1).replace('.', ',') + ' şehir turu · sürenin %' + Math.round(b.f * 100) + '’i farmda') +
+    tile('Uyurken', thr(sl), r.sleep.fits ? p.sleep_h + ' saatte ~' + Math.ceil(sl.sleep_slots) + ' slot (en çok ' + p.sleep_n + ')' : '⚠ hiçbir eşik ' + p.sleep_n + ' slotu tutmuyor (etiketi bilinmeyen eşyalar)') + '</div>';
+  h += '<p class="mut" style="font-size:12.5px;margin:8px 0">Sayıyı Genie’nin toplama fiyat ayarına yaz: etiketi (NPC satış fiyatı) bu sayı ve üstü olan eşyalar toplanır. Varsayım: ' + p.bag + ' slot dolunca ' + String(p.trip_min).replace('.', ',') + ' dakikalık şehir turu (Ayarlar → Fiyatlar → Toplama eşiği).' +
+    (b.tie || sl.tie ? ' <span style="color:var(--amber)">Etiketi tam bu sayıya eşit bir eşya var: oyun “eşikten büyük” diye sayıyorsa o eşya toplanmaz.</span>' : '') + '</p>';
+  if (r.skipped.length) h += '<p style="color:var(--amber);font-size:13px">⚠ Bu eşik şu değerli eşyaları toplamaz (etiketi eşiğin altında): ' + r.skipped.map(esc).join(', ') + '</p>';
+  if (r.unknown.length) h += '<div class="card" style="margin:10px 0;padding:10px 12px"><b style="font-size:13px">Etiketi bilinmeyen ' + r.unknown.length + ' eşya</b> <span class="mut" style="font-size:12.5px">· her eşikte toplanıyor sayıldı; oyundaki fiyat etiketini girersen öneri kesinleşir</span><div style="margin-top:6px;display:flex;flex-wrap:wrap;gap:6px">' +
+    r.unknown.map(u => '<button class="chip" data-act="lootitem" data-v="' + esc(u.label) + '" title="' + esc(u.why) + '">' + esc(u.label) + ' <span class="mut">×' + fInt(u.n) + '</span></button>').join('') + '</div></div>';
+  h += '<details class="lvd"><summary>Eşikler karşılaştırması</summary><table class="t"><thead><tr><th>Eşik</th><th class="r">Slot / sa</th><th class="r">Eşya değeri / sa</th><th class="r">Tur / sa</th><th class="r">Net / sa</th><th class="r">' + p.sleep_h + ' saatte slot</th></tr></thead><tbody>' +
+    r.cands.map((c, i) => '<tr' + (i === r.best ? ' class="sel"' : '') + '><td class="num">' + thr(c) + (i === r.best ? ' <span class="gold">· PC</span>' : '') + (i === r.sleep.i ? ' <span class="mut">· uyku</span>' : '') + '</td><td class="r num">' + c.slot_h.toFixed(1).replace('.', ',') + '</td><td class="r num">' + fCoin(c.val_h) + '</td><td class="r num">' + c.trips_h.toFixed(1).replace('.', ',') + '</td><td class="r num gold">' + fCoin(c.net_h) + '</td><td class="r num">' + Math.ceil(c.sleep_slots) + '</td></tr>').join('') + '</tbody></table></details>';
+  h += '<details class="lvd" open><summary>Eşyalar (' + r.rows.length + ')</summary><table class="t"><thead><tr><th>Eşya</th><th class="r">Adet</th><th class="r">Saatte</th><th class="r" title="Oyundaki fiyat etiketi (NPC satış fiyatı): filtre buna bakar">Etiket</th><th class="r" title="Kazanca sayıldığı birim fiyat">Değer</th><th title="Önerilen eşikte toplanır mı">PC</th><th>Uyku</th><th title="İstiflenen eşya her düşüşte yeni slot açmaz">İstiflenir</th></tr></thead><tbody>' +
+    r.rows.map(x => '<tr><td>' + esc(x.label) + (x.kind === 'valuable' ? ' <span class="gold">★</span>' : '') + '</td><td class="r num">' + fInt(x.n) + '</td><td class="r num">' + x.per_h.toFixed(1).replace('.', ',') + '</td><td class="r num">' + (x.tag ? fInt(x.tag) : '<span style="color:var(--amber)" title="' + esc(x.why) + '">?</span>') + '</td><td class="r num mut">' + (x.value ? fCoin(x.value) : '—') + '</td><td>' + (x.pc ? '✓' : '<span class="mut">—</span>') + '</td><td>' + (x.sl ? '✓' : '<span class="mut">—</span>') + '</td><td>' +
+      (x.kind === 'unknown' ? '<span class="mut">—</span>' : x.fixed ? '<span class="mut" title="İksir (Kullanım: can / mana potu) her zaman istiflenir">evet · iksir</span>' : '<button class="chip' + (x.stack ? ' on' : '') + '" data-act="lootstack" data-v="' + esc(x.label) + '" data-on="' + (x.stack ? '' : '1') + '" data-spot="' + esc(name) + '">' + (x.stack ? 'evet' : 'hayır') + '</button>') + '</td></tr>').join('') + '</tbody></table><p class="mut" style="font-size:12.5px;margin-top:6px">Çantada üst üste biriken eşyayı (et, iksir, malzeme) “İstiflenir: evet” yap: her düşüşte yeni slot açmadığı için çantayı doldurmuyor sayılır ve öneri değişir. ★ = değerli.</p></details>';
+  modal(h + foot, true);
 }
 function topItems(n) {
   const m = {};
@@ -734,6 +765,7 @@ function itemDialog(label, fromUnknown) {
     modal('<h2>' + (known ? 'Eşyayı düzenle' : 'Eşya listesine ekle') + '</h2><div class="mut" style="margin-bottom:10px">' + (known ? '' : 'Okunan ad: ') + '<b style="color:var(--fg)">' + esc(label) + '</b></div>' +
       '<label class="lbl" for="i-name">Ad</label><input class="in" id="i-name" style="width:100%;margin:4px 0 10px" value="' + esc(label) + '">' +
       '<label class="lbl" for="i-price">Birim fiyat <span class="mut" style="font-weight:400">(+ seviyesi olan eşyada varsayılan seviyenin fiyatı)</span></label><input class="in" id="i-price" style="width:100%;margin:4px 0 2px" placeholder="50000 · 50k · 1.5m" value="' + (it && it.price ? it.price : '') + '">' +
+      '<label class="lbl" for="i-np" style="display:block;margin-top:8px">Oyundaki fiyat etiketi <span class="mut" style="font-weight:400">(NPC satış fiyatı; yalnızca değerli eşyada gerekir: toplama eşiği buna bakar)</span></label><input class="in" id="i-np" style="width:100%;margin:4px 0 2px" placeholder="boş = bilinmiyor" value="' + (it && it.np ? it.np : '') + '">' +
       '<details class="lvd"' + (nlv || (it && it.bg === 0) ? ' open' : '') + '><summary>+ seviyesi: varsayılan <b id="i-bgl">+' + bg + '</b>' + (nlv ? ' <span class="mut">· ' + nlv + ' seviye fiyatı tanımlı</span>' : '') + '</summary>' +
       '<div style="display:flex;align-items:center;gap:10px;margin:8px 0 4px;font-size:13px"><span class="mut">Dropta varsayılan seviye</span><div class="seg" id="i-bg"><button type="button" data-k="0" class="' + (bg === 0 ? 'on' : '') + '" title="Takılar +0 düşer; pazarda +0’ın adında ek yoktur">+0 (takı)</button><button type="button" data-k="1" class="' + (bg === 1 ? 'on' : '') + '">+1</button></div></div>' +
       '<div class="lvg" id="i-lv">' + lvGrid() + '</div><div class="mut" style="font-size:12.5px;margin-top:6px">İşaretlemediğin her drop varsayılan seviyede sayılır ve “Birim fiyat”la değerlenir. Değerli eşyada varsayılan seviye pazardan kendiliğinden öğrenilir (düz adlı ilanı olan eşya +0’dır). Boş bıraktığın seviye varsayılan fiyatla sayılır. Bir dropun seviyesini Canlı → Son droplar’da satıra tıklayıp seçersin; değerli eşyada o seviyenin fiyatı pazardan sorulur.</div></details>' +
@@ -758,7 +790,7 @@ function itemDialog(label, fromUnknown) {
       const al = $('#i-alias') && $('#i-alias').value.trim();
       const lvs = Object.assign({}, lv);                      // pencerede gösterilmeyen seviyeler (+11…) korunur
       $$('#i-lv input').forEach(i => { lvs[i.dataset.lv] = i.value.trim(); });
-      const r = al ? await act('item_save', { alias_of: al, alias: label }) : await act('item_save', { name: $('#i-name').value, price: $('#i-price').value, kind: k, old: known ? label : null, alias: known ? null : label, mx: !$('#i-mkt').checked, use, lv: lvs, bg: bgTouched ? bg : null });
+      const r = al ? await act('item_save', { alias_of: al, alias: label }) : await act('item_save', { name: $('#i-name').value, price: $('#i-price').value, kind: k, old: known ? label : null, alias: known ? null : label, mx: !$('#i-mkt').checked, use, lv: lvs, bg: bgTouched ? bg : null, np: $('#i-np').value });
       if (r) { closeModal(); toast('Kaydedildi: ' + r.name); iv = null; if (route === 'esyalar') PAGES.esyalar.load(); }
     };
     if ($('#i-del')) $('#i-del').onclick = async () => { if (await act('item_delete', { name: label })) { closeModal(); iv = null; if (route === 'esyalar') PAGES.esyalar.load(); } };
@@ -878,7 +910,7 @@ PAGES.gecmis = {
       ss.map(s => '<tr class="' + (hSel.has(s.id) ? 'sel' : '') + '"><td><input type="checkbox" data-act="hsel" data-v="' + s.id + '"' + (hSel.has(s.id) ? ' checked' : '') + ' aria-label="Seç"></td><td class="num">' + dt(s.start) + '</td><td>' + esc(s.spot || '—') +
         '</td><td class="r num">' + dur(s.duration) + '</td><td class="r num gold" style="font-weight:600">' + fCoin(s.value) + '</td><td class="r num">' + fCoin(s.rate) + '</td><td class="r num mut">' + fCoin(s.coin_rate) + '</td><td class="r num">' + (s.mobs ? fInt(s.mobs) + ' <span class="mut">· ' + fInt(s.mob_rate) + '/sa</span>' : '<span class="mut">—</span>') + '</td><td class="r num mut">' + (s.cost_tl ? fTL(s.cost_tl) + ' ₺' : '—') + '</td><td class="r num mut">' + (s.people > 1 ? fCoin(s.value_party) : '—') + '</td><td class="mut">' +
         [s.dead ? s.dead + ' ölüm' : '', s.dc ? s.dc + ' DC' : '', s.valuable ? s.valuable + ' değerli' : ''].filter(Boolean).join(', ') + '</td><td class="r" style="white-space:nowrap">' + (s.has_report ? '<button class="btn sm ghost" data-act="hrep" data-v="' + s.id + '">Rapor</button>' : '') +
-        ' <button class="btn sm ghost" data-act="hren" data-v="' + s.id + '">Spot adı</button></td></tr>').join('') + '</tbody></table></div>' : '<div class="empty">Henüz kayıtlı oturum yok. Takibi durdurunca oturum buraya eklenir.</div>';
+        ' <button class="btn sm ghost" data-act="hren" data-v="' + s.id + '">Spot adı</button> <button class="chip' + (s.nf ? ' on' : '') + '" data-act="hflag" data-v="' + s.id + '" aria-pressed="' + !!s.nf + '" title="Toplama filtresi kapalıyken (her şeyi toplayarak) yapılan farm: toplama eşiği önerisi yalnızca bu oturumlardan hesaplanır">Filtresiz</button></td></tr>').join('') + '</tbody></table></div>' : '<div class="empty">Henüz kayıtlı oturum yok. Takibi durdurunca oturum buraya eklenir.</div>';
     h += '</div><div class="card flush" style="margin-top:12px"><div class="ch"><div class="ct">Spot karşılaştırması</div></div>';
     const mx = Math.max(1, ...H.spots.map(s => s.rate));
     h += H.spots.length ? '<table class="t"><thead><tr><th>Spot</th><th class="r">Oturum</th><th class="r">Toplam süre</th><th class="r">Saatte · coin + drop</th><th style="width:26%"></th><th class="r">Saatte · coin</th><th class="r">Mob / sa</th><th class="r">Ölüm</th></tr></thead><tbody>' +
@@ -937,7 +969,11 @@ const SET = [
       ['market_auto', 'Takip sürerken kendiliğinden de güncelle', 'servis fiyatları saatte bir tazeler; sorgu sınırı yok', 'bool'],
       ['market_minutes', 'Kendiliğinden güncelleme aralığı (dk)', 'en az 15', 'int']], 'market'],
     ['GB fiyatı (TL karşılığı)', [
-      ['gb_manual', '1 GB kaç TL', 'coin tutarlarının TL karşılığı bununla hesaplanır; boş = TL gösterme', 'text']], 'gb']]],
+      ['gb_manual', '1 GB kaç TL', 'coin tutarlarının TL karşılığı bununla hesaplanır; boş = TL gösterme', 'text']], 'gb'],
+    ['Toplama eşiği önerisi', [
+      ['loot_bag', 'Çanta kaç slot dolunca şehre gidersin', 'Geçmiş → spota tıkla → Toplama eşiği önerisi bu sayılarla hesaplanır', 'int'],
+      ['loot_trip_min', 'Şehir turu kaç dakika', 'gidip satıp dönme süresi', 'int'],
+      ['loot_sleep_h', 'Uyurken kaç saat', '', 'int'], ['loot_sleep_n', 'Uyurken en çok kaç slot dolsun', 'bu süre içinde', 'int']]]]],
   ['Telegram', 'Bildirimler, menü ve komutlar', [
     ['Bağlantı', [
       ['tg_enabled', 'Telegram bildirimi', '@BotFather → /newbot → token\'ı yapıştır → Bağlan', 'bool'], ['tg_token', 'Bot token', '', 'text'], ['tg_chat', 'Sohbet no', 'Bağlan kendisi doldurur', 'text']], 'tg'],
@@ -1309,6 +1345,9 @@ const ACT = {
   hsel(v, el) { el.checked ? hSel.add(v) : hSel.delete(v); PAGES.gecmis.draw(); },
   async hdel() { if (hSel.size && confirm(hSel.size + ' oturum geçmişten silinsin mi? Rapor dosyaları kalır.')) { await act('hist_delete', { ids: Array.from(hSel) }); hSel = new Set(); PAGES.gecmis.load(); } },
   hrep: v => reportView(v), repview: () => reportView(''),
+  async hflag(v) { const x = H.sessions.find(s => s.id === v); if (x && await act('hist_flag', { id: v, nf: !x.nf })) PAGES.gecmis.load(); },
+  lootdlg: v => lootDialog(v), lootitem: v => itemDialog(v),
+  async lootstack(v, el) { if (await act('item_stack', { name: v, on: !!el.dataset.on })) lootDialog(el.dataset.spot); },
   async hren(v) { const cur = (H.sessions.find(s => s.id === v) || {}).spot || '', n = prompt('Spot adı:', cur); if (n != null) { await act('hist_rename', { id: v, spot: n }); PAGES.gecmis.load(); } },
   async cfgsave() { const r = await act('cfg_save', { cfg: PAGES.ayarlar.collect() }); if (r) { CFG = r.cfg; toast('Ayarlar kaydedildi'); PAGES.ayarlar.load(); } },
   tgconnect: () => act('tg_connect', { token: ($('#set [data-k="tg_token"]') || {}).value }), tgtest: () => act('tg_test'),

@@ -18,7 +18,7 @@ try:
 except Exception:
     pass
 
-VERSION = "5.2.1"
+VERSION = "5.3"
 # Deneme derlemesinin etiketi (5.0): yayınlanmış sürümle karıştırılmasın diye arayüzde sürümün yanında ve durum.json'da
 # görünür. Sürüm numarası DEĞİŞMEZ (güncelleme denetimi yayınlanan sürümü yine önerir). Yayınlanan sürümde boştur:
 # yayinla.py sürümü yazarken boşaltır.
@@ -129,6 +129,9 @@ DEFAULT_CONFIG = {
     "market_auto": False, "market_minutes": 60, "market_server": "CARNAC",
     "market_url": "https://test.theai.com.tr", "market_api_key": "",
     "gb_coin": 100000000,       # 1 GB kaç coin eder (TL karşılığı: gb_manual ile; bkz. gb_price)
+    # 5.3: toplama (loot) fiyat eşiği önerisi (toplama.py): çanta kaç slot dolunca şehre gidilir, tur kaç dakika;
+    # uyurken kaç saatte en çok kaç slot dolsun
+    "loot_bag": 45, "loot_trip_min": 4, "loot_sleep_h": 2, "loot_sleep_n": 16,
     # pencereler: 'küçük pencere' = oyunun yanında duran özet (tarayıcı penceresi); 'mini' = oyunun ÜSTÜNDE duran,
     # arka planı saydam gösterge (overlay.py). mini_start 4.9'a kadar bugünkü küçük pencereyi açardı (bkz. load_config).
     "mini_start": False, "kucuk_start": False,
@@ -234,7 +237,7 @@ DROPS_SORT = ("", "label+", "label-", "n+", "n-", "price+", "price-", "value+", 
 _LIMITS = {"self_hp_threshold": (1, 90), "freeze_sec": (15, 600), "inv_warn_min": (0, 120), "fps": (1, 6), "genie_minutes": (1, 120), "inv_free": (0, 20), "inv_cols": (1, 12), "inv_rows": (1, 10),
            "hp_threshold": (1, 99), "hp_seconds": (0, 120),
            "autosave_min": (1, 120), "market_minutes": (15, 240),
-           "gb_coin": (1, 10 ** 12), "overlay_alpha": (30, 100), "goal": (0, 10 ** 13),
+           "gb_coin": (1, 10 ** 12), "loot_bag": (1, 500), "loot_trip_min": (0, 120), "loot_sleep_h": (1, 24), "loot_sleep_n": (1, 500), "overlay_alpha": (30, 100), "goal": (0, 10 ** 13),
            "genie_cash": (0, 100000), "genie_hours": (1, 10000), "hammer_cash": (0, 100000), "hammer_count": (1, 10000),
            "call_delay": (0, 900), "call_gap": (30, 3600), "call_per_hour": (1, 60),
            "call_per_day": (1, 500), "call_retries": (0, 10), "call_ring_sec": (10, 80)}

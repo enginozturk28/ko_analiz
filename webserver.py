@@ -76,6 +76,8 @@ class Server(object):
                         return self._json(e.items_list())
                     if p == "/api/history":
                         return self._json(e.history_list())
+                    if p == "/api/loot":                     # 5.3: toplama fiyat eşiği önerisi (spot)
+                        return self._json(e.loot_suggest(q.get("spot") or ""))
                     if p == "/api/config":
                         return self._json(e.config())
                     if p == "/api/setup":
@@ -195,7 +197,11 @@ class Server(object):
             e.save_cfg()
         elif a == "item_save":
             return {"name": e.item_save(b.get("name"), b.get("price", ""), b.get("kind"), b.get("old"), b.get("alias_of"),
-                                        b.get("alias"), b.get("mx"), b.get("use"), b.get("lv"), b.get("bg"))}
+                                        b.get("alias"), b.get("mx"), b.get("use"), b.get("lv"), b.get("bg"), b.get("np"))}
+        elif a == "item_stack":                      # 5.3: eşya istiflenir / istiflenmez (toplama eşiği hesabı)
+            return {"st": e.item_stack(b.get("name"), b.get("on"))}
+        elif a == "hist_flag":                       # 5.3: oturum 'filtresiz farm' işareti
+            return {"ok": e.history_flag(b.get("id"), b.get("nf"))}
         elif a == "drop_grade":
             return e.drop_grade(b.get("ts"), b.get("who"), b.get("item"), b.get("lv"))
         elif a == "market_now":

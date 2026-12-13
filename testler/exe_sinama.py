@@ -114,6 +114,12 @@ if info:
         check("5.2: + seviyesini envanterden okuma exe'de var (ayar ve arayüz)", cfg.get("inv_grade") is True and "inv_grade" in js)
         check("5.2: envanter çizimi gerçek düzeni kullanır (arayüzde inv.cells)", "inv.cells" in js)
         check("5.2.1: '+ okuma' açık, 'Envanteri izle' kapalıysa Ayarlar bunu söyler (SET_DEP)", "SET_DEP" in js and "kapalı olduğu için şu an çalışmıyor" in js)
+        try:
+            loot = call(info, "/api/loot?spot=__sinama_yok__")
+        except Exception as e:
+            loot = {"hata": str(e)}
+        check("5.3: toplama eşiği önerisi exe'de var (hesap modülü, ayarlar ve arayüz)", loot.get("ok") is False and "why" in loot
+              and cfg.get("loot_bag") and "lootDialog" in js and "hist_flag" in js, loot)
         check("5.2: Drop'lar sıralaması ve oturum özeti exe'de var", cfg.get("drops_sort") in ("", "label+", "label-", "n+", "n-", "price+", "price-", "value+", "value-") and "dsort" in js and "repSummary" in js,
               repr(cfg.get("drops_sort")))              # (değer kullanıcının son seçimidir: '' olması beklenmez)
         for komut in ({"a": "alt", "name": "x", "on": True}, {"a": "cost_member", "name": "x", "free": True}):

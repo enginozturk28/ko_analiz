@@ -13,7 +13,7 @@ import numpy as np
 import cv2
 
 import core, capture, tracker, itemdb, updater, autodetect, market, overlay, ko_arama, safeio
-import ocrpaket, sertifika
+import ocrpaket, sertifika, toplama
 import ko_telegram as tgmod
 import tray as traymod
 import runtime as kt           # Worker, grab_game, dosya yolları, hata kaydı (iki arayüzün ortak çalışma zamanı)
@@ -93,6 +93,7 @@ class Engine(object):
                     "last_check": time.time() - UPDATE_EVERY + 6}
         # (5.2.1) https doğrulama bağlamı arka planda kurulur: ilk ağ çağrısı beklemesin, tanı bilgisi hep dolu olsun
         threading.Thread(target=sertifika.context, daemon=True, name="sertifika").start()
+        self._nf_keep = set()                            # (5.3) devam edilen oturumların 'filtresiz' işareti (bkz. _hist_put)
         self.setup ={"busy": False, "result": None, "test": None, "frame": None, "size": None, "error": ""}
         # OCR bileşeni (Tesseract; 5.0, bkz. ocrpaket): state "ok" = kullanıma hazır · "yok" = bulunamadı ·
         # "indiriliyor" · "hata" = indirilemedi (label nedenini söyler; 'Yeniden dene' ile ocr_ensure yeniden çağrılır)
@@ -271,8 +272,7 @@ class Engine(object):
             res = self._save_report(tr)
             spot = (st.get("info") or {}).get("spot") or self.cfg.get("spot", "")
             ses = itemdb.session_from_snapshot(snap, spot, res[1] if res else "")
-            self.history.delete(ses["id"])
-            self.history.add(ses)
+            self._hist_put(ses)
             diag("yarım kalan oturum raporlandı (%s)" % core._hms(tr.active_seconds()))
             return res, snap, ses["id"]
         except Exception:
@@ -379,6 +379,8 @@ class Engine(object):
                 self._goal_hit = bool((st.get("engine") or {}).get("goal_hit"))
                 hid = (st.get("ended") or {}).get("hid")
                 if hid:
+                    if (self.history.get(hid) or {}).get("nf"):
+                        self._nf_keep.add(hid)           # (5.3) 'filtresiz' işareti devam edilen oturumda kaybolmasın
                     self.history.delete(hid)             # oturum sürüyor: bitince birleşik hâliyle yeniden yazılır
                 self._resume_write(tr.dump_state(), tr.snapshot())
             self._resume_t = time.time()
@@ -442,8 +444,7 @@ class Engine(object):
             try:
                 ses = itemdb.session_from_snapshot(snap, self.cfg.get("spot", ""), res[1] if res else "")
                 hid = ses["id"]
-                self.history.delete(hid)                 # (devam edilmiş oturum: aynı kimlikle iki kayıt olmasın)
-                self.history.add(ses)
+                self._hist_put(ses)                      # (devam edilmiş oturum: aynı kimlikle iki kayıt olmasın)
             except Exception:
                 kt.log_error("geçmiş", traceback.format_exc())
             if st:
@@ -868,7 +869,7 @@ class Engine(object):
             return [dict(name=n, kind=self.itemdb.kind(n), price=v["price"], aliases=v.get("aliases", []),
                          m=v.get("m"), mx=bool(v.get("mx")), use=v.get("use") or "",
                          lv=v.get("lv") or {}, ml=v.get("ml") or {}, ng=bool(v.get("ng")),
-                         bg=self.itemdb.base_grade(n), bg_set="bg" in v)
+                         bg=self.itemdb.base_grade(n), bg_set="bg" in v, np=int(v.get("np") or 0), st=bool(v.get("st")))
                     for n, v in sorted(self.itemdb.items.items(), key=lambda x: x[0].lower())]
 
     # ================================================================== piyasa fiyatları
@@ -1294,11 +1295,12 @@ class Engine(object):
             out["asking"] = self.market_update(only=base)
         return out
 
-    def item_save(self, name, price, kind, old=None, alias_of=None, alias=None, mx=None, use=None, lv=None, bg=None):
+    def item_save(self, name, price, kind, old=None, alias_of=None, alias=None, mx=None, use=None, lv=None, bg=None, tag=None):
         """Eşya ekle/düzenle. alias_of verilirse 'alias' yazımı o eşyaya bağlanır (yanlış okunmuş ad).
         mx: True ise bu eşyanın fiyatı piyasadan güncellenmez (elle girilen fiyat kalır).
         lv: + seviyesi fiyatları {seviye: fiyat metni} (boş fiyat = tanımsız; None = dokunma).
-        bg: varsayılan + seviyesi, 0 (takılar) ya da 1 (None = dokunma; pazardan öğrenilen / önceki değer kalır)."""
+        bg: varsayılan + seviyesi, 0 (takılar) ya da 1 (None = dokunma; pazardan öğrenilen / önceki değer kalır).
+        tag: oyundaki fiyat etiketi (NPC satış fiyatı; değerli eşyada toplama eşiği için; boş / 0 = bilinmiyor; None = dokunma)."""
         with self.lock:
             if alias_of:
                 if alias_of not in self.itemdb.items:
@@ -1311,6 +1313,10 @@ class Engine(object):
             if not name:
                 raise ValueError("Eşya adını yaz.")
             p = itemdb.parse_price(price) if isinstance(price, str) else int(price or 0)
+            # (5.3) etiket ve seviye fiyatları da ÖNCE ayrıştırılır: anlaşılmayan bir sayı, eşya yarı değişmişken hata vermesin
+            tag_n = None if tag is None else (itemdb.parse_price(tag) if isinstance(tag, str) else int(tag or 0))
+            lv_n = ({k: (itemdb.parse_price(q) if isinstance(q, str) else int(q or 0)) for k, q in lv.items() if str(k).isdigit()}
+                    if isinstance(lv, dict) else None)
             if kind not in itemdb.KINDS:
                 kind = "normal"
             old = old if old in self.itemdb.items else None
@@ -1332,15 +1338,32 @@ class Engine(object):
                     self.itemdb.items[name]["mx"] = 1
                 else:
                     self.itemdb.items[name].pop("mx", None)
+            if tag is not None:                          # 5.3: oyundaki fiyat etiketi (NPC satış fiyatı; toplama eşiği için)
+                if tag_n > 0:
+                    self.itemdb.items[name]["np"] = tag_n
+                else:
+                    self.itemdb.items[name].pop("np", None)
             if use is not None:
                 self.itemdb.set_use(name, use)           # "hp" / "mp" = can / mana potu (masraf); başka değer = yok
             if bg in (0, 1):
                 self.itemdb.set_base_grade(name, bg)
-            if isinstance(lv, dict):
-                self.itemdb.set_levels(name, {k: (itemdb.parse_price(p) if isinstance(p, str) else int(p or 0))
-                                              for k, p in lv.items() if str(k).isdigit()})
+            if lv_n is not None:
+                self.itemdb.set_levels(name, lv_n)
             self._items_changed()
             return name
+
+    def item_stack(self, name, on):
+        """5.3: eşya istiflenir (her düşüşte yeni slot açmaz): toplama eşiği hesabında çantayı tür başına 1 slot doldurur."""
+        with self.lock:
+            v = self.itemdb.items.get(self.itemdb.resolve(str(name or ""))[0])
+            if v is None:
+                raise ValueError("Eşya listede yok: önce Eşyalar'a ekle.")
+            if on:
+                v["st"] = 1
+            else:
+                v.pop("st", None)
+            self._items_changed()
+            return bool(on)
 
     def item_delete(self, name):
         with self.lock:
@@ -1400,7 +1423,7 @@ class Engine(object):
                 dur = max(1, s.get("duration", 1))
                 val = s.get("value_main", s.get("value_total", 0))
                 c = s.get("counts", {})
-                ses.append({"id": s["id"], "start": s["start"], "spot": s.get("spot") or "", "duration": dur,
+                ses.append({"id": s["id"], "start": s["start"], "spot": s.get("spot") or "", "duration": dur, "nf": bool(s.get("nf")),
                             "coins": s.get("coins", 0), "value": val, "value_party": s.get("value_total", val),
                             "rate": int(val * 3600.0 / dur), "coin_rate": int(s.get("coins", 0) * 3600.0 / dur),
                             "gold_net": s.get("gold_net"), "people": len(s.get("items") or {}),
@@ -1416,6 +1439,32 @@ class Engine(object):
                      for k, a in self.history.by_spot().items()]
             spots.sort(key=lambda x: -x["rate"])
             return {"sessions": ses, "spots": spots}
+
+    def _hist_put(self, ses):
+        """Oturumu Geçmiş'e yazar (aynı kimlikli eski kayıt yerine). Eski kayıttaki 'filtresiz' işareti korunur: devam
+        edilen oturum yeniden yazılırken kullanıcının işareti kaybolmasın (kilit altında çağrılır)."""
+        old = self.history.get(ses["id"])
+        if (old or {}).get("nf") or ses["id"] in self._nf_keep:
+            ses["nf"] = True
+        self._nf_keep.discard(ses["id"])
+        self.history.delete(ses["id"])
+        self.history.add(ses)
+
+    def history_flag(self, sid, nf):
+        with self.lock:
+            return self.history.flag(sid, bool(nf))
+
+    def loot_suggest(self, spot):
+        """5.3: bu spot için toplama fiyat eşiği önerisi (bkz. toplama.py): yalnızca 'filtresiz farm' işaretli oturumlar."""
+        with self.lock:
+            key = spot or ""                             # (Geçmiş'teki spot kartıyla aynı anahtar: bkz. History.by_spot)
+            ses = [s for s in self.history.sessions if s.get("nf") and (s.get("spot") or "(adsız)") == key]
+            c = self.cfg
+            r = toplama.suggest(ses, self.itemdb, c.get("loot_bag", 45), c.get("loot_trip_min", 4), c.get("loot_sleep_h", 2),
+                                c.get("loot_sleep_n", 16))
+            r["spot"] = spot or ""
+            r["all"] = sum(1 for s in self.history.sessions if (s.get("spot") or "(adsız)") == key)
+            return r
 
     def history_delete(self, ids):
         with self.lock:
@@ -1437,7 +1486,7 @@ class Engine(object):
     # ================================================================== ayarlar
     INT_KEYS = ("genie_minutes", "hp_threshold", "hp_seconds", "fps", "inv_free", "inv_cols",
                 "inv_rows", "self_hp_threshold", "freeze_sec", "inv_warn_min", "autosave_min", "market_minutes",
-                "gb_coin")
+                "gb_coin", "loot_bag", "loot_trip_min", "loot_sleep_h", "loot_sleep_n")
 
     def config(self):
         with self.lock:

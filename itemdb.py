@@ -49,7 +49,7 @@ def parse_price(s):
 
 GRADE_RE = re.compile(r"^(.*?)\s*\(\+\s*(\d{1,2})\s*\)$")
 MAX_GRADE = 15
-EXTRA_KEYS = ("m", "mx", "use", "lv", "ml", "ng", "bg")    # set() ile yeniden yazılırken korunan ek alanlar
+EXTRA_KEYS = ("m", "mx", "use", "lv", "ml", "ng", "bg", "np", "st")    # set() ile yeniden yazılırken korunan ek alanlar
 
 
 def split_grade(label):
@@ -442,6 +442,17 @@ class History(object):
                 return s
         return None
 
+    def flag(self, sid, nf):
+        """5.3: oturum 'filtresiz farm' (toplama filtresi kapalıyken yapıldı: bütün droplar göründü) diye işaretlenir."""
+        s = self.get(sid)
+        if s:
+            if nf:
+                s["nf"] = True
+            else:
+                s.pop("nf", None)
+            self.save()
+        return bool(s)
+
     def rename(self, sid, spot):
         s = self.get(sid)
         if s:
@@ -507,6 +518,8 @@ def session_from_snapshot(s, spot, report_base):
         "hammers": int(s.get("hammers", 0) or 0),
         "value_total": s["value_total"], "value_main": s.get("value_me", s["value"].get(s["main"], s["coins"])),
         "items": {n: dict(c) for n, c in s["items"].items()},
+        # 5.3: kendi karakterinin 'Değersiz' işaretli dropları (items'ta yoktur; toplama eşiği hesabı için: çantayı doldurur)
+        "junk": {k: int(v) for k, v in (s.get("junk_me") or {}).items()},
         "counts": dict(counts), "report": report_base or "",
         "hours": s.get("hours") or [],
         "prices": {k: v for k, v in (s.get("prices") or {}).items()},

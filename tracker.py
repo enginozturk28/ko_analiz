@@ -2844,12 +2844,15 @@ class Tracker(object):
             items = collections.OrderedDict()
             unknown = set()
             junk = 0
+            junk_me = collections.Counter()                  # 5.3: kendi karakterinin değersiz eşyaları (toplama eşiği: çantayı doldurur)
             for nk, ctr in self.items.items():
                 d = items.setdefault(self._disp(nk), collections.Counter())
                 for ik, c in ctr.items():
                     label = self.itemsb.display(ik)
                     if ik[0] == "v" and self.itemdb.junk(label):
                         junk += c
+                        if self._disp(nk) == main:
+                            junk_me[label] += c
                         continue
                     d[label] += c
                     if ik[0] == "u":
@@ -2897,7 +2900,7 @@ class Tracker(object):
                 "coin_feed": list(self.coin_log)[-40:],
                 "value": value, "value_total": sum(value.values()), "value_me": sum(value.get(n, 0) for n in mine),
                 "events": [list(e) for e in self.events],
-                "started": self.started, "junk_hidden": junk,
+                "started": self.started, "junk_hidden": junk, "junk_me": dict(junk_me),
                 "drops": flow["drops"][-800:],
                 # oturumun bütün değerli dropları (akışta 'sadece değerli' görünümü için; son 800'e sığmayabilir)
                 "drops_valuable": flow["valuable"][-200:],
