@@ -332,6 +332,149 @@ err = os.path.join(TMP, "hata_kaydi.txt")
 errs = open(err, encoding="utf-8").read() if os.path.exists(err) else ""
 check("beklenmeyen hata kaydı yok (yalnızca bozuk dosya denemeleri)", errs.count("Traceback") <= 2 and "oturuma devam" not in errs, errs[-600:])
 
+print("4) 5.3.1: yazma hatasında kayıp olmaz, 'filtresiz' işareti kesintide korunur")
+import glob as _glob
+for e in engines:
+    e.worker = None
+F1 = new_engine()
+F1.resume_drop()
+ok, msg = F1.start()
+feed(F1.worker.tracker, 60)
+F1.stop()
+sidf = hist()[-1]["id"]
+F1.history_flag(sidf, True)
+ok, msg = F1.start(resume=True)
+check("işaretli oturuma devam edildi; işaret kurtarma kaydında taşınıyor", ok and F1._nf_run is True
+      and (F1._resume_read().get("engine") or {}).get("nf") is True, msg)
+feed(F1.worker.tracker, 10)
+F1._resume_write(F1.worker.tracker.dump_state(), F1.worker.tracker.snapshot())
+F1.worker = None                                            # --- çökme: yeni süreç yalnızca diski görür
+F1.quit_ev.set()
+F2 = new_engine()
+check("yeni süreçte işaret bellekte yok (yalnızca dosyada)", F2._nf_run is False and not [x for x in hist() if x["id"] == sidf])
+r = F2.resume_finish()
+rec = [x for x in hist() if x["id"] == sidf]
+check("'Raporla ve bitir': aynı kimlikle TEK kayıt ve 'filtresiz' işareti duruyor", r is not None and len(rec) == 1 and rec[0].get("nf") is True, rec[:1])
+ok, msg = F2.start(resume=True)                             # kesintiden sonra 'devam et' + olağan durdurma
+feed(F2.worker.tracker, 5)
+F2.stop()
+rec = [x for x in hist() if x["id"] == sidf]
+check("kesinti sonrası devam + durdur: yine tek kayıt, işaret duruyor", len(rec) == 1 and rec[0].get("nf") is True, rec[:1])
+# işaret kaldırıldıktan sonra devam: kaldırma geri gelmez (işaretin kaynağı Geçmiş kaydı)
+F2.history_flag(sidf, False)
+ok, msg = F2.start(resume=True)
+feed(F2.worker.tracker, 3)
+F2.stop()
+rec = [x for x in hist() if x["id"] == sidf]
+check("işaret kaldırılıp devam edilirse işaret geri gelmez", len(rec) == 1 and not rec[0].get("nf"), rec[:1])
+F2.resume_drop()
+ok, msg = F2.start()
+check("yeni (devam olmayan) oturum işaretsiz başlar", ok and F2._nf_run is False)
+feed(F2.worker.tracker, 30)
+F2._resume_write(F2.worker.tracker.dump_state(), F2.worker.tracker.snapshot())
+F2.worker = None                                            # --- yarım oturum kaldı
+F2.quit_ev.set()
+F3 = new_engine()
+n0 = len(hist())
+gercek_save = itemdb.History.save
+itemdb.History.save = lambda self: (_ for _ in ()).throw(OSError("deneme: geçmiş yazılamadı"))
+olaylar, gercek_event = [], F3.event
+F3.event = lambda text, *a, **k: (olaylar.append(str(text)), gercek_event(text, *a, **k))[1]
+try:
+    ok, msg = F3.start()                                    # 'Takibi başlat': yarım oturum raporlanamaz
+finally:
+    itemdb.History.save = gercek_save
+aside = _glob.glob(os.path.join(TMP, "oturum_devam.kurtarma_*.dat"))
+check("geçmiş yazılamadı: yarım oturumun kaydı SİLİNMEDİ, kenara alındı", len(aside) == 1 and os.path.getsize(aside[0]) > 500, aside)
+st_a = engine._PlainUnpickler(open(aside[0], "rb")).load() if aside else {}
+check("kenara alınan kayıt okunabilir bir oturum durumu", isinstance(st_a, dict) and isinstance(st_a.get("data"), dict))
+check("raporlanamayan oturum bellekteki Geçmiş'te de yok (sonradan iki kez yazılmaz)", len(F3.history.sessions) == n0, (len(F3.history.sessions), n0))
+check("kullanıcı uyarıldı; yeni takip başladı", ok and any("raporlanamadı" in t and "saklandı" in t for t in olaylar), olaylar[-3:])
+F3.stop()
+F3.resume_drop()
+# 24 saatten eski yarım oturum: açılışta raporlanamazsa kayıt ve kart kalır
+clock.t += 5                                                # (oturum kimliği başlangıç saniyesidir: öncekiyle çakışmasın)
+ok, msg = F3.start()
+feed(F3.worker.tracker, 20)
+F3._resume_write(F3.worker.tracker.dump_state(), F3.worker.tracker.snapshot())
+F3.worker = None
+F3.quit_ev.set()
+clock.t += 30 * 3600
+gercek_time = engine.time
+engine.time = clock
+itemdb.History.save = lambda self: (_ for _ in ()).throw(OSError("deneme: geçmiş yazılamadı"))
+try:
+    F4 = new_engine()
+finally:
+    itemdb.History.save = gercek_save
+check("eski yarım oturum açılışta raporlanamadı: kayıt dosyası ve 'devam' kartı duruyor", os.path.exists(RESUME) and (F4.resume_info() or {}).get("done") is False)
+n1 = len(hist())
+check("yazım düzelince 'Raporla ve bitir' oturumu Geçmiş'e yazar", F4.resume_finish() is not None and len(hist()) == n1 + 1, (n1, len(hist())))
+engine.time = gercek_time
+F4.resume_drop()
+# tek yazım: aynı kimlikli kayıt yerine koyma bir kez diske yazar
+sayac = []
+itemdb.History.save = lambda self: (sayac.append(1), gercek_save(self))[1]
+try:
+    F4._hist_put(dict(hist()[-1]))
+finally:
+    itemdb.History.save = gercek_save
+check("aynı kimlikli kaydı yenilemek TEK disk yazımı", len(sayac) == 1 and len(hist()) == n1 + 1, sayac)
+# yazma hatası 'Kaydedildi' gibi görünmez
+gercek_cfg = core.save_config
+core.save_config = lambda *a, **k: (_ for _ in ()).throw(OSError("deneme: ayar yazılamadı"))
+try:
+    try:
+        F4.save_config({"spots": "Deneme"})
+        sonuc = "hata yok"
+    except ValueError as ex:
+        sonuc = str(ex)
+finally:
+    core.save_config = gercek_cfg
+check("ayar yazılamazsa hata çağırana iletilir (arayüz 'Kaydedildi' demez)", "YAZILAMADI" in sonuc, sonuc)
+gercek_isave = itemdb.ItemDB.save
+itemdb.ItemDB.save = lambda self: (_ for _ in ()).throw(OSError("deneme: eşya yazılamadı"))
+try:
+    try:
+        F4.item_save("Örnek eşya", "5k", "normal")
+        sonuc = "hata yok"
+    except ValueError as ex:
+        sonuc = str(ex)
+finally:
+    itemdb.ItemDB.save = gercek_isave
+check("eşya yazılamazsa hata çağırana iletilir", "YAZILAMADI" in sonuc, sonuc)
+check("yazım düzelince aynı pencereden 'yeniden kaydet' çalışır (ad çakışması sayılmaz)", F4.item_save("Örnek eşya", "6k", "normal") == "Örnek eşya"
+      and F4.itemdb.items["Örnek eşya"]["price"] == 6000 and F4._item_retry is None)
+# ad çakışması
+F4.item_save("Elma", "100", "normal", lv={"5": "900"})
+F4.item_save("Armut", "50", "normal")
+try:
+    F4.item_save("Elma", "50", "normal", old="Armut")
+    sonuc = "hata yok"
+except ValueError as ex:
+    sonuc = str(ex)
+el = F4.itemdb.items.get("Elma") or {}
+check("başka bir eşyanın adına çevirme engellenir; iki kayıt da değişmedi", "zaten listede" in sonuc and el.get("price") == 100
+      and (el.get("lv") or {}).get("5") == 900 and F4.itemdb.items.get("Armut", {}).get("price") == 50, (sonuc[:60], el))
+try:
+    F4.item_save("Elma", "70", "normal")                    # 'yeni eşya' penceresinden var olan ad
+    sonuc = "hata yok"
+except ValueError as ex:
+    sonuc = str(ex)
+check("yeni eşya olarak var olan ad da üzerine yazmaz", "zaten listede" in sonuc and F4.itemdb.items["Elma"]["price"] == 100, sonuc[:60])
+check("kendi adıyla düzenleme ve gerçek yeniden adlandırma çalışır", F4.item_save("Elma", "120", "normal", old="Elma") == "Elma"
+      and F4.itemdb.items["Elma"]["price"] == 120 and (F4.itemdb.items["Elma"].get("lv") or {}).get("5") == 900
+      and F4.item_save("Ayva", "50", "normal", old="Armut") == "Ayva" and "Armut" not in F4.itemdb.items)
+# spot adı: büyük / küçük harf
+hh = hist()
+if len(hh) >= 2:
+    F4.history.rename(hh[0]["id"], "Savage")
+    yeni = F4.history_rename(hh[1]["id"], "savage")
+    check("Geçmiş'te spot adı var olan yazıma çevrilir ('savage' -> 'Savage')", yeni == "Savage" and list(F4.history.by_spot()).count("Savage") == 1
+          and "savage" not in F4.history.by_spot(), list(F4.history.by_spot()))
+for e in engines:
+    e.quit_ev.set()
+
 print("\nSONUÇ:", "TAMAM" if not fails else "HATA (%d): %s" % (len(fails), "; ".join(fails)))
 sys.stdout.flush()
 os._exit(1 if fails else 0)

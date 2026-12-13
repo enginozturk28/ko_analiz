@@ -5,7 +5,7 @@ Neden var: bir arkadaşın bilgisayarında güncelleme "CERTIFICATE_VERIFY_FAILE
 diye indirilemedi; Windows sertifika deposunda github.com'un kökü ('USERTrust ECC Certification Authority') yoktu.
 Ağ kullanmaz. --canli verilirse o bilgisayar taklit edilir (kök depodan okunurken atlanır) ve GitHub'daki gerçek
 yayına salt okunur bakılır: sürüm bilgisi + exe'nin ilk baytları (hiçbir şey kaydedilmez)."""
-import os, re, ssl, sys, glob, tempfile, threading, urllib.error, urllib.request
+import os, re, ssl, sys, glob, pathlib, tempfile, threading, urllib.error, urllib.request
 sys.dont_write_bytecode = True
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
@@ -141,7 +141,7 @@ try:
         p = os.path.join(td, "dosya.txt")
         with open(p, "wb") as f:
             f.write(b"merhaba")
-        with sertifika.urlopen("file:///" + p.replace(os.sep, "/"), 5) as r:
+        with sertifika.urlopen(pathlib.Path(p).as_uri(), 5) as r:
             check("https olmayan adres (file) eskisi gibi açılır", r.read() == b"merhaba")
     with sertifika.urlopen("data:text/plain,selam", 5) as r:
         check("https olmayan adres (data) eskisi gibi açılır", r.read() == b"selam")

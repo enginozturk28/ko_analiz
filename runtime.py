@@ -69,10 +69,13 @@ def write_capture_diag(text):
 
 
 def save_cfg_file(cfg):
+    """Ayarları diske yazar. Dönüş: yazıldı mı (5.3.1: çağıran, başarısız yazımı kullanıcıya söyleyebilsin)."""
     try:
         core.save_config(CFG_PATH, cfg)
+        return True
     except Exception:
         log_error("ayar kaydı", traceback.format_exc())
+        return False
 
 
 def set_autostart(enabled):

@@ -1,5 +1,29 @@
-KO TAKIP v5.3 - kullanim
+KO TAKIP v5.4 - kullanim
 ========================
+
+5.4 OZET: YENI DUZEN + HATA DUZELTMELERI
+- Yeni duzen: sayfalar solda bir menude (Canli, Esyalar, Analiz; altinda Ayarlar, Kurulum). Pencere daralinca menu
+  yalnizca simgelere kuculur.
+- Ustteki cubuk artik HER sayfada oturumu gosterir: durum, sure, spot, Duraklat ve Bitir (durdur ve rapor al).
+- Alt sekmeler: Canli -> Ozet / Droplar / Olaylar. Analiz (eski Gecmis) -> Spotlar / Oturumlar / Toplama esigi.
+  Toplama esigi onerisi artik kendi sayfasinda: spotu ustten secersin. "Filtresiz" isareti Analiz -> Oturumlar'da.
+- Canli: ilk kutu kazancin (coin + drop); ardindan Saatte, Kesilen mob, Coin / TL karsiligi, Masraf.
+- Esyalar: arama ve filtre satiri kaydirirken yerinde kalir; "Fiyati yok" filtresi (ustteki kutuya tiklayinca da).
+- Ayarlar: kaydetmedigin degisiklikler altta sayilir ("N kaydedilmemis degisiklik"), "Vazgec" ile geri alinir; baska
+  sayfaya gidip donunce taslak yerinde durur. Kaydetmeden uygulanmaz.
+- Teknik okuma sayaclari (tur, ms, okunan satir) yalnizca Kurulum sayfasinin altinda gorunur.
+DUZELTMELER
+- Yarim kalan oturum raporlanamazsa (Gecmis dosyasi yazilamadi) kaydi artik SILINMEZ: yeni takip baslatirsan kayit
+  'oturum_devam.kurtarma_<tarih>.dat' adiyla uygulama klasorunde saklanir ve uyari cikar; 24 saatten eski yarim
+  oturumda "devam" karti yerinde kalir.
+- Ayar, esya ya da bolge dosyasi diske yazilamazsa artik "Kaydedildi" denmez: hata mesaji cikar, pencere acik kalir.
+- Bir esyayi listedeki BASKA bir esyanin adina cevirmek engellenir (o esyanin fiyati ve + seviye fiyatlari silinirdi).
+  "Listeden sil" onay sorar.
+- Toplama esigi: uyku esiginin disarida biraktigi degerli esya ayrica uyarilir; hicbir esik sinira sigmiyorsa
+  "Uygun esik yok" yazar; etiketi girilmemis degerli esya icin "oyunda toplanmayabilir" uyarisi.
+- "Filtresiz" isareti, devam edilen oturum beklenmedik kapanirsa da korunur.
+- Analiz -> Oturumlar'da spot adini yalnizca buyuk / kucuk harfi farkli yazarsan var olan yazim kullanilir (ayni spot
+  ikiye bolunmez). 10 dakikadan az verisi olan spot "En iyi spot" secilmez.
 
 5.3 OZET: TOPLAMA (LOOT) FIYAT ESIGI ONERISI
 - Ne ise yarar: spotta dusen esyalara gore, Genie'nin toplama fiyat ayarina yazacagin esigi onerir. Cok ucuz esya

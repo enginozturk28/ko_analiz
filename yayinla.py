@@ -520,7 +520,8 @@ def unstage(path):
 def commit(msg, release_note=""):
     """Sahnelenmiş değişiklik varsa commit'ler. Dönüş: commit'lenen dosya sayısı."""
     staged = git_out("diff", "--cached", "--name-only").splitlines()
-    bad = [f for f in staged if f.split("/")[0] in PERSONAL or f.endswith(PERSONAL_SUFFIX)]
+    # (oturum_devam.kurtarma_*.dat: raporlanamayan yarım oturumun kenara alınan kaydı; kişi adları ve droplar içerir)
+    bad = [f for f in staged if f.split("/")[0] in PERSONAL or f.endswith(PERSONAL_SUFFIX) or f.split("/")[-1].startswith("oturum_devam")]
     if bad:
         git("reset", "-q", quiet=True, check=False)
         die("kişisel dosyalar eklenmek üzereydi, durduruldu: %s (.gitignore'u kontrol et)" % ", ".join(bad[:5]))

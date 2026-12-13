@@ -118,6 +118,10 @@ def suggest(sessions, db, bag=45, trip_min=4.0, sleep_h=2.0, sleep_n=16):
             "unknown": [{"label": r["label"], "n": r["n"], "why": r["why"], "kind": r["kind"]} for r in rows if r["tag"] is None],
             # önerilen eşiğin dışarıda bıraktığı değerli eşyalar (etiketi eşiğin altında)
             "skipped": [r["label"] for r in rows if r["kind"] == "valuable" and r["tag"] is not None and not r["pc"]],
+            # (5.3.1) uyku eşiğinin dışarıda bıraktığı değerli eşyalar (PC eşiği toplasa bile)
+            "skipped_sleep": [r["label"] for r in rows if r["kind"] == "valuable" and r["tag"] is not None and not r["sl"]],
+            # değerli ama etiketi bilinmeyen: toplanıyor SAYILDI; oyunda etiketi eşiğin altındaysa toplanmaz
+            "unsure": [r["label"] for r in rows if r["kind"] == "valuable" and r["tag"] is None],
             "short": sec < 3600,                            # bir saatten az veri: öneri oynak
             # 5.3 öncesi kayıtlar: 'Değersiz' işaretli droplar kaydedilmemiş (çantayı doldurdukları hâlde hesapta yok)
             "no_junk": sum(1 for s in sessions if "junk" not in s),

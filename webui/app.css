@@ -1,4 +1,4 @@
-/* KO Takip — arayüz (4.9 tasarımı). Düz ve sakin: gösterge karoları, ince çizgili kartlar, tek vurgu rengi (altın).
+/* KO Takip — arayüz (4.9 tasarım dili; 5.4: sol menü + oturum çubuğu + alt sekmeler). Düz ve sakin: gösterge karoları, ince çizgili kartlar, tek vurgu rengi (altın).
    Durum renkleri: yeşil (iyi), kırmızı (uyarı), camgöbeği (TL / mana / bilgi), kehribar (dikkat). */
 /* Yazı tipi uygulamayla birlikte gelir (SIL Open Font License; LISANS-Inter.txt). İnternet gerekmez. */
 @font-face{font-family:'Inter';font-style:normal;font-weight:100 900;font-display:swap;src:url(/inter-latin-ext-wght-normal.woff2) format('woff2');unicode-range:U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+0304,U+0308,U+0329,U+1D00-1DBF,U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C0,U+2113,U+2C60-2C7F,U+A720-A7FF}
@@ -8,7 +8,7 @@
 --r:12px;--rs:8px;--txt:Inter,"Segoe UI",system-ui,sans-serif;--num:Inter,"Segoe UI",system-ui,sans-serif}
 *{box-sizing:border-box}
 html,body{height:100%}
-body{margin:0;background:var(--bg);color:var(--fg);font:14px/1.45 var(--txt);display:flex;flex-direction:column;overflow:hidden;-webkit-font-smoothing:antialiased}
+body{margin:0;background:var(--bg);color:var(--fg);font:14px/1.45 var(--txt);display:flex;flex-direction:row;overflow:hidden;-webkit-font-smoothing:antialiased}
 button,input,select,textarea{font:inherit;color:inherit}
 button{cursor:pointer}
 a{color:var(--gold)}a:hover{color:var(--gold2)}
@@ -59,11 +59,32 @@ body.alarm{animation:frame 1.2s infinite}
 .ban.valuable{background:#2A2210;border-color:#7A6220;color:var(--gold2)}
 .ban .t{font-weight:700;font-size:13px;padding:3px 10px;border-radius:999px;background:rgba(255,255,255,.1)}
 .ban .sub{font-size:12.5px;opacity:.8}
-#tabs{display:flex;gap:4px;padding:0 14px;background:var(--bar);border-bottom:1px solid var(--line)}
-#tabs a{padding:10px 12px;color:var(--mut);text-decoration:none;border-bottom:2px solid transparent;font-weight:500;margin-bottom:-1px}
-#tabs a:hover{color:var(--fg)}
-#tabs a.on{color:var(--fg);border-bottom-color:var(--gold)}
-#tabs .badge{margin-left:6px;padding:1px 6px;border-radius:9px;background:var(--red);color:#1A0607;font-size:11px;font-weight:700}
+/* ---- (5.4) sol menü, alt sekmeler, oturum çubuğu */
+#side{flex:none;width:188px;display:flex;flex-direction:column;gap:4px;padding:12px 10px;background:var(--bar);border-right:1px solid var(--line)}
+#side .brand{padding:2px 8px 12px}
+#mainwrap{flex:1;min-width:0;display:flex;flex-direction:column;overflow:hidden}
+#tabs{display:flex;flex-direction:column;gap:2px}
+#tabs .grp{padding:12px 10px 5px;font-size:11.5px;font-weight:600;color:var(--dim)}
+#tabs a{display:flex;align-items:center;gap:10px;min-height:38px;padding:0 10px;color:var(--mut);text-decoration:none;font-weight:500;border-radius:var(--rs);border-left:2px solid transparent}
+#tabs a:hover{color:var(--fg);background:var(--tile)}
+#tabs a.on{color:var(--gold2);background:var(--goldbg);border-left-color:var(--gold);font-weight:600}
+#tabs .badge,#subtabs .badge{margin-left:auto;padding:1px 6px;border-radius:9px;background:var(--red);color:#1A0607;font-size:11px;font-weight:700}
+#subtabs .badge{margin-left:6px}
+#tabs .badge.draft{background:var(--amber)}
+#side .ver{text-align:left;padding:6px 10px}
+#subtabs{display:flex;gap:4px;padding:0 14px;background:var(--bar);border-bottom:1px solid var(--line)}
+#subtabs:empty{display:none}
+#subtabs a{padding:9px 12px;color:var(--mut);text-decoration:none;border-bottom:2px solid transparent;font-weight:500;margin-bottom:-1px}
+#subtabs a:hover{color:var(--fg)}
+#subtabs a.on{color:var(--fg);border-bottom-color:var(--gold)}
+.ses{display:flex;align-items:center;gap:12px;white-space:nowrap}
+.ses .pill2{display:inline-flex;align-items:center;gap:7px;min-height:30px;padding:0 11px;border-radius:999px;background:var(--panel2);border:1px solid var(--line);font-weight:600;font-size:13px;max-width:340px;overflow:hidden;text-overflow:ellipsis}
+.ses .clock{font-weight:650;font-size:15px;font-variant-numeric:tabular-nums}
+.sesb{display:flex;gap:8px}
+.ses .dot{animation:pulse 1.6s infinite}
+#foot:empty{display:none}
+.ch.stick{position:sticky;top:-16px;z-index:3;background:var(--panel);border-radius:var(--r) var(--r) 0 0}
+@media (max-width:900px){#side{width:58px;padding:12px 6px}#side .name,#tabs .grp,#tabs a .t,#side .ver:not(.new){display:none}#side .brand{padding:2px 6px 12px}#tabs a{justify-content:center;padding:0;border-left:0}#tabs .badge{position:absolute;margin:-18px 0 0 22px}}
 #page{flex:1;overflow:auto;padding:16px 18px 18px}
 #foot{display:flex;gap:12px;padding:5px 18px;background:var(--bar);border-top:1px solid var(--line);font-size:12px;color:var(--dim);white-space:nowrap;overflow:hidden}
 #foot .last{overflow:hidden;text-overflow:ellipsis}
@@ -256,7 +277,7 @@ table.t th.srt{cursor:pointer;user-select:none}table.t th.srt:hover,table.t th.s
 .rlist .sw2{width:12px;height:12px;border:2px solid;border-radius:3px;flex:none}
 
 /* ---- küçük pencere (üstte duran özet) */
-body.kucuk #top,body.kucuk #tabs,body.kucuk #foot,body.kucuk #alarm{display:none}
+body.kucuk #top,body.kucuk #side,body.kucuk #subtabs,body.kucuk #foot,body.kucuk #alarm{display:none}
 body.kucuk #page{padding:0;overflow:hidden}
 .kp{display:flex;flex-direction:column;height:100vh;cursor:pointer;font-size:12.5px}
 .kp .hd{display:flex;align-items:center;gap:8px;padding:6px 10px;background:var(--bar);border-bottom:1px solid var(--line);font-weight:600;white-space:nowrap}

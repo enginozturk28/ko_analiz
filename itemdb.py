@@ -436,6 +436,12 @@ class History(object):
         self.sessions.append(s)
         self.save()
 
+    def put(self, s):
+        """Oturumu yazar; aynı kimlikli eski kayıt varsa onun yerine (TEK disk yazımıyla). Yazım başarısız olursa kayıt
+        bellekte kalır: sonraki başarılı yazımda diske gider (5.3.1; önce sil + ekle iki ayrı yazımdı)."""
+        self.sessions = [x for x in self.sessions if x["id"] != s["id"]] + [s]
+        self.save()
+
     def get(self, sid):
         for s in self.sessions:
             if s["id"] == sid:

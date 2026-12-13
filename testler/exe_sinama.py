@@ -120,6 +120,13 @@ if info:
             loot = {"hata": str(e)}
         check("5.3: toplama eşiği önerisi exe'de var (hesap modülü, ayarlar ve arayüz)", loot.get("ok") is False and "why" in loot
               and cfg.get("loot_bag") and "lootDialog" in js and "hist_flag" in js, loot)
+        try:
+            idx = call(info, "/", raw=True)
+            idx = idx.decode("utf-8", "replace") if isinstance(idx, bytes) else str(idx)
+        except Exception as e:
+            idx = "hata: %s" % e
+        check("5.4: yeni düzen exe'de var (sol menü, oturum çubuğu, alt sekmeler, ayar taslağı)", 'id="side"' in idx and 'id="subtabs"' in idx
+              and 'id="ses-btns"' in idx and "const NAV" in js and "PAGES.toplama" in js and "cfgdiscard" in js and "skipped_sleep" in js, idx[:120])
         check("5.2: Drop'lar sıralaması ve oturum özeti exe'de var", cfg.get("drops_sort") in ("", "label+", "label-", "n+", "n-", "price+", "price-", "value+", "value-") and "dsort" in js and "repSummary" in js,
               repr(cfg.get("drops_sort")))              # (değer kullanıcının son seçimidir: '' olması beklenmez)
         for komut in ({"a": "alt", "name": "x", "on": True}, {"a": "cost_member", "name": "x", "free": True}):

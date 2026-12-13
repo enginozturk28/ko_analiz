@@ -210,8 +210,18 @@ s_("motor ve sunucu: /api/loot, hist_flag, item_stack", "def loot_suggest" in ok
    and '"hist_flag"' in oku("webserver.py") and '"item_stack"' in oku("webserver.py"))
 s_("exe'ye girer (spec)", '"toplama"' in oku("KO_Takip.spec"))
 eng = oku("engine.py")
-s_("devam edilen oturumda 'filtresiz' işareti korunur (_hist_put, _nf_keep)", "def _hist_put" in eng and eng.count("self._hist_put(ses)") == 2
-   and "self._nf_keep.add(hid)" in eng)
+s_("devam edilen oturumda 'filtresiz' işareti korunur (davranışı test_devam.py sınar)", "def _hist_put(self, ses, nf=False)" in eng
+   and "self._nf_run" in eng and '"nf": bool(nf)' in eng)
+# 5.3.1: uyku eşiğinin elediği değerli eşya ayrıca bildirilir (arkadaşın incelemesindeki örnek)
+du = itemdb.ItemDB()
+du.set("Yüzük", 2000000, True)
+du.items["Yüzük"]["np"] = 50
+du.set("Taş", 100)
+ru = toplama.suggest([oturum({"Yüzük": 1, "Taş": 8}, coins=100000)], du)
+s_("örnek: PC filtresiz, uyku 51", (ru["cands"][ru["best"]]["T"], ru["cands"][ru["sleep"]["i"]]["T"]) == (0, 51), ru["sleep"])
+s_("uyku eşiğinin elediği değerli eşya 'skipped_sleep'te, PC listesinde değil", ru["skipped"] == [] and ru["skipped_sleep"] == ["Yüzük"], (ru["skipped"], ru["skipped_sleep"]))
+du.items["Yüzük"].pop("np")
+s_("etiketi girilmemiş değerli eşya 'unsure' listesinde", toplama.suggest([oturum({"Yüzük": 1, "Taş": 8})], du)["unsure"] == ["Yüzük"])
 s_("etiket ve seviye fiyatları eşya değiştirilmeden ÖNCE ayrıştırılır", eng.index("tag_n = None if tag is None") < eng.index("name = self.itemdb.set(name, p, kind == \"valuable\", old_name=old"))
 s_("öneri, Geçmiş'teki spot kartıyla aynı anahtarı kullanır (büyük / küçük harf ayrı)", '(s.get("spot") or "(adsız)") == key' in eng)
 s_.bitir()

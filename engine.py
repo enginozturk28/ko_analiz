@@ -7,7 +7,7 @@ güncellemeyi ve fiyat listesini yürütür.
 
 İş parçacıkları: işçi (oyunu okur) -> self.q -> motor döngüsü (_loop); HTTP istekleri ayrı iş parçacıklarından
 gelir. Paylaşılan durum self.lock altındadır."""
-import io, os, sys, time, json, queue, base64, pickle, threading, datetime, traceback, collections
+import io, os, re, sys, time, json, queue, base64, pickle, threading, datetime, traceback, collections
 
 import numpy as np
 import cv2
@@ -93,7 +93,8 @@ class Engine(object):
                     "last_check": time.time() - UPDATE_EVERY + 6}
         # (5.2.1) https doğrulama bağlamı arka planda kurulur: ilk ağ çağrısı beklemesin, tanı bilgisi hep dolu olsun
         threading.Thread(target=sertifika.context, daemon=True, name="sertifika").start()
-        self._nf_keep = set()                            # (5.3) devam edilen oturumların 'filtresiz' işareti (bkz. _hist_put)
+        self._nf_run = False                             # süren (devam edilmiş) oturum 'filtresiz' işaretli mi (bkz. _hist_put)
+        self._item_retry = None                          # diske yazılamayan son eşya kaydının adı (bkz. item_save)
         self.setup ={"busy": False, "result": None, "test": None, "frame": None, "size": None, "error": ""}
         # OCR bileşeni (Tesseract; 5.0, bkz. ocrpaket): state "ok" = kullanıma hazır · "yok" = bulunamadı ·
         # "indiriliyor" · "hata" = indirilemedi (label nedenini söyler; 'Yeniden dene' ile ocr_ensure yeniden çağrılır)
@@ -168,7 +169,7 @@ class Engine(object):
         return w.tracker if w else None
 
     def save_cfg(self):
-        kt.save_cfg_file(self.cfg)
+        return kt.save_cfg_file(self.cfg) is not False
 
     # ================================================================== takip
     # ================================================================== oturuma devam (4.17)
@@ -188,7 +189,9 @@ class Engine(object):
 
     def _resume_write(self, st, snap, ended=None):
         try:
-            st = dict(_plain(st), ended=_plain(ended), engine={"goal_hit": bool(self._goal_hit)},
+            # (5.3.1) 'filtresiz' işareti kayıtta taşınır: devam edilen oturum çökse de işaret kaybolmaz
+            nf = self._nf_run if self.worker else bool((st.get("engine") or {}).get("nf"))
+            st = dict(_plain(st), ended=_plain(ended), engine={"goal_hit": bool(self._goal_hit), "nf": bool(nf)},
                       info={"spot": self.cfg.get("spot", ""), "main": snap["main"], "started": snap["started"],
                             "active_sec": int(snap.get("active_sec") or 0), "coins": int(snap["coins"]),
                             "value_me": int(snap["value_me"]), "value_total": int(snap["value_total"])})
@@ -245,9 +248,8 @@ class Engine(object):
         if not st.get("ended"):
             diag("yarım kalan oturum bulundu: son kayıt %s (%s önce)" % (
                 time.strftime("%d.%m %H:%M:%S", time.localtime(st.get("saved") or 0)), core._hms(max(0, age))))
-            if age > self.RESUME_MAX_AGE:
-                self._resume_finalize(st)
-                self.resume_drop(quiet=True)
+            if age > self.RESUME_MAX_AGE and self._resume_finalize(st):
+                self.resume_drop(quiet=True)             # (5.3.1) raporlanamadıysa kayıt SİLİNMEZ: kart görünür kalır
                 return
         elif age > self.RESUME_MAX_AGE:
             self.resume_drop(quiet=True)
@@ -272,11 +274,31 @@ class Engine(object):
             res = self._save_report(tr)
             spot = (st.get("info") or {}).get("spot") or self.cfg.get("spot", "")
             ses = itemdb.session_from_snapshot(snap, spot, res[1] if res else "")
-            self._hist_put(ses)
+            kept = list(self.history.sessions)
+            try:
+                self._hist_put(ses, bool((st.get("engine") or {}).get("nf")))
+            except Exception:
+                # Geçmiş yazılamadı: oturum bellekte de kalmasın. Kurtarma kaydı silinmeyecek (bkz. çağıranlar); sonradan
+                # yeniden raporlanırsa Geçmiş'te iki kez görünmesin, 'raporlanamadı' uyarısı da doğru kalsın.
+                self.history.sessions = kept
+                raise
             diag("yarım kalan oturum raporlandı (%s)" % core._hms(tr.active_seconds()))
             return res, snap, ses["id"]
         except Exception:
             kt.log_error("yarım kalan oturum", traceback.format_exc())
+            return None
+
+    def _resume_aside(self):
+        """Raporlanamayan yarım oturumun kaydını kenara kopyalar (silinmesin / üzerine yazılmasın). Dönüş: yol ya da None."""
+        src = self._resume_path()
+        dst = os.path.join(os.path.dirname(src), "oturum_devam.kurtarma_%s.dat" % time.strftime("%Y%m%d_%H%M%S"))
+        try:
+            with open(src, "rb") as f:
+                raw = f.read()
+            safeio.write(dst, raw)
+            return dst
+        except Exception:
+            kt.log_error("oturum kaydını saklama", traceback.format_exc())
             return None
 
     def resume_info(self):
@@ -356,10 +378,19 @@ class Engine(object):
                     r = self._resume_finalize(st)
                     if r:
                         self.event("Yarım kalan önceki oturum raporlandı ve Geçmiş'e yazıldı.")
+                    else:
+                        # (5.3.1) raporlanamadı: kayıt silinmez; yeni oturum üzerine yazmasın diye kenara alınır
+                        kept = self._resume_aside()
+                        if not kept:
+                            return self._fail("Yarım kalan önceki oturum raporlanamadı ve kaydı saklanamadı; kaybolmasın diye "
+                                              "yeni takip başlatılmadı (ayrıntı: hata_kaydi.txt). Önce 'Raporla ve bitir'i dene.")
+                        self.event("Yarım kalan önceki oturum raporlanamadı; kaydı silinmedi, uygulama klasöründe '%s' olarak "
+                                   "saklandı (ayrıntı: hata_kaydi.txt)." % os.path.basename(kept), "warn")
                 self.resume_drop(quiet=True)
             self.alarm = None
             self.last_snap = None
             self.last_report = None
+            self._nf_run = False
             self.worker = kt.Worker(self.cfg, self.q, self.itemdb.copy())
             self.started_at = time.time()
             self.last_autosave = time.time()
@@ -378,9 +409,12 @@ class Engine(object):
                 self._hour_sent = tr.active_seconds() // 3600        # geçmiş saatlerin Telegram özeti yinelenmesin
                 self._goal_hit = bool((st.get("engine") or {}).get("goal_hit"))
                 hid = (st.get("ended") or {}).get("hid")
+                # (5.3) 'filtresiz' işareti devam edilen oturumda kaybolmasın: Geçmiş kaydından ya da (5.3.1) kurtarma
+                # kaydından alınır, oturum sürerken kurtarma kaydında taşınır (bkz. _resume_write), bitince geri yazılır
+                # Oturum Geçmiş'e yazılmışsa (hid) işaretin kaynağı Geçmiş kaydıdır: kullanıcı o arada işareti kaldırmış
+                # olabilir. Yazılmamışsa (çökmeden sonra doğrudan devam) kurtarma kaydındaki işaret kullanılır.
+                self._nf_run = bool((self.history.get(hid) or {}).get("nf")) if hid else bool((st.get("engine") or {}).get("nf"))
                 if hid:
-                    if (self.history.get(hid) or {}).get("nf"):
-                        self._nf_keep.add(hid)           # (5.3) 'filtresiz' işareti devam edilen oturumda kaybolmasın
                     self.history.delete(hid)             # oturum sürüyor: bitince birleşik hâliyle yeniden yazılır
                 self._resume_write(tr.dump_state(), tr.snapshot())
             self._resume_t = time.time()
@@ -444,7 +478,7 @@ class Engine(object):
             try:
                 ses = itemdb.session_from_snapshot(snap, self.cfg.get("spot", ""), res[1] if res else "")
                 hid = ses["id"]
-                self._hist_put(ses)                      # (devam edilmiş oturum: aynı kimlikle iki kayıt olmasın)
+                self._hist_put(ses, self._nf_run)        # (devam edilmiş oturum: aynı kimlikle iki kayıt olmasın)
             except Exception:
                 kt.log_error("geçmiş", traceback.format_exc())
             if st:
@@ -950,14 +984,23 @@ class Engine(object):
         threading.Thread(target=job, daemon=True).start()
         return True
 
-    def _items_changed(self):
+    WRITE_FAIL = "bu oturumda uygulandı ama dosyaya YAZILAMADI: uygulama kapanınca eski hâline döner (ayrıntı: hata_kaydi.txt). Yeniden kaydetmeyi dene."
+
+    def _items_changed(self, strict=False):
+        """Eşya listesini diske yazar ve süren takibe verir. strict: yazılamazsa ValueError (kullanıcının kendi kaydı:
+        arayüz 'Kaydedildi' demesin; 5.3.1). Dönüş: yazıldı mı."""
+        ok = True
         try:
             self.itemdb.save()
         except Exception:
+            ok = False
             kt.log_error("eşya kaydı", traceback.format_exc())
         tr = self._tr()
         if tr:
             tr.update_itemdb(self.itemdb.copy())
+        if strict and not ok:
+            raise ValueError("Eşya listesi " + self.WRITE_FAIL)
+        return ok
 
     def set_goal(self, v):
         """Oturum hedefi (coin). '20m', '1.5m', '500k' gibi yazılabilir; 0 / boş = hedef yok."""
@@ -1320,6 +1363,13 @@ class Engine(object):
             if kind not in itemdb.KINDS:
                 kind = "normal"
             old = old if old in self.itemdb.items else None
+            name = re.sub(r"\s+", " ", name).strip()
+            # (_item_retry: az önce diske yazılamayan kayıt; 'yeniden kaydet' aynı adla gelir ve çakışma sayılmaz)
+            if name in self.itemdb.items and name != old and name != self._item_retry:
+                # (5.3.1) başka bir kaydın adı: üzerine yazılırsa o eşyanın fiyatı, + seviye fiyatları ve etiketi silinirdi
+                raise ValueError("'%s' zaten listede: bu adla kaydedilirse o eşyanın fiyatları silinirdi. Farklı bir ad yaz; "
+                                 "okunan ad o eşyanın yanlış yazımıysa alttaki 'listedeki bir eşyanın yanlış okunuşu' "
+                                 "alanından o eşyayı seç." % name)
             name = self.itemdb.set(name, p, kind == "valuable", old_name=old, junk=kind == "junk", track=kind == "track",
                                    user=True)
             if old and old != name:
@@ -1349,7 +1399,9 @@ class Engine(object):
                 self.itemdb.set_base_grade(name, bg)
             if lv_n is not None:
                 self.itemdb.set_levels(name, lv_n)
-            self._items_changed()
+            self._item_retry = name
+            self._items_changed(strict=True)
+            self._item_retry = None
             return name
 
     def item_stack(self, name, on):
@@ -1362,13 +1414,13 @@ class Engine(object):
                 v["st"] = 1
             else:
                 v.pop("st", None)
-            self._items_changed()
+            self._items_changed(strict=True)
             return bool(on)
 
     def item_delete(self, name):
         with self.lock:
             self.itemdb.delete(name)
-            self._items_changed()
+            self._items_changed(strict=True)
 
     def item_kind(self, label, kind):
         with self.lock:
@@ -1433,6 +1485,7 @@ class Engine(object):
                             "has_report": bool(s.get("report") and os.path.exists(s["report"] + ".html"))})
             spots = [{"spot": k, "n": a["n"], "sec": a["sec"], "rate": int(a["value"] * 3600.0 / max(1, a["sec"])),
                       "coin_rate": int(a["coins"] * 3600.0 / max(1, a["sec"])), "dead": a["dead"],
+                      "short": a["sec"] < 600,           # (5.3.1) az veri: 'En iyi spot' seçilmez (Canlı ortalamasıyla aynı eşik)
                       "mob_rate": int(a.get("mobs", 0) * 3600.0 / a["mob_sec"]) if a.get("mob_sec") else 0,
                       # 5.1: düşme oranı (Geçmiş'te spota tıklayınca): toplam mob ve en çok düşen 20 eşya [ad, adet]
                       "mobs": int(a.get("mobs", 0)), "drops": [[l, n] for l, n, _p in core.drop_rates(a.get("drops"), 0, 20)]}
@@ -1440,15 +1493,26 @@ class Engine(object):
             spots.sort(key=lambda x: -x["rate"])
             return {"sessions": ses, "spots": spots}
 
-    def _hist_put(self, ses):
-        """Oturumu Geçmiş'e yazar (aynı kimlikli eski kayıt yerine). Eski kayıttaki 'filtresiz' işareti korunur: devam
-        edilen oturum yeniden yazılırken kullanıcının işareti kaybolmasın (kilit altında çağrılır)."""
-        old = self.history.get(ses["id"])
-        if (old or {}).get("nf") or ses["id"] in self._nf_keep:
+    def _hist_put(self, ses, nf=False):
+        """Oturumu Geçmiş'e yazar (aynı kimlikli eski kayıt yerine; tek disk yazımı). 'Filtresiz' işareti korunur: eski
+        kayıtta varsa ya da nf verilmişse (devam edilen oturumun işareti; bkz. _nf_run). Kilit altında çağrılır."""
+        if nf or (self.history.get(ses["id"]) or {}).get("nf"):
             ses["nf"] = True
-        self._nf_keep.discard(ses["id"])
-        self.history.delete(ses["id"])
-        self.history.add(ses)
+        self.history.put(ses)
+
+    def history_rename(self, sid, spot):
+        """Geçmiş'teki oturumun spot adı. Yalnızca büyük / küçük harfi farklı bir ad varsa o yazım kullanılır (bkz.
+        set_spot): aynı spot Geçmiş'te ikiye bölünmesin (5.3.1)."""
+        with self.lock:
+            spot = (spot or "").strip()
+            cur = (self.history.get(sid) or {}).get("spot") or ""
+            known = [s.strip() for s in str(self.cfg.get("spots", "")).split(",") if s.strip()] + self.history.spots()
+            for s in known:
+                if s.casefold() == spot.casefold() and s != cur:
+                    spot = s
+                    break
+            self.history.rename(sid, spot)
+            return spot
 
     def history_flag(self, sid, nf):
         with self.lock:
@@ -1518,12 +1582,14 @@ class Engine(object):
                 self.mkt["t"] = 0.0              # yeni anahtar / sunucu: "az önce soruldu" beklemesi uygulanmasın
             self.cfg.update(c)
             self.muted = not self.cfg.get("alarm_sound", True)
-            self.save_cfg()
+            saved = self.save_cfg()
             if bool(old_auto) != bool(self.cfg["autostart"]) and not kt.set_autostart(self.cfg["autostart"]):
                 self.event("Windows açılışında başlatma ayarlanamadı (ayrıntı: hata_kaydi.txt).", "warn")
             self._setup_tray()
             if self.shell:
                 self.shell.set_topmost("main", bool(self.cfg.get("topmost")))
+            if saved is False:                           # (5.3.1) arayüz 'Kaydedildi' demesin
+                raise ValueError("Ayarlar " + self.WRITE_FAIL)
             return self.config()
 
     def list_windows(self):
@@ -1598,7 +1664,8 @@ class Engine(object):
             sc = (self.setup.get("result") or {}).get("scale")
             if sc:                                       # bölgeler bu arayüz ölçeğinde bulundu (bkz. autodetect.Follower)
                 self.cfg["ui_scale"] = float(sc)
-            self.save_cfg()
+            if self.save_cfg() is False:
+                raise ValueError("Bölgeler " + self.WRITE_FAIL)
             self.event("Bölgeler kaydedildi")
             return cur
 

@@ -8,20 +8,27 @@
 <link rel="stylesheet" href="/app.css">
 </head>
 <body>
-<header id="top">
+<aside id="side">
   <div class="brand">
     <svg width="30" height="30" viewBox="0 0 30 30" aria-hidden="true"><path d="M15 2 L27 8 V16 C27 22 22 26.5 15 28 C8 26.5 3 22 3 16 V8 Z" fill="#151B26" stroke="#E8B84A" stroke-width="1.6"/><path d="M10 10 V20 M10 15 L16 10 M10 15 L16 20" fill="none" stroke="#E8B84A" stroke-width="2" stroke-linecap="round"/><circle cx="20.5" cy="15" r="3.2" fill="none" stroke="#E8B84A" stroke-width="2"/></svg>
     <span class="name">KO Takip</span>
-    <button type="button" id="ver" class="ver" title="Güncellemeyi denetle"></button>
   </div>
+  <nav id="tabs" aria-label="Sayfalar"></nav>
+  <div class="grow"></div>
+  <button type="button" id="ver" class="ver" title="Güncellemeyi denetle"></button>
+</aside>
+<div id="mainwrap">
+<header id="top">
+  <div id="ses" class="ses"></div>
   <div class="spot combo" id="spotbox">
     <span>Spot</span>
     <input id="spot" name="kt-spot" placeholder="Spot adı yaz veya seç" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" writingsuggestions="false" data-form-type="other" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="spotmenu" aria-label="Spot">
     <button type="button" class="caret" tabindex="-1" aria-label="Spot listesini aç"><svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M2 4.2 L6 8.2 L10 4.2" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
     <div id="spotmenu" class="menu" role="listbox" hidden></div>
   </div>
-  <div class="grow"></div>
   <div id="src" class="src"></div>
+  <div class="grow"></div>
+  <div id="ses-btns" class="sesb"></div>
   <div class="tools">
     <button type="button" id="b-mute" class="ico" aria-label="Ses"></button>
     <button type="button" id="b-mini" class="ico" aria-label="Mini pencere" title="Mini pencere: oyunun üstünde, saydam (yalnızca kritik sayılar)"><svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><path d="M3 4.5 H8 M3 9 H11 M3 13.5 H7" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/><rect x="1.5" y="1.5" width="15" height="15" rx="2" fill="none" stroke="currentColor" stroke-width="1" stroke-dasharray="2 2.4"/></svg></button>
@@ -30,9 +37,10 @@
   </div>
 </header>
 <div id="alarm"></div>
-<nav id="tabs" aria-label="Sayfalar"></nav>
+<nav id="subtabs" aria-label="Alt sayfalar"></nav>
 <main id="page"></main>
 <footer id="foot"></footer>
+</div>
 <div id="modal" hidden></div>
 <div id="toast" role="status" aria-live="polite"></div>
 <script src="/app.js"></script>

@@ -223,7 +223,7 @@ class Server(object):
         elif a == "hist_delete":
             e.history_delete(list(b.get("ids") or []))
         elif a == "hist_rename":
-            e.history.rename(b.get("id"), b.get("spot") or "")
+            return {"spot": e.history_rename(b.get("id"), b.get("spot") or "")}
         elif a == "cfg_save":
             return {"cfg": e.save_config(b.get("cfg") or {})}
         elif a == "windows":
